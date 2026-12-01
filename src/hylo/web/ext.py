@@ -19,8 +19,29 @@ An extension is a directory holding ``manifest.json``:
         {"name": "effort", "label": "Effort", "type": "select",
          "options": ["low", "high"], "default": "low"}
       ],
+      "preset_axes": {                    choose a preset by axes
+        "axes": [
+          {"id": "pace", "label": "Pace", "options": [
+            {"id": "steady", "label": "Steady", "description": "..."},
+            {"id": "quick", "label": "Quick", "description": "..."}]}
+        ],
+        "presets": [
+          {"when": {"pace": "steady"}, "preset": "steady.yaml"},
+          {"when": {"pace": "quick"}, "unavailable": "Not offered yet."}
+        ]
+      },
+      "bundle_groups": {                  headings in the tool picker
+        "<toolkit>": [{"label": "Lookup", "bundles": ["search", "fetch"]}]
+      },
       "hook": "hook.py"                   defines build_config(...)
     }
+
+With ``preset_axes`` the new-session form shows one control per axis
+in place of the preset list. ``presets`` must name every combination of
+options exactly once, each with the preset it starts (a path inside the
+hub's presets directory, checked when the hub starts) or the reason it
+is ``unavailable``. ``bundle_groups`` names, per toolkit, groups of its
+bundles; bundles in no group are listed under "Other".
 
 Every key but ``id`` is optional; an unknown key is an error. Files
 under ``<dir>/static/`` are served, without a token (as the page's own
@@ -77,6 +98,9 @@ PANEL_PLACES = ("home", "session")
 
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")   # toolkit or bundle
+MAX_AXES = 4
+MAX_OPTIONS = 8
 _CSS_VAR = re.compile(r"^--[A-Za-z0-9_-]{1,64}$")
 # A CSS value with nothing that could end the declaration or load a
 # resource: colours, lengths, font stacks.
@@ -98,6 +122,8 @@ class Extension:
     theme_variables: dict[str, str] = field(default_factory=dict)
     panels: list[dict[str, str]] = field(default_factory=list)
     fields: list[dict[str, Any]] = field(default_factory=list)
+    preset_axes: dict[str, Any] | None = None
+    bundle_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     hook: Hook | None = None
 
     @property
@@ -119,6 +145,8 @@ class Extension:
             },
             "panels": [{**p, "module": self.url(p["module"])} for p in self.panels],
             "fields": [dict(f) for f in self.fields],
+            "preset_axes": self.preset_axes,
+            "bundle_groups": self.bundle_groups,
         }
 
     def static_file(self, rel: str) -> tuple[bytes, str] | None:
@@ -242,7 +270,9 @@ def load_extension(directory: Path | str) -> Extension:
     except ValueError as exc:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
-    data = _keys(raw, {"id", "name", "theme", "panels", "fields", "hook"}, where)
+    data = _keys(
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "hook"}, where
+    )
 
     ext_id = data.get("id")
     if not isinstance(ext_id, str) or not _ID.match(ext_id):
@@ -326,9 +356,119 @@ def load_extension(directory: Path | str) -> Extension:
                 raise ExtensionError(f"{at}: default: {exc}") from exc
         ext.fields.append(out)
 
+    if data.get("preset_axes") is not None:
+        ext.preset_axes = _preset_axes(data["preset_axes"], f"{where}: preset_axes")
+    if data.get("bundle_groups") is not None:
+        ext.bundle_groups = _bundle_groups(data["bundle_groups"], f"{where}: bundle_groups")
     if data.get("hook") is not None:
         ext.hook = _load_hook(root, ext_id, data["hook"], where)
     return ext
+
+
+def _preset_axes(raw: Any, where: str) -> dict[str, Any]:
+    """Axes, and the preset (or the reason there is none) for every
+    combination of their options."""
+    import itertools
+
+    data = _keys(raw, {"axes", "presets"}, where)
+    raw_axes = data.get("axes")
+    if not isinstance(raw_axes, list) or not 1 <= len(raw_axes) <= MAX_AXES:
+        raise ExtensionError(f"{where}: axes must be a list of 1 to {MAX_AXES} axes")
+    axes: list[dict[str, Any]] = []
+    for i, raw_axis in enumerate(raw_axes):
+        at = f"{where}: axes[{i}]"
+        axis = _keys(raw_axis, {"id", "label", "options"}, at)
+        axis_id = axis.get("id")
+        if not isinstance(axis_id, str) or not _ID.match(axis_id) or any(a["id"] == axis_id for a in axes):
+            raise ExtensionError(f"{at}: id must be unique and match {_ID.pattern}")
+        raw_options = axis.get("options")
+        if not isinstance(raw_options, list) or not 2 <= len(raw_options) <= MAX_OPTIONS:
+            raise ExtensionError(f"{at}: options must be a list of 2 to {MAX_OPTIONS} options")
+        options: list[dict[str, str]] = []
+        for j, raw_option in enumerate(raw_options):
+            ot = f"{at}: options[{j}]"
+            option = _keys(raw_option, {"id", "label", "description"}, ot)
+            option_id = option.get("id")
+            if not isinstance(option_id, str) or not _ID.match(option_id) or any(o["id"] == option_id for o in options):
+                raise ExtensionError(f"{ot}: id must be unique and match {_ID.pattern}")
+            options.append({
+                "id": option_id,
+                "label": _text(option.get("label", option_id), f"{ot}: label", limit=40),
+                "description": _text(option["description"], f"{ot}: description", limit=300)
+                if option.get("description") is not None else "",
+            })
+        axes.append({"id": axis_id, "label": _text(axis.get("label", axis_id), f"{at}: label", limit=60), "options": options})
+
+    raw_presets = data.get("presets")
+    if not isinstance(raw_presets, list):
+        raise ExtensionError(f"{where}: presets must be a list")
+    wanted = {combo for combo in itertools.product(*[[o["id"] for o in a["options"]] for a in axes])}
+    seen: set[tuple[str, ...]] = set()
+    presets: list[dict[str, Any]] = []
+    for i, raw_entry in enumerate(raw_presets):
+        at = f"{where}: presets[{i}]"
+        entry = _keys(raw_entry, {"when", "preset", "unavailable"}, at)
+        when = entry.get("when")
+        if not isinstance(when, dict) or set(when) != {a["id"] for a in axes}:
+            raise ExtensionError(f"{at}: when must give one option for each axis")
+        combo = tuple(when[a["id"]] for a in axes)
+        if not all(isinstance(c, str) for c in combo) or combo not in wanted:
+            raise ExtensionError(f"{at}: when names an option its axis does not have")
+        if combo in seen:
+            raise ExtensionError(f"{at}: this combination is given twice")
+        seen.add(combo)
+        preset, unavailable = entry.get("preset"), entry.get("unavailable")
+        if (preset is None) == (unavailable is None):
+            raise ExtensionError(f"{at}: give either preset or unavailable")
+        out: dict[str, Any] = {"when": {a["id"]: when[a["id"]] for a in axes}}
+        if preset is not None:
+            if (
+                not isinstance(preset, str) or not preset.endswith((".yaml", ".yml")) or "\\" in preset
+                or "\x00" in preset or preset.startswith("/")
+                or any(part in ("", ".", "..") for part in preset.split("/"))
+            ):
+                raise ExtensionError(f"{at}: preset must be a .yaml path relative to the presets directory")
+            out["preset"] = preset
+        else:
+            out["unavailable"] = _text(unavailable, f"{at}: unavailable", limit=300)
+        presets.append(out)
+    missing = sorted(wanted - seen)
+    if missing:
+        raise ExtensionError(f"{where}: no preset (or unavailable) for {' / '.join(missing[0])}")
+    return {"axes": axes, "presets": presets}
+
+
+def _bundle_groups(raw: Any, where: str) -> dict[str, list[dict[str, Any]]]:
+    if not isinstance(raw, dict):
+        raise ExtensionError(f"{where} must be an object keyed by toolkit")
+    out: dict[str, list[dict[str, Any]]] = {}
+    for kit, raw_groups in raw.items():
+        at = f"{where}: {kit}"
+        if not isinstance(kit, str) or not _TOOL_NAME.match(kit):
+            raise ExtensionError(f"{where}: {kit!r} is not a toolkit name")
+        if not isinstance(raw_groups, list) or not 1 <= len(raw_groups) <= 50:
+            raise ExtensionError(f"{at} must be a list of groups")
+        groups: list[dict[str, Any]] = []
+        placed: set[str] = set()
+        for i, raw_group in enumerate(raw_groups):
+            gt = f"{at}[{i}]"
+            group = _keys(raw_group, {"label", "bundles"}, gt)
+            label = _text(group.get("label"), f"{gt}: label", limit=60)
+            if any(g["label"] == label for g in groups):
+                raise ExtensionError(f"{gt}: label {label!r} is used twice")
+            bundles = group.get("bundles")
+            if (
+                not isinstance(bundles, list) or not bundles or len(bundles) > 200
+                or not all(isinstance(b, str) and _TOOL_NAME.match(b) for b in bundles)
+            ):
+                raise ExtensionError(f"{gt}: bundles must be a list of bundle names")
+            twice = [b for b in bundles if b in placed or bundles.count(b) > 1]
+            if twice:
+                raise ExtensionError(f"{gt}: bundle {twice[0]!r} is in more than one group")
+            placed.update(bundles)
+            groups.append({"label": label, "bundles": list(bundles)})
+        out[kit] = groups
+    return out
 
 
 def _load_hook(root: Path, ext_id: str, rel: Any, where: str) -> Hook:
