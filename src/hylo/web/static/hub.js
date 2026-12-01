@@ -831,6 +831,77 @@
    *  sends back the code the user pastes, and watches for the command
    *  to finish. The pasted code is cleared from the field as it is
    *  sent and is kept nowhere on the page. */
+  /** API keys: which provider keys are set, from where, and what uses
+   *  them; set, replace or remove one in hylo's own .env. The page never
+   *  receives a key's value, and the field a key is typed into is
+   *  emptied as soon as it is sent. */
+  const Keys = {
+    busy: false,
+    async load() {
+      // A key being typed is not wiped by a refresh.
+      if (this.busy || [...document.querySelectorAll("#keys .key-input")].some((i) => i.value)) return;
+      let data;
+      try { data = await call("keys"); } catch { return; }
+      this.paint(data);
+    },
+    paint(data) {
+      $("#keys-pane").hidden = !data.keys.length;
+      $("#keys-foot").textContent = data.writable
+        ? `Kept in ${data.file}, which only your account can read; a key is never shown again. ${data.effect}`
+        : "python-dotenv is not installed, so keys cannot be stored from this page.";
+      fill($("#keys"), data.keys.map((k) => this.row(k)));
+    },
+    async send(action, env, value, focusSel) {
+      this.busy = true;
+      for (const b of document.querySelectorAll("#keys button, #keys input")) b.disabled = true;
+      try {
+        const out = await call(`keys/${action}`, { method: "POST", body: value == null ? { env } : { env, value } });
+        this.paint(out);
+        toast(action === "set" ? `${env} is stored. ${out.effect}` : `${env} is removed.`);
+      } catch (e) {
+        toast(String(e.message || e), true);
+        try { this.paint(await call("keys")); } catch { /* the next visit */ }
+      }
+      this.busy = false;
+      document.querySelector(`#keys .engine[data-env="${CSS.escape(env)}"] ${focusSel}`)?.focus();
+    },
+    row(k) {
+      const el = h("div", { class: "engine" });
+      el.dataset.env = k.env;
+      const state = h("span", { class: `engine-state key-state ${k.set ? "ok" : "dim"}`, text: k.set ? `set · from ${k.source_text}` : "not set" });
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.env }), state);
+      const acts = h("span", { class: "key-acts" });
+      if (k.editable) {
+        const input = h("input", { class: "key-input", type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
+          maxlength: "4096", placeholder: k.set ? "a new key, to replace it" : "paste the key", "aria-label": `${k.set ? "A new key" : "The key"} for ${k.label} (${k.env})` });
+        const save = h("button", { type: "button", class: "small-btn", text: k.set ? "Replace" : "Set" });
+        const go = () => {
+          const value = input.value;
+          input.value = "";                       // gone from the page before the request leaves
+          if (!value.trim()) { input.focus(); return; }
+          this.send("set", k.env, value, ".key-input");
+        };
+        save.addEventListener("click", go);
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+        const remove = h("button", { type: "button", class: "small-btn stop", text: "Remove", "aria-label": `Remove the key for ${k.label} (${k.env})`,
+          onclick: () => confirmDialog({
+            title: `Remove ${k.env}?`, action: "Remove",
+            lines: [`The key for ${k.label} is removed from hylo's own .env. Sessions started from now on run without it; the ones running keep it until they end.`],
+            onYes: () => this.send("unset", k.env, null, ".key-input"),
+          }) });
+        remove.disabled = !k.set;
+        acts.append(input, save, remove);
+      } else {
+        acts.append(h("span", { class: "key-fixed", text: k.set ? "set outside this page; change it there" : "cannot be stored from this page" }));
+      }
+      head.append(acts);
+      el.append(head);
+      const uses = [k.uses.length ? `Used by ${k.uses.join("; ")}.` : "", ...k.notes].filter(Boolean).join(" ");
+      el.append(h("div", { class: "key-uses", text: uses || "Nothing here uses it." }));
+      return el;
+    },
+  };
+
   const Engines = {
     rows: [], timer: null, busy: new Set(), sure: new Set(), method: {},
     live: (a) => a && ["starting", "waiting", "verifying"].includes(a.state),
@@ -959,6 +1030,7 @@
     }
     if (view === "records") loadRecords();
     if (view === "setup" && S.info.engines) Engines.load();
+    if (view === "setup" && S.info.keys) Keys.load();
     ExtViews.get(view)?.show();
   }
   function addPanels() {
@@ -1009,7 +1081,7 @@
     $("#new-wrap").hidden = !S.info.presets;
     if (S.info.presets) loadPresets();
     $('#views [data-view="records"]').hidden = !S.info.records;
-    $('#views [data-view="setup"]').hidden = !(S.info.doctor || S.info.engines);
+    $('#views [data-view="setup"]').hidden = !(S.info.doctor || S.info.engines || S.info.keys);
     $("#doctor-pane").hidden = !S.info.doctor;
     $("#signin-pane").hidden = !S.info.engines;
     S.axes = (S.info.extensions.find((e) => e.preset_axes) || {}).preset_axes || null;

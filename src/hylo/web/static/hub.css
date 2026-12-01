@@ -226,7 +226,17 @@ button.primary.small { padding: calc(2 * var(--u)) calc(12 * var(--u)); }
 .user-code { font-size: 15px; letter-spacing: 1.5px; padding: calc(1 * var(--u)) calc(8 * var(--u)); border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); user-select: all; }
 .engine-note { margin-top: calc(5 * var(--u)); font-size: calc(12 * var(--u)); }
 .engine-note.bad { color: var(--red); }
-.signin-note { margin: calc(10 * var(--u)) calc(8 * var(--u)) calc(2 * var(--u)); max-width: 86ch; }
+/* API keys: the sign-in pane's rows. Every row has the same parts in the same
+   places whatever its state, so setting or removing a key moves nothing. */
+.key-var { color: var(--dim); font-family: var(--mono); font-size: calc(12 * var(--u)); min-width: 22ch; }
+.key-state { min-width: 34ch; }
+.key-state.ok { color: var(--green); }
+.key-acts { margin-left: auto; display: inline-flex; gap: calc(8 * var(--u)); align-items: center; min-height: calc(26 * var(--u)); }
+.key-acts button { min-width: 11ch; }
+.key-input { background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: calc(3 * var(--u)) calc(8 * var(--u)); width: min(30ch, 100%); font-family: var(--mono); }
+.key-fixed { color: var(--dim); font-size: calc(12 * var(--u)); }
+.key-uses { margin-top: calc(3 * var(--u)); color: var(--dim); font-size: calc(12 * var(--u)); }
+.keys-foot { margin: calc(10 * var(--u)) calc(8 * var(--u)) calc(2 * var(--u)); }
 
 @media (max-width: 640px) {
   .adv-grid { grid-template-columns: 1fr; }

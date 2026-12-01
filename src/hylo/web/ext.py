@@ -41,6 +41,11 @@ An extension is a directory holding ``manifest.json``:
         "offer": ["claude_agent", "codex"],   in this order; others are hidden
         "default": "signed-in"            or an engine id
       },
+      "api_keys": {                       the setup page's "API keys" pane
+        "extra": [{"env": "LAB_SEARCH_KEY", "label": "Lab search",
+                   "purpose": "the lab's search tool"}],
+        "offer": ["ANTHROPIC_API_KEY", "LAB_SEARCH_KEY"]   only these, in
+      },                                  this order; [] hides the pane
       "bundle_groups": {                  headings in the tool picker
         "<toolkit>": [{"label": "Lookup", "bundles": ["search", "fetch"]}]
       },
@@ -140,6 +145,8 @@ class Extension:
     toolkits: list[str] = field(default_factory=list)
     # {"offer": [engine ids] | None, "default": engine id | "signed-in" | None}
     harness: dict[str, Any] | None = None
+    # {"offer": [variables] | None, "extra": [{"env", "label", "purpose"}]}
+    api_keys: dict[str, Any] | None = None
     hook: Hook | None = None
 
     @property
@@ -293,7 +300,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -412,6 +419,10 @@ def load_extension(directory: Path | str) -> Extension:
         ext.toolkits = list(kits)
     if data.get("harness") is not None:
         ext.harness = _harness(data["harness"], f"{where}: harness")
+    if data.get("api_keys") is not None:
+        from hylo.web import keys
+
+        ext.api_keys = keys.clean_extra(data["api_keys"], f"{where}: api_keys", ExtensionError)
     if data.get("hook") is not None:
         ext.hook = _load_hook(root, ext_id, data["hook"], where)
     return ext

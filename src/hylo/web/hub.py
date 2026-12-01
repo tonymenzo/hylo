@@ -30,6 +30,9 @@ under a prefix on the hub's port:
   POST /hub/api/engines/logout     {engine}
   POST /hub/api/sessions           {preset, task, fields, harness, advanced, curation} -> start one
   POST /hub/api/sessions/stop      {name}
+  GET  /hub/api/keys               provider keys: set or not, from where, used by what (never a value)
+  POST /hub/api/keys/set           {env, value}   into hylo's own .env
+  POST /hub/api/keys/unset         {env}
   GET  /hub/api/sessions/removal?name=   what deleting it takes and leaves
   POST /hub/api/sessions/rename    {name, to}     a stopped session
   POST /hub/api/sessions/delete    {name}         a stopped session, to the trash
@@ -100,6 +103,7 @@ from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
 from hylo.web.harness import Harness, HarnessError
+from hylo.web.keys import KeysError, Keys
 from hylo.web.logins import EngineLogins, LoginError
 from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _content_length, _Handler
 from hylo.web.state import ReplayCache, SessionView, toolkit_items
@@ -629,6 +633,14 @@ class Hub:
         self.harness = harness or Harness(self.logins)
         if policies:
             self.harness.policy = dict(policies[0].harness)
+        offers = [e.api_keys for e in self.extensions if e.api_keys]
+        self.keys = Keys(
+            engines=(self.harness.policy or {}).get("offer") if self.harness.policy else None,
+            extra=[item for block in offers for item in block["extra"]],
+            offer=next((block["offer"] for block in offers if block["offer"] is not None), None),
+            preset_keys=self._preset_keys,
+            subscription=self._subscription,
+        )
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -667,6 +679,41 @@ class Hub:
                         f"which is not a preset in {self.presets_dir}"
                     ) from exc
 
+    # ----- API keys (hylo.web.keys) -----
+
+    def _preset_keys(self) -> dict[str, tuple[str, list[str]]]:
+        """The variables the presets' ``llms`` entries name as their
+        key, with which entry of which preset names each."""
+        import yaml
+
+        out: dict[str, tuple[str, list[str]]] = {}
+        for rel, path in _walk(self.presets_dir, depth=0):
+            if path.suffix not in PRESET_SUFFIXES or not path.is_file():
+                continue
+            try:
+                if path.stat().st_size > MAX_PRESET_BYTES:
+                    continue
+                config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError):
+                continue
+            llms = config.get("llms") if isinstance(config, dict) else None
+            for entry, spec in (llms.items() if isinstance(llms, dict) else []):
+                name = spec.get("api_key_env") if isinstance(spec, dict) else None
+                if isinstance(name, str) and name:
+                    out.setdefault(name, (str(entry), []))[1].append(f"the llms entry {str(entry)[:40]} of preset {rel[:60]}")
+        return out
+
+    def _subscription(self, engine: str) -> bool | None:
+        """Whether ``engine`` is signed in with a subscription, from what
+        is known now (nothing is run or waited for)."""
+        try:
+            row = self.logins.engine(engine, wait=False)
+        except Exception:
+            return None
+        if row.get("checking") or not row.get("installed"):
+            return None
+        return bool(row.get("signed_in")) and row.get("how") == "subscription"
+
     # ----- info -----
 
     @property
@@ -684,6 +731,7 @@ class Hub:
             "records": self.records_dir is not None,
             "doctor": self.doctor is not None,
             "engines": self.logins.any_installed(),
+            "keys": bool(self.keys.listing()["keys"]),
             "extensions": [e.public() for e in self.extensions],
         }
 
@@ -1477,6 +1525,8 @@ class _HubHandler(_Handler):
                 return self._json(hub.doctor_result())
             if route == "engines":
                 return self._json(hub.logins.listing())
+            if route == "keys":
+                return self._json(hub.keys.listing())
             if route == "models":
                 return self._json(hub.models(q.get("preset", ""), q.get("engine")))
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -1526,6 +1576,16 @@ class _HubHandler(_Handler):
                     ))
                 except LoadoutExists as exc:
                     return self._json({"ok": False, "exists": True, "error": str(exc)}, HTTPStatus.CONFLICT)
+            if route in ("keys/set", "keys/unset"):
+                try:
+                    if route == "keys/set":
+                        return self._json(hub.keys.set(data.get("env"), data.get("value")))
+                    return self._json(hub.keys.unset(data.get("env")))
+                except KeysError as exc:
+                    return self._error(exc.status, str(exc))
+                except Exception:
+                    # Never the exception's own text: it could quote the body.
+                    return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "the key could not be changed")
             if route == "sessions/stop":
                 return self._json(hub.stop_session(data.get("name")))
             if route == "sessions/rename":
