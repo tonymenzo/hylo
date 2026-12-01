@@ -119,8 +119,7 @@ def test_engines_and_models_offered_for_a_preset(env):
     assert out["default"] == "claude_agent" and out["preset"]["engine"] == "claude_agent" and out["preset"]["model"] == "sonnet"
     claude = out["engines"][0]["models"]
     assert claude == [
-        {"id": "claude/default", "model": "default", "label": "default", "note": "(default) the CLI's default model"},
-        {"id": "claude/opus", "model": "opus", "label": "opus (claude-opus-test)", "note": ""},
+        {"id": "claude/opus", "model": "opus", "label": "opus (claude-opus-test)", "note": ""},   # "default" is the form's first choice
         {"id": "claude/haiku", "model": "haiku", "label": "haiku", "note": "cheap; routine work"},
     ]
     assert [m["id"] for m in out["engines"][1]["models"]] == ["codex/gx-main", "codex/gx-mini"]
@@ -134,7 +133,7 @@ def test_the_presets_own_engine_is_offered_when_it_is_another(env):
     assert api["label"] == "API keys" and api["login"] is False and api["signed_in"] is None
     assert [m["id"] for m in api["models"]] == ["default/api-model-small", "strong/api-model-large"]
     out = _req(env.web, "GET", "/hub/api/models?preset=custom.yaml")[1]
-    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": [], "more": False}
+    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": [], "more": False, "default_model": None}
     assert out["default"] == "scripted-none"
 
 

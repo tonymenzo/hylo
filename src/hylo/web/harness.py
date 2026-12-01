@@ -55,11 +55,46 @@ class HarnessError(ValueError):
     """An engine or model choice the hub refuses."""
 
 
+_PROBE = {"started": False, "done": False}
+_PROBE_LOCK = threading.Lock()
+
+
+def start_claude_probe() -> bool:
+    """Ask the Claude CLI, once and off the request's thread, which models
+    this account has and what each alias resolves to (one CLI start, no
+    prompt, no tokens). True while the answer is still awaited. Off when
+    ``HYLO_MODEL_PROBE=0``."""
+    import os
+
+    from hylo.engines import claude_agent as ca
+
+    if ca._MODEL_MAP or os.environ.get("HYLO_MODEL_PROBE", "1") == "0":  # noqa: SLF001
+        return False
+    with _PROBE_LOCK:
+        if _PROBE["started"]:
+            return not _PROBE["done"]
+        _PROBE["started"] = True
+
+    def run() -> None:
+        try:
+            from hylo import models
+
+            models._claude_entries()  # noqa: SLF001  (fills the table)
+        except Exception:
+            pass
+        finally:
+            _PROBE["done"] = True
+
+    threading.Thread(target=run, name="hylo-model-probe", daemon=True).start()
+    return True
+
+
 def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[ModelEntry]:
-    """The models hylo knows for ``engine``. Nothing is started to find
-    them: the Claude aliases are listed without asking the CLI what each
-    resolves to (unless this process already knows), Codex's come from
-    its own cached list, and API models from the preset's ``llms``."""
+    """The models hylo knows for ``engine``. No request waits on a
+    program: the Claude aliases are listed at once and the account's own
+    table (which models it has, what each alias resolves to) is fetched in
+    the background and used once known; Codex's come from its own cached
+    list, and API models from the preset's ``llms``."""
     from hylo import models
 
     if engine == "claude_agent":
@@ -67,6 +102,7 @@ def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[Mode
 
         if ca._MODEL_MAP:  # noqa: SLF001  (already probed: no CLI start)
             return models._claude_entries()  # noqa: SLF001
+        start_claude_probe()
         return [
             ModelEntry(
                 id=f"claude/{alias}", engine="claude_agent", source="claude", model=alias,
@@ -121,6 +157,10 @@ class Harness:
                 for name, cfg in llms.items()
             }
         key = engine if engine != "orchestral" else f"orchestral:{sorted((k, repr(v)) for k, v in llms.items())!r}"
+        if engine == "claude_agent":
+            from hylo.engines import claude_agent as ca
+
+            key = f"claude_agent:{len(ca._MODEL_MAP)}"  # noqa: SLF001  (the aliases alone are not kept once the table is known)
         now = time.monotonic()
         with self._lock:
             hit = self._cache.get(key)
@@ -204,7 +244,10 @@ class Harness:
         gateways = any(isinstance(cfg, dict) and cfg.get("discover") for cfg in llms.values())
         for row in rows:
             ask = row["id"] == current
-            row["models"] = [_row(e) for e in self._models(row["id"], llms, discover=ask)]
+            entries = self._models(row["id"], llms, discover=ask)
+            # The engine's default is the form's first choice ("Default"), not a model beside it.
+            row["default_model"] = next((e.resolves_to for e in entries if e.model == "default" and e.resolves_to), None)
+            row["models"] = [_row(e) for e in entries if not (row["id"] == "claude_agent" and e.model == "default")]
             row["more"] = row["id"] == "orchestral" and gateways and not ask
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
         models = config.get("models") if isinstance(config.get("models"), dict) else {}
@@ -213,6 +256,7 @@ class Harness:
         return {
             "ok": True,
             "engines": rows,
+            "probing": bool(_PROBE["started"] and not _PROBE["done"]),
             "default": default,
             "preset": {
                 "engine": preset,

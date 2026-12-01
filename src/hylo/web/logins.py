@@ -132,7 +132,8 @@ class _Codex(Adapter):
         text = (stdout + stderr).lower()
         if "not logged in" in text:
             return False, ""
-        return True, "ChatGPT" if "chatgpt" in text else "API key" if "api key" in text else ""
+        # A ChatGPT account is Codex's subscription sign-in; the word matches the other engine's.
+        return True, "subscription" if "chatgpt" in text else "API key" if "api key" in text else ""
 
 
 # Keyed by hylo's engine names (``root.engine`` in a config). The

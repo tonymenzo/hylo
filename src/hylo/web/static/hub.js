@@ -397,7 +397,8 @@
   }
   function detailsList(p, file) {
     const d = p.details || {};
-    const rows = [["file", file ? p.id : null], ["engine", d.engine], ["model", d.model], ["deepest level", d.max_depth],
+    // The engine and model are the Harness and Model rows' to say: a preset's own are replaced by them.
+    const rows = [["file", file ? p.id : null], ["deepest level", d.max_depth],
       ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)],
       ["may take up to", d.ceiling == null ? null : ceilingText(d.ceiling, "nothing")]];
     return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
@@ -611,7 +612,9 @@
     let data = H.cache.get(id);
     if (!data) {
       try { data = await call(`models?preset=${encodeURIComponent(id)}`); } catch { return; }
-      H.cache.set(id, data);
+      // While an engine's own model table is still being fetched, ask again shortly and keep nothing.
+      if (data.probing && (H.probes = (H.probes || 0) + 1) <= 30) setTimeout(() => { if (S.preset === id) loadHarness(); }, 2000);
+      else H.cache.set(id, data);
     }
     if (S.preset !== id) return;
     H.data = data;
@@ -664,7 +667,7 @@
     // root model: the engine's models, or free text when hylo lists none
     const same = row && row.id === d.preset.engine;
     const preset = same && d.preset.model ? d.preset.model : null;
-    const first = { id: "", label: preset ? `Preset (${preset})` : "Default" };
+    const first = { id: "", label: preset ? `Preset (${preset})` : row && row.default_model ? `Default (${row.default_model})` : "Default" };
     const select = $("#root-model"), text = $("#root-model-text");
     const free = !row || !row.models.length;
     select.hidden = free; text.hidden = !free;

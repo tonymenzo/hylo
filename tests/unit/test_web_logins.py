@@ -403,7 +403,7 @@ def test_sign_in_with_a_device_code(env):
     (env.state / "approve").write_text("")                                   # the user finishes on the provider's page
     assert _wait(lambda: env.engine("codex")["signed_in"], timeout=10)
     row = env.engine("codex")
-    assert row["how"] == "ChatGPT" and row["attempt"]["state"] == "signed_in" and row["attempt"]["user_code"] is None
+    assert row["how"] == "subscription" and row["attempt"]["state"] == "signed_in" and row["attempt"]["user_code"] is None
     assert [a for a in env.argv() if "status" not in a] == [["codex", "login", "--device-auth"]]
     assert all(NOISE not in body and "\x1b" not in body for body in env.bodies)
 
