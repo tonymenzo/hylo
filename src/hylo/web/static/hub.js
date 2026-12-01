@@ -246,6 +246,9 @@
   }
   function setMode(mode) {
     S.mode = mode;
+    // Manual starts from the preset's own ceiling, not from nothing.
+    const d = (presetById(S.preset) || {}).details || {};
+    if (mode === "manual" && Picker && !Picker.counts().toolkits && d.ceiling_loadout) Picker.useLoadout(d.ceiling_loadout);
     paintCuration();
     $(`#curation-mode [data-mode="${mode}"]`).focus();
   }

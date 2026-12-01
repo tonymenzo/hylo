@@ -284,6 +284,9 @@ def preset_details(path: Path) -> dict[str, Any]:
     if toolbase is not None and toolbase.get("enabled") is not False:
         authority = toolbase.get("authority", "loadout")
         out["ceiling"] = authority if isinstance(authority, str) else _toolkit_items(authority)
+        # The named loadout that is the ceiling, when the preset names one.
+        if authority == "loadout" and isinstance(toolbase.get("loadout"), str):
+            out["ceiling_loadout"] = toolbase["loadout"]
     return out
 
 

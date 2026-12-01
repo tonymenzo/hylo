@@ -76,6 +76,17 @@ dl.kv dd { margin: 0; word-break: break-word; }
 #new-form .pk-search { flex: 1 1 220px; width: auto; min-width: 160px; background: var(--bg-2); border: 1px solid var(--faint); border-radius: 6px; padding: 4px 8px; }
 .pk-from, .pk-save { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 #new-form .pk-loadouts, #new-form .pk-save-name { width: auto; padding: 2px 6px; font-size: 12px; }
+/* The loadout selector, flat like the buttons beside it: no native bevel or
+   shading, a plain chevron drawn with two gradients. */
+#new-form select.pk-loadouts {
+  -webkit-appearance: none; appearance: none; box-shadow: none; outline-offset: 2px;
+  background-color: transparent; border: 1px solid var(--faint); border-radius: 6px;
+  color: var(--fg); font: inherit; font-size: 11px; line-height: 18px; padding: 0 22px 0 8px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 8px, calc(100% - 7px) 8px; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+}
+#new-form select.pk-loadouts:hover { border-color: var(--green); }
+#new-form select.pk-loadouts option { background: var(--bg-2); color: var(--fg); }
 #new-form .pk-save-name { width: 13ch; }
 .pk-summary { padding: 6px 12px; font-size: 12px; color: var(--green-mid); border-bottom: 1px solid var(--bg-3); position: sticky; top: 38px; background: var(--bg); z-index: 2; }
 .pk-list { padding: 4px 6px 8px; }

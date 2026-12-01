@@ -280,24 +280,30 @@
         for (const el of list.querySelectorAll("[data-key]")) if (el.dataset.key === active) { el.focus(); break; }
       }
     }
-    function changed() { render(); onChange(); }
+    // A loadout stays named in the selector until the selection is edited.
+    function changed(fromLoadout) {
+      if (!fromLoadout && loadoutSel) loadoutSel.value = "";
+      render(); onChange();
+    }
 
     // ---------- loadouts ----------
     async function refreshLoadouts() {
       let data;
       try { data = await call("loadouts"); } catch { return; }
+      const kept = loadoutSel.value;
       fill(loadoutSel, h("option", { value: "", text: "Loadout…" }),
         data.loadouts.map((l) => h("option", { value: l.name, text: l.scope === "project" ? l.name : `${l.name} (${l.scope})` })));
       loadoutSel.hidden = !data.loadouts.length;
+      if ([...loadoutSel.options].some((o) => o.value === kept)) loadoutSel.value = kept;
     }
     async function useLoadout(name) {
       if (!name) return;
       try {
         const data = await call(`loadout?name=${encodeURIComponent(name)}`);
         load(data.selection);
-        changed();
-      } catch (e) { toast(`loadout ${name}: ${e.message || e}`, true); }
-      loadoutSel.value = "";
+        changed(true);
+        loadoutSel.value = name;
+      } catch (e) { toast(`loadout ${name}: ${e.message || e}`, true); loadoutSel.value = ""; }
     }
     function saveControls() {
       const name = h("input", { type: "text", class: "pk-save-name", placeholder: "Name", maxlength: 64, spellcheck: "false", "aria-label": "Loadout name" });
@@ -346,7 +352,7 @@
       refreshLoadouts();
     }
 
-    return { setCatalog, mount, selection, load, clear, summary, counts, render,
+    return { setCatalog, mount, selection, load, clear, summary, counts, render, useLoadout,
       selectAll() { for (const n of kits.keys()) setKit(n, true); } };
   };
 })();
