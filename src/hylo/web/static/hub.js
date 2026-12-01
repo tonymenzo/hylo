@@ -193,7 +193,7 @@
         h("div", { class: "axis-desc", text: picked ? picked.description : "" }));
     });
     let foot;
-    if (preset) foot = h("div", { class: "axis-foot" }, preset.description ? h("span", { class: "dim", text: preset.description }) : null, disclosure(preset, false));
+    if (preset) foot = h("div", { class: "axis-foot" }, disclosure(preset, false));
     else foot = h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
     fill(box, controls, foot);
   }
@@ -264,11 +264,11 @@
     if (manual) hint = `Selection: ${Picker.summary()}.`;
     else if (S.narrow) hint = `Starts with ${starts}, within the selection. Ceiling: ${Picker.summary()}.`;
     else hint = `Starts with ${starts}. Ceiling: ${ceiling}.`;
-    $("#curation-hint").textContent = hint;
     $("#curation-desc").textContent = manual
-      ? "The root agent works with a fixed selection of tools. Nothing outside the selection can be granted; workers receive subsets of it."
-      : "The root agent acquires tools as the work requires, for itself and its workers, up to a ceiling.";
-    $("#narrow-row").hidden = manual;
+      ? "Tools are fixed to the selection below; nothing outside it can be granted."
+      : "Tools are acquired as the work requires, up to a ceiling.";
+    $("#curation-desc").title = hint;
+    $("#narrow-row").style.visibility = manual ? "hidden" : "visible";
     $("#picker").hidden = !(manual || S.narrow);
   }
   function curation() {
@@ -379,7 +379,6 @@
     for (const v of document.querySelectorAll(".hub-view")) v.classList.toggle("active", v.id === `view-${view}`);
     if (location.hash !== `#${view}`) history.replaceState(null, "", `${location.pathname}#${view}`);
     if (view === "sessions") refreshSessions();
-    if (view === "new") loadPresets();
     if (view === "records") loadRecords();
     ExtViews.get(view)?.show();
   }
@@ -428,7 +427,8 @@
     window.HyloExt.brand(S.info);
     document.title = S.info.name;
     $("#hub-version").textContent = `hylo ${S.info.version}`;
-    $('#views [data-view="new"]').hidden = !S.info.presets;
+    $("#new-wrap").hidden = !S.info.presets;
+    if (S.info.presets) loadPresets();
     $('#views [data-view="records"]').hidden = !S.info.records;
     $('#views [data-view="setup"]').hidden = !S.info.doctor;
     S.axes = (S.info.extensions.find((e) => e.preset_axes) || {}).preset_axes || null;

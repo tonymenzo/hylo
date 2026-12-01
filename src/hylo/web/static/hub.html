@@ -14,7 +14,6 @@
     <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
     <nav id="views" role="tablist">
       <button data-view="sessions" class="active">sessions</button>
-      <button data-view="new" hidden>new session</button>
       <button data-view="records" hidden>records</button>
       <button data-view="setup" hidden>setup <span id="setup-flag" class="flag" hidden>!</span></button>
     </nav>
@@ -26,13 +25,7 @@
 
   <main id="hub-main">
     <section id="view-sessions" class="hub-view active">
-      <div class="pane">
-        <h2 class="pane-title">sessions</h2>
-        <div id="sessions"><div class="empty">loading…</div></div>
-      </div>
-    </section>
-
-    <section id="view-new" class="hub-view">
+      <div id="new-wrap" hidden>
       <form id="new-form" class="pane" autocomplete="off">
         <h2 class="pane-title">new session</h2>
 
@@ -48,17 +41,14 @@
               <button type="button" role="radio" data-mode="dynamic" aria-checked="true" class="active">Dynamic</button>
               <button type="button" role="radio" data-mode="manual" aria-checked="false">Manual</button>
             </div>
-            <div id="curation-desc" class="axis-desc"></div>
-          </div>
-          <div class="axis-foot curation-foot">
-            <span id="curation-hint" class="dim"></span>
-            <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Restrict the ceiling</label>
+            <div class="axis-desc curation-desc"><span id="curation-desc"></span>
+              <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Restrict the ceiling</label></div>
           </div>
           <div id="picker" hidden></div>
         </div>
 
         <h3><label for="task">Initial request</label></h3>
-        <textarea id="task" rows="3" placeholder="Optional. The session starts idle when this is left empty."></textarea>
+        <textarea id="task" rows="2" placeholder="Optional. The session starts idle when this is left empty."></textarea>
 
         <div id="ext-fields"></div>
         <div class="form-foot">
@@ -66,7 +56,13 @@
           <span id="start-status" class="dim" aria-live="polite"></span>
         </div>
       </form>
+      </div>
+      <div class="pane">
+        <h2 class="pane-title">sessions</h2>
+        <div id="sessions"><div class="empty">loading…</div></div>
+      </div>
     </section>
+
 
     <section id="view-records" class="hub-view">
       <div class="pane">
@@ -78,7 +74,7 @@
     <section id="view-setup" class="hub-view">
       <div class="pane">
         <h2 class="pane-title">setup</h2>
-        <div class="pane-tools"><button id="doctor-run" class="small-btn" type="button">check again</button></div>
+        <div class="pane-tools"><button id="doctor-run" class="small-btn" type="button">Check again</button></div>
         <div id="doctor"><div class="empty">checking…</div></div>
       </div>
     </section>

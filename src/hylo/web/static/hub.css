@@ -54,7 +54,13 @@ dl.kv dd { margin: 0; word-break: break-word; }
 #axes { display: grid; gap: 10px; }
 .axis { display: grid; grid-template-columns: minmax(90px, 150px) max-content 1fr; gap: 4px 14px; align-items: center; }
 .axis-label { color: var(--fg); }
-.axis-desc { color: var(--dim); font-size: 12px; min-width: 0; }
+/* One line, never wrapping: changing an option changes the words, not the layout. */
+.axis-desc { color: var(--dim); font-size: 12px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 26px; height: 26px; }
+.curation-desc { display: flex; gap: 18px; align-items: center; }
+.curation-desc > span { flex: none; }
+.curation-desc { overflow: visible; }
+#new-wrap { margin-bottom: 22px; }
+#new-wrap .axis-foot { min-height: 18px; }
 .seg.big { justify-self: start; }
 .seg.big button { padding: 4px 14px; font-size: 12px; }
 .seg button.active { background: var(--green); color: var(--bg); }
