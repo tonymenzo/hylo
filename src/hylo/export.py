@@ -34,6 +34,7 @@ are not part of an export.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tarfile
@@ -46,7 +47,7 @@ from hylo.provenance import SCHEMA_VERSION, read_manifest, summarize
 
 _RECORD_SUFFIXES = {".json", ".jsonl", ".md", ".txt", ".yaml", ".yml"}
 # Inside sandboxes: harness plumbing, not the agent's work.
-_SKIP_IN_SANDBOX = {".claude", ".codex_home", "__pycache__", ".DS_Store"}
+_SKIP_IN_SANDBOX = {".claude", ".codex_home", ".hylo", "__pycache__", ".DS_Store"}
 
 
 def export_session(
@@ -81,11 +82,21 @@ def export_session(
 
     copied: dict[str, int] = {}
     omitted: list[dict[str, Any]] = []
+    shared: dict[str, str] = {}
     if sandboxes:
+        recorded = _recorded_sandboxes(session_dir)
+        owner_of: dict[Path, str] = {}
         for a in summary["agents"]:
-            src = _sandbox_of(a, session_dir, store)
+            src = _sandbox_of(a, session_dir, store, recorded.get(a["id"]), out_dir)
             if src is None:
                 continue
+            # Agents given no directory of their own work in their parent's:
+            # those files are copied once, under the first agent that has them.
+            real = src.resolve()
+            if real in owner_of:
+                shared[a["id"]] = owner_of[real]
+                continue
+            owner_of[real] = a["id"]
             n = _copy_sandbox(src, out_dir / "sandboxes" / a["id"], max_file_mb, omitted, a["id"])
             if n:
                 copied[a["id"]] = n
@@ -110,6 +121,7 @@ def export_session(
             "agents": len(agent_ids),
             "event_logs": sum(1 for _ in (out_dir / "agents").glob("*.jsonl")),
             "sandbox_files": copied,
+            "shared_sandboxes": shared,
             "omitted_files": omitted,
         },
         "view": "hylo web --replay <this directory or its .tar.gz>",
@@ -175,11 +187,65 @@ def _copy_text(src: Path, dst: Path, clean: Callable[[str], str]) -> None:
     dst.write_text(clean(src.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
 
 
-def _sandbox_of(agent: dict[str, Any], session_dir: Path, store: Path) -> Path | None:
+def _recorded_sandboxes(session_dir: Path) -> dict[str, str]:
+    """Each agent's working directory as its spawn recorded it: the
+    ``sandbox_dir`` a config or a parent gave it, which need not be in the
+    store (a run that works in its project's own directory, say)."""
+    out: dict[str, str] = {}
+    try:
+        lines = (session_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("kind") != "spawn":
+            continue
+        payload = entry.get("payload") or {}
+        aid = (payload.get("addr") or {}).get("id")
+        path = (payload.get("spec") or {}).get("sandbox_dir")
+        if aid and isinstance(path, str) and path:
+            out[aid] = path
+    return out
+
+
+def _sandbox_of(
+    agent: dict[str, Any],
+    session_dir: Path,
+    store: Path,
+    recorded: str | None = None,
+    out_dir: Path | None = None,
+) -> Path | None:
     for cand in (session_dir / "sandboxes" / agent["id"], store / "sandboxes" / agent["id"]):
         if cand.is_dir():
             return cand
+    # Outside the store: where the journal says the agent worked, if that
+    # is still a directory here. Never one that holds the store or the export
+    # being written (it would copy the record into itself), and never a
+    # filesystem root or a home directory.
+    if recorded and os.path.isabs(recorded):
+        cand = Path(recorded)
+        try:
+            real = cand.resolve()
+        except OSError:
+            return None
+        if not real.is_dir() or real == Path(real.anchor) or real == Path.home().resolve():
+            return None
+        for inner in (store, session_dir, out_dir):
+            if inner is not None and _within(Path(inner).resolve(), real):
+                return None
+        return cand
     return None
+
+
+def _within(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
 
 
 def _copy_sandbox(src: Path, dst: Path, max_mb: float, omitted: list, aid: str) -> int:
