@@ -313,6 +313,7 @@ def cmd_web_hub(
     records_dir: Path | None = None,
     ext_dirs: list[Path] | None = None,
     doctor: str | None = None,
+    project_root: Path | None = None,
     port: int = DEFAULT_PORT,
     host: str = "127.0.0.1",
     open_browser: bool = True,
@@ -340,10 +341,17 @@ def cmd_web_hub(
     except (ExtensionError, ValueError) as exc:
         _ui.print_error(console, str(exc))
         return 2
-    hub = Hub(
-        store_dir=store_dir, presets_dir=presets_dir, records_dir=records_dir,
-        doctor=argv, extensions=extensions,
-    )
+    if project_root is not None and not project_root.is_dir():
+        _ui.print_error(console, f"--project: {project_root} is not a directory")
+        return 2
+    try:
+        hub = Hub(
+            store_dir=store_dir, presets_dir=presets_dir, records_dir=records_dir,
+            doctor=argv, extensions=extensions, project_root=project_root,
+        )
+    except ExtensionError as exc:
+        _ui.print_error(console, str(exc))
+        return 2
     try:
         web = HubServer(hub, host=host, port=port)
     except OSError as exc:

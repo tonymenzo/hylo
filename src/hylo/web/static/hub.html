@@ -35,10 +35,26 @@
     <section id="view-new" class="hub-view">
       <form id="new-form" class="pane" autocomplete="off">
         <h2 class="pane-title">new session</h2>
-        <h3>Preset</h3>
-        <div id="presets" role="radiogroup" aria-label="Preset"></div>
-        <h3><label for="task">Task <span class="dim">(optional)</span></label></h3>
-        <textarea id="task" rows="5" placeholder="What should the root agent do first? Leave empty to start idle."></textarea>
+
+        <h3 id="preset-title">Preset</h3>
+        <div id="axes" hidden></div>
+        <div id="presets" role="radiogroup" aria-labelledby="preset-title"></div>
+
+        <h3><label for="task">First task <span class="dim">(optional)</span></label></h3>
+        <textarea id="task" rows="3" placeholder="What should the root agent do first? Leave empty to start idle."></textarea>
+
+        <h3 id="tools-title">Tools</h3>
+        <p id="tools-note" class="dim small" hidden></p>
+        <div id="tools" hidden>
+          <div id="curation-mode" class="seg" role="radiogroup" aria-labelledby="tools-title">
+            <button type="button" role="radio" data-mode="dynamic" aria-checked="true" class="active">The agent chooses</button>
+            <button type="button" role="radio" data-mode="manual" aria-checked="false">I choose</button>
+          </div>
+          <p id="curation-hint" class="hint"></p>
+          <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Limit what the agent may take</label>
+          <div id="picker" hidden></div>
+        </div>
+
         <div id="ext-fields"></div>
         <div class="form-foot">
           <button id="start" type="submit" class="primary">start session</button>
@@ -72,6 +88,7 @@
   </div>
 </div>
 <script src="/static/ext.js"></script>
+<script src="/static/picker.js"></script>
 <script src="/static/hub.js"></script>
 </body>
 </html>

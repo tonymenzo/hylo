@@ -1,4 +1,4 @@
-/* hylo web — the hub page: sessions, presets, records, setup.
+/* hylo web — the hub page: sessions, a new-session form, records, setup.
  *
  * Every call carries the hub's token in a header. The token arrives
  * once in the URL (?token=), is kept in sessionStorage and taken out of
@@ -6,7 +6,12 @@
  */
 "use strict";
 (() => {
-  const S = { token: null, info: null, view: "sessions", preset: null, sessions: [] };
+  const S = {
+    token: null, info: null, view: "sessions", sessions: [],
+    presets: [], preset: null,        // the chosen preset's id, or null when none can be started
+    axes: null, choice: {},           // an extension's preset axes, and the option picked on each
+    catalog: null, mode: "dynamic", narrow: false,
+  };
   const POLL_MS = 4000;
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -28,7 +33,9 @@
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
 
   // ---------- API ----------
-  async function call(path, { method = "GET", body = null } = {}) {
+  /** JSON from /hub/api/<path>; throws on an error status. With
+   *  ``raw`` it returns {status, ok, data} and leaves errors to the caller. */
+  async function call(path, { method = "GET", body = null, raw = false } = {}) {
     const headers = { "X-Hylo-Token": S.token };
     if (body != null) headers["Content-Type"] = "application/json";
     let res;
@@ -41,7 +48,8 @@
     setConn(res.status < 500);
     if (res.status === 401) { $("#gate").hidden = false; throw new Error("unauthorized"); }
     const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
-    if (!res.ok || data.ok === false && data.error && !("rows" in data)) throw new Error(data.error || res.statusText);
+    if (raw) return { status: res.status, ok: res.ok, data };
+    if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   }
   function setConn(ok) {
@@ -50,7 +58,8 @@
     el.title = ok ? "connected" : "connection lost";
   }
   function toast(text, err = false) {
-    const el = h("div", { class: "toast" + (err ? " err" : ""), text });
+    const el = h("div", { class: "toast" + (err ? " err" : ""), text, role: err ? "alert" : "status" });
+    el.addEventListener("click", () => el.remove());
     $("#toasts").append(el);
     setTimeout(() => el.remove(), 7000);
   }
@@ -70,8 +79,14 @@
     while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
     return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
   }
+  function itemsText(items, none) {
+    if (typeof items === "string") return items;
+    if (!items || !items.length) return none;
+    return items.length > 4 ? `${items.slice(0, 4).join(", ")} and ${items.length - 4} more` : items.join(", ");
+  }
 
   // ---------- sessions ----------
+  const stopping = new Set();   // sessions whose stop button was pressed once
   async function refreshSessions() {
     let data;
     try { data = await call("sessions"); } catch { return; }
@@ -80,49 +95,186 @@
     if (!data.sessions.length) {
       return fill(box, h("div", { class: "empty", text: S.info.presets ? "No sessions yet. Start one from “new session”." : "No sessions yet." }));
     }
-    const row = (s) => h("tr", null,
-      h("td", null, h("span", { class: "state" }, h("span", { class: `dot ${s.state}` }), s.state)),
-      h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : s.name),
-      h("td", { class: "wide", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
-      h("td", { class: "num", text: s.agents ?? "—" }),
-      h("td", { class: "num", text: money(s.cost) }),
-      h("td", { class: "acts" },
-        s.state === "running" ? h("button", { class: "small-btn stop", type: "button", text: "stop", onclick: (e) => stop(s.name, e.currentTarget) }) : null,
-        s.url ? h("a", { class: "open", href: s.url, text: s.live ? "open" : "replay" }) : h("span", { class: "dim small", text: "no web view" })));
+    const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    const row = (s) => {
+      const stop = s.state === "running" ? h("button", {
+        class: `small-btn stop${stopping.has(s.name) ? " sure" : ""}`, type: "button",
+        text: stopping.has(s.name) ? "really stop?" : "stop",
+        title: "Its agents end; the record stays for replay.",
+        onclick: (e) => stopSession(s.name, e.currentTarget),
+      }) : null;
+      if (stop) stop.dataset.key = `stop:${s.name}`;
+      return h("tr", null,
+        h("td", null, h("span", { class: "state" }, h("span", { class: `dot ${s.state}` }), s.state)),
+        h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : s.name),
+        h("td", { class: "wide", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
+        h("td", { class: "num", text: s.agents ?? "—" }),
+        h("td", { class: "num", text: money(s.cost) }),
+        h("td", { class: "wide tools-cell", text: itemsText(s.toolkits, "—"), title: (s.toolkits || []).join(", ") }),
+        h("td", { class: "acts" }, stop,
+          s.url ? h("a", { class: "open", href: s.url, text: s.live ? "open" : "replay" }) : h("span", { class: "dim small", text: "no web view" })));
+    };
     fill(box, h("table", { class: "hub-table" },
       h("thead", null, h("tr", null,
         h("th", { text: "state" }), h("th", { text: "session" }), h("th", { class: "wide", text: "started" }),
-        h("th", { class: "num", text: "agents" }), h("th", { class: "num", text: "cost" }), h("th"))),
+        h("th", { class: "num", text: "agents" }), h("th", { class: "num", text: "cost" }),
+        h("th", { class: "wide", text: "starting toolkits" }), h("th"))),
       h("tbody", null, data.sessions.map(row))),
       data.truncated ? h("p", { class: "dim small", text: "Older sessions are not listed." }) : null);
+    if (focused) for (const el of box.querySelectorAll("[data-key]")) if (el.dataset.key === focused) { el.focus(); break; }
   }
-  async function stop(name, btn) {
-    if (!window.confirm(`Stop session ${name}? Its agents end; the record stays for replay.`)) return;
+  /** Two presses: the first arms the button, the second stops. */
+  async function stopSession(name, btn) {
+    if (!stopping.has(name)) {
+      stopping.add(name);
+      btn.textContent = "really stop?"; btn.classList.add("sure");
+      setTimeout(() => { if (stopping.delete(name)) refreshSessions(); }, 5000);
+      return;
+    }
+    stopping.delete(name);
     btn.disabled = true; btn.textContent = "stopping…";
     try { await call("sessions/stop", { method: "POST", body: { name } }); }
     catch (e) { toast(`stop ${name}: ${e.message || e}`, true); }
     refreshSessions();
   }
 
-  // ---------- new session ----------
+  // ---------- new session: the preset ----------
+  const presetById = (id) => S.presets.find((p) => p.id === id) || null;
+  function ceilingText(ceiling, none) {
+    if (ceiling === "loadout") return "the project's active loadout";
+    if (ceiling === "all") return "every installed toolkit";
+    return itemsText(ceiling, none);
+  }
+  function detailsList(p, file) {
+    const d = p.details || {};
+    const rows = [["file", file ? p.id : null], ["engine", d.engine], ["model", d.model], ["deepest level", d.max_depth],
+      ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)],
+      ["may take up to", d.ceiling == null ? null : ceilingText(d.ceiling, "nothing")]];
+    return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
+  }
+  /** A preset's facts, closed until asked for. Behind axes the file
+   *  name is left out: the axes are how that preset is named. */
+  function disclosure(p, file = true) {
+    return h("details", { class: "more" }, h("summary", { text: "details" }), detailsList(p, file));
+  }
+  function paintCards() {
+    const box = $("#presets");
+    if (!S.presets.length) return fill(box, h("div", { class: "empty", text: "The presets directory holds no .yaml config." }));
+    if (!presetById(S.preset)) S.preset = S.presets[0].id;
+    fill(box, S.presets.map((p) => {
+      const input = h("input", { type: "radio", name: "preset", value: p.id });
+      input.checked = p.id === S.preset;
+      input.addEventListener("change", () => { S.preset = p.id; presetChanged(); });
+      return h("div", { class: "preset" },
+        h("label", null, input, h("b", { text: p.title }), p.description ? h("span", { class: "desc", text: p.description }) : null),
+        disclosure(p));
+    }));
+  }
+  function axisEntry() {
+    return S.axes.presets.find((e) => S.axes.axes.every((a) => e.when[a.id] === S.choice[a.id])) || null;
+  }
+  function paintAxes() {
+    const box = $("#axes");
+    const entry = axisEntry();
+    const preset = entry && entry.preset ? presetById(entry.preset) : null;
+    S.preset = preset ? preset.id : null;
+    const controls = S.axes.axes.map((axis) => {
+      const picked = axis.options.find((o) => o.id === S.choice[axis.id]);
+      const labelId = `axis-${axis.id}`;
+      return h("div", { class: "axis" },
+        h("div", { class: "axis-label", id: labelId, text: axis.label }),
+        h("div", { class: "seg big", role: "radiogroup", "aria-labelledby": labelId }, axis.options.map((o) => {
+          const on = o.id === S.choice[axis.id];
+          const btn = h("button", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", class: on ? "active" : null, text: o.label,
+            onclick: () => { S.choice[axis.id] = o.id; paintAxes(); presetChanged(); $(`#axes [data-key="${axis.id}:${o.id}"]`)?.focus(); } });
+          btn.dataset.key = `${axis.id}:${o.id}`;
+          return btn;
+        })),
+        h("div", { class: "axis-desc", text: picked ? picked.description : "" }));
+    });
+    let foot;
+    if (preset) foot = h("div", { class: "axis-foot" }, preset.description ? h("span", { class: "dim", text: preset.description }) : null, disclosure(preset, false));
+    else foot = h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
+    fill(box, controls, foot);
+  }
   async function loadPresets() {
     let data;
     try { data = await call("presets"); } catch { return; }
-    const box = $("#presets");
-    if (!data.presets.length) {
-      $("#start").disabled = true;
-      return fill(box, h("div", { class: "empty", text: "The presets directory holds no .yaml config." }));
-    }
-    if (!data.presets.some((p) => p.id === S.preset)) S.preset = data.presets[0].id;
-    fill(box, data.presets.map((p) => {
-      const input = h("input", { type: "radio", name: "preset", value: p.id, checked: p.id === S.preset });
-      input.addEventListener("change", () => { S.preset = p.id; });
-      return h("label", { class: "preset" }, input,
-        h("b", { text: p.title }),
-        p.description ? h("span", { class: "desc", text: p.description }) : null,
-        h("span", { class: "pid", text: p.id }));
-    }));
+    S.presets = data.presets;
+    if (S.axes) { $("#axes").hidden = false; $("#presets").hidden = true; paintAxes(); }
+    else paintCards();
+    presetChanged();
   }
+  function presetChanged() {
+    $("#start").disabled = !S.preset;
+    paintCuration();
+  }
+
+  // ---------- new session: tools ----------
+  let Picker = null;
+  function groupsFor(kit) {
+    for (const ext of S.info.extensions) {
+      const groups = (ext.bundle_groups || {})[kit];
+      if (groups) return groups;
+    }
+    return null;
+  }
+  async function loadCatalog() {
+    let data;
+    try { data = await call("catalog"); } catch { data = { available: false, reason: "the catalog could not be loaded" }; }
+    const note = $("#tools-note");
+    if (!data.available) {
+      S.catalog = null;
+      $("#tools").hidden = true;
+      note.hidden = false;
+      note.textContent = `Tool curation is not available here (${data.reason}); the session uses the preset's own tools.`;
+      return;
+    }
+    S.catalog = data;
+    note.hidden = true;
+    $("#tools").hidden = false;
+    Picker = window.HyloPicker({ h, fill, call, toast, groupsFor, onChange: paintCuration });
+    Picker.setCatalog(data);
+    Picker.mount($("#picker"));
+    for (const b of document.querySelectorAll("#curation-mode button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+    $("#narrow").addEventListener("change", (e) => {
+      S.narrow = e.target.checked;
+      if (S.narrow && !Picker.counts().toolkits) { Picker.selectAll(); Picker.render(); }
+      paintCuration();
+    });
+    paintCuration();
+  }
+  function setMode(mode) {
+    S.mode = mode;
+    paintCuration();
+    $(`#curation-mode [data-mode="${mode}"]`).focus();
+  }
+  function paintCuration() {
+    if (!S.catalog || !Picker) return;
+    for (const b of document.querySelectorAll("#curation-mode button")) {
+      const on = b.dataset.mode === S.mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    const manual = S.mode === "manual";
+    const d = (presetById(S.preset) || {}).details || {};
+    const starts = d.loadout ? `the loadout ${d.loadout}` : itemsText(d.toolkits, "no toolkits");
+    const ceiling = d.ceiling == null ? "nothing more" : ceilingText(d.ceiling, "nothing more");
+    let hint;
+    if (manual) hint = `The root agent starts with exactly what you pick (${Picker.summary()}), and nothing beyond it can be granted. If it has workers, it can still hand parts of this to them.`;
+    else if (S.narrow) hint = `The root agent starts with the preset's toolkits (${starts}) where your limit allows, and may take at most what you pick: ${Picker.summary()}.`;
+    else hint = `The root agent starts with the preset's toolkits (${starts}) and may give itself and its workers more, up to ${ceiling}.`;
+    $("#curation-hint").textContent = hint;
+    $("#narrow-row").hidden = manual;
+    $("#picker").hidden = !(manual || S.narrow);
+  }
+  function curation() {
+    if (!S.catalog || !Picker) return null;
+    if (S.mode === "manual") return { mode: "manual", selection: Picker.selection() };
+    return S.narrow ? { mode: "dynamic", selection: Picker.selection() } : { mode: "dynamic" };
+  }
+
+  // ---------- new session: extension fields, start ----------
   function fieldInput(ext, f) {
     const id = `f-${ext.id}-${f.name}`;
     let input;
@@ -145,7 +297,7 @@
       if (!ext.fields.length) continue;
       groups.push(h("div", { class: "ext-group" }, ext.fields.map((f) => fieldInput(ext, f))));
     }
-    fill($("#ext-fields"), groups);
+    fill($("#ext-fields"), groups.length ? [h("h3", { text: "Options" }), ...groups] : []);
   }
   function readFields() {
     const out = {};
@@ -165,7 +317,10 @@
     const btn = $("#start"), status = $("#start-status");
     btn.disabled = true; status.textContent = "starting…";
     try {
-      const out = await call("sessions", { method: "POST", body: { preset: S.preset, task: $("#task").value, fields: readFields() } });
+      const body = { preset: S.preset, task: $("#task").value, fields: readFields() };
+      const c = curation();
+      if (c) body.curation = c;
+      const out = await call("sessions", { method: "POST", body });
       location.assign(out.url);
     } catch (e) {
       status.textContent = "";
@@ -273,12 +428,15 @@
     $('#views [data-view="new"]').hidden = !S.info.presets;
     $('#views [data-view="records"]').hidden = !S.info.records;
     $('#views [data-view="setup"]').hidden = !S.info.doctor;
+    S.axes = (S.info.extensions.find((e) => e.preset_axes) || {}).preset_axes || null;
+    if (S.axes) for (const axis of S.axes.axes) S.choice[axis.id] = axis.options[0].id;
     addPanels();
     buildFields();
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     $("#new-form").addEventListener("submit", start);
     $("#doctor-run").addEventListener("click", () => loadDoctor(true));
     if (S.info.doctor) loadDoctor();
+    if (S.info.presets) loadCatalog();
 
     const wanted = location.hash.slice(1);
     const tab = wanted && document.querySelector(`#views button[data-view="${CSS.escape(wanted)}"]:not([hidden])`);

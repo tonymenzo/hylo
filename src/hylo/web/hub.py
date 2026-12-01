@@ -18,7 +18,11 @@ under a prefix on the hub's port:
   GET  /hub/api/records            exports in the records directory
   GET  /hub/api/doctor             the setup checklist (cached briefly)
   POST /hub/api/doctor             run the checks again
-  POST /hub/api/sessions           {preset, task, fields} -> start one
+  GET  /hub/api/catalog            toolkits, bundles, tools and skills to pick from
+  GET  /hub/api/loadouts           named loadouts of the toolbase project
+  GET  /hub/api/loadout?name=      one loadout, as a selection
+  POST /hub/api/loadouts           {name, selection, overwrite} -> save one
+  POST /hub/api/sessions           {preset, task, fields, curation} -> start one
   POST /hub/api/sessions/stop      {name}
 
 How sessions are hosted. A live session is a detached ``hylo web``
@@ -29,6 +33,8 @@ few lines of ``http.client``; a session keeps its own process, log and
 lifetime (it survives a hub restart, ``hylo quit`` still stops it), and
 a crashed engine can't take the hub or another session down. Replays
 build no engine and write nothing, so the hub serves those in-process.
+The hub lists, forwards to and stops only sessions in its own store: a
+daemon of the same user that journals elsewhere is not its business.
 
 Security. The hub has its own token, generated like a session's, and
 every ``/hub/api`` and proxied call needs it in ``X-Hylo-Token``; the
@@ -76,9 +82,10 @@ from hylo.daemon import (
 )
 from hylo.persistence import JOURNAL_FILENAME
 from hylo.web import files
-from hylo.web.ext import Extension
+from hylo.web.curation import Curation, CurationError, LoadoutExists
+from hylo.web.ext import Extension, ExtensionError
 from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _Handler
-from hylo.web.state import ReplayCache, SessionView
+from hylo.web.state import ReplayCache, SessionView, toolkit_items
 
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 RECORD_ID = re.compile(r"^[0-9a-f]{16}$")
@@ -220,30 +227,75 @@ def _is_archive(path: Path) -> bool:
     return path.name.endswith(ARCHIVE_SUFFIXES)
 
 
+_PRESET_META = re.compile(r"^#+\s*(title|description)\s*:\s*(.*)$", re.IGNORECASE)
+
+
 def preset_summary(path: Path) -> tuple[str, str]:
-    """``(title, description)`` from a preset's leading ``#`` comment
-    lines: the first is the title, the rest (up to the first line that
-    is not a comment) the description."""
-    lines: list[str] = []
+    """``(title, description)`` of a preset, from ``# title: ...`` and
+    ``# description: ...`` lines among the comments that open the file.
+    No other comment is read. Without a title, the file's name tidied
+    up; without a description, none."""
+    found: dict[str, str] = {}
     try:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
-            for raw in fh:
+            for count, raw in enumerate(fh):
                 line = raw.strip()
-                if not line.startswith("#"):
-                    if line or lines:
-                        break
-                    continue
-                lines.append(line.lstrip("#").strip())
-                if len(lines) >= 40:
+                if count >= 200 or (line and not line.startswith("#")):
                     break
+                match = _PRESET_META.match(line)
+                if match and match.group(2).strip():
+                    found.setdefault(match.group(1).lower(), " ".join(match.group(2).split()))
     except OSError:
         pass
-    while lines and not lines[0]:
-        lines.pop(0)
-    title = lines[0] if lines else path.stem
-    paragraphs = " ".join(l if l else "\n" for l in lines[1:]).split("\n")
-    description = next((p.strip() for p in paragraphs if p.strip()), "")
-    return title[:200], description[:600]
+    title = found.get("title") or tidy_name(path.stem)
+    return title[:80], found.get("description", "")[:200]
+
+
+def tidy_name(stem: str) -> str:
+    """``two_agents-fast`` -> ``Two agents fast``."""
+    words = " ".join(re.split(r"[\s_\-.]+", stem)).strip()
+    return (words[:1].upper() + words[1:]) if words else stem
+
+
+def preset_details(path: Path) -> dict[str, Any]:
+    """A few facts read from a preset's config, for the form's
+    disclosure: what the root runs on and which toolkits it starts
+    with and may take."""
+    import yaml
+
+    out: dict[str, Any] = {}
+    try:
+        if path.stat().st_size > MAX_PRESET_BYTES:
+            return out
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return out
+    if not isinstance(config, dict):
+        return out
+    root = config.get("root") if isinstance(config.get("root"), dict) else {}
+    runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
+    toolbase = config.get("toolbase") if isinstance(config.get("toolbase"), dict) else None
+    for key, value in (("engine", root.get("engine")), ("model", root.get("model")), ("max_depth", runtime.get("max_depth"))):
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            out[key] = value
+    out["toolkits"] = _toolkit_items(root.get("toolkits"))
+    if isinstance(root.get("toolbase_loadout"), str):
+        out["loadout"] = root["toolbase_loadout"]
+    if toolbase is not None and toolbase.get("enabled") is not False:
+        authority = toolbase.get("authority", "loadout")
+        out["ceiling"] = authority if isinstance(authority, str) else _toolkit_items(authority)
+    return out
+
+
+def _toolkit_items(raw: Any) -> list[str]:
+    """A config's toolset as short ``toolkit/bundle`` items, or nothing
+    when it does not parse."""
+    from hylo.toolbase import parse_toolkits
+
+    try:
+        return toolkit_items(parse_toolkits(raw))[:50]
+    except Exception:
+        return []
 
 
 def journal_info(session_dir: Path) -> dict[str, Any]:
@@ -451,6 +503,8 @@ class Hub:
         extensions: list[Extension] | None = None,
         sessions: SessionBackend | None = None,
         work_dir: Path | None = None,
+        curation: Curation | None = None,
+        project_root: Path | None = None,
     ) -> None:
         self.store_dir = Path(store_dir).expanduser().resolve()
         self.presets_dir = Path(presets_dir).expanduser().resolve() if presets_dir else None
@@ -458,6 +512,9 @@ class Hub:
         self.doctor = Doctor(doctor) if doctor else None
         self.extensions = list(extensions or [])
         self.sessions: SessionBackend = sessions or DaemonSessions()
+        self.curation = curation or Curation(project_root)
+        self._check_axes()
+        self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
         self.work_dir = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="hylo-hub-"))
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -473,6 +530,25 @@ class Hub:
     def close(self) -> None:
         if self._own_work_dir:
             shutil.rmtree(self.work_dir, ignore_errors=True)
+
+    def _check_axes(self) -> None:
+        """Every preset an extension's axes name must exist here."""
+        with_axes = [e for e in self.extensions if e.preset_axes]
+        if len(with_axes) > 1:
+            raise ExtensionError("only one extension may declare preset_axes")
+        for ext in with_axes:
+            if self.presets_dir is None:
+                raise ExtensionError(f"extension {ext.id}: preset_axes needs a presets directory")
+            for entry in ext.preset_axes["presets"]:
+                if "preset" not in entry:
+                    continue
+                try:
+                    self._preset_path(entry["preset"])
+                except HubError as exc:
+                    raise ExtensionError(
+                        f"extension {ext.id}: preset_axes names {entry['preset']!r}, "
+                        f"which is not a preset in {self.presets_dir}"
+                    ) from exc
 
     # ----- info -----
 
@@ -511,6 +587,51 @@ class Hub:
             return None
         return path
 
+    def _session_dir(self, name: str) -> Path | None:
+        """``name``'s folder in this hub's store, journal or not."""
+        if not SESSION_NAME.match(name):
+            return None
+        base = self.store_dir / "sessions"
+        try:
+            path = (base / name).resolve()
+            if base.resolve() not in path.parents or not path.is_dir():
+                return None
+        except OSError:
+            return None
+        return path
+
+    def _running(self) -> dict[str, Endpoint | None]:
+        """The running sessions that are this store's. A daemon is
+        taken as ours when its folder is in the store and, if it has a
+        web server, that server says it journals there."""
+        out: dict[str, Endpoint | None] = {}
+        for name, endpoint in self.sessions.running().items():
+            sdir = self._session_dir(name)
+            if sdir is None:
+                continue
+            if endpoint is not None and not self._serves(name, endpoint, sdir):
+                continue
+            out[name] = endpoint
+        return out
+
+    def _serves(self, name: str, endpoint: Endpoint, sdir: Path) -> bool:
+        key = (name, endpoint.port, endpoint.token)
+        with self._lock:
+            known = self._owned.get(key)
+        if known is not None:
+            return known
+        try:
+            status, _headers, body = forward(endpoint, "GET", "/api/meta", timeout=3.0)
+            claimed = json.loads(body).get("session_dir") if status == 200 else None
+            owned = bool(claimed) and Path(claimed).resolve() == sdir
+        except (OSError, ValueError, http.client.HTTPException):
+            return False  # not answering yet: ask again next time
+        with self._lock:
+            if len(self._owned) > 1000:
+                self._owned.clear()
+            self._owned[key] = owned
+        return owned
+
     def _journal_info(self, sdir: Path) -> dict[str, Any]:
         try:
             st = (sdir / JOURNAL_FILENAME).stat()
@@ -522,6 +643,12 @@ class Hub:
         if hit and hit[0] == key:
             return hit[1]
         info = journal_info(sdir)
+        # What the root started with, from the config frozen at start.
+        from hylo.provenance import read_manifest
+
+        config = read_manifest(sdir).get("config")
+        root = config.get("root") if isinstance(config, dict) else None
+        info["toolkits"] = _toolkit_items(root.get("toolkits")) if isinstance(root, dict) else []
         with self._lock:
             self._journal_cache[str(sdir)] = (key, info)
         return info
@@ -551,7 +678,7 @@ class Hub:
         return info
 
     def list_sessions(self) -> dict[str, Any]:
-        running = self.sessions.running()
+        running = self._running()
         rows: dict[str, dict[str, Any]] = {}
         base = self.store_dir / "sessions"
         names: list[str] = []
@@ -565,13 +692,13 @@ class Hub:
                 continue
             rows[name] = {
                 "name": name, "state": "finished", "live": False, "stored": True,
-                "started": None, "last_event": None, "agents": None, "cost": None,
+                "started": None, "last_event": None, "agents": None, "cost": None, "toolkits": [],
                 **self._journal_info(sdir),
             }
         for name, endpoint in running.items():
             row = rows.setdefault(name, {
                 "name": name, "stored": False, "started": _mtime(pid_path_for(name)),
-                "last_event": None, "agents": None, "cost": None,
+                "last_event": None, "agents": None, "cost": None, "toolkits": [],
             })
             row["state"] = "running"
             row["live"] = endpoint is not None
@@ -591,7 +718,7 @@ class Hub:
         or a read-only replay of the journal in the store."""
         if not SESSION_NAME.match(name):
             return None
-        endpoint = self.sessions.running().get(name)
+        endpoint = self._running().get(name)
         if endpoint is not None:
             return endpoint
         sdir = self._stored(name)
@@ -613,9 +740,13 @@ class Hub:
                 self._replays.popitem(last=False)
             return cache
 
-    def start_session(self, preset: Any, task: Any = None, fields: Any = None) -> dict[str, Any]:
+    def start_session(
+        self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None,
+    ) -> dict[str, Any]:
         """Start a session from a preset. ``fields`` maps an extension's
-        id to the values of the fields it declared."""
+        id to the values of the fields it declared; ``curation`` is the
+        form's tool choice (``hylo.web.curation``), applied to the
+        config before any extension hook sees it."""
         import yaml
 
         from hylo.config import load_config_from_mapping
@@ -648,6 +779,10 @@ class Hub:
         if task:
             config["mode"] = "one-shot"
             config["initial_task"] = task
+        try:
+            curated = self.curation.apply(config, curation)
+        except CurationError as exc:
+            raise HubError(f"tools: {exc}") from exc
         name = f"hylo-{uuid.uuid4().hex[:6]}"
         context = {"preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir)}
         for ext in self.extensions:
@@ -674,12 +809,12 @@ class Hub:
             yaml.safe_dump(config, fh, sort_keys=False)
         with self._start_lock:
             self.sessions.start(name, config_path)
-        return {"ok": True, "name": name, "url": f"/s/{name}/"}
+        return {"ok": True, "name": name, "url": f"/s/{name}/", "curation": curated}
 
     def stop_session(self, name: Any) -> dict[str, Any]:
         if not isinstance(name, str) or not SESSION_NAME.match(name):
             raise HubError("bad session name")
-        if name not in self.sessions.running():
+        if name not in self._running():
             raise HubError(f"no running session named {name}")
         if not self.sessions.stop(name):
             raise HubError(f"session {name} did not stop in time")
@@ -702,7 +837,7 @@ class Hub:
         for rel, path in _walk(self.presets_dir, depth=RECORD_SCAN_DEPTH):
             if path.suffix in PRESET_SUFFIXES and path.is_file():
                 title, description = preset_summary(path)
-                rows.append({"id": rel, "title": title, "description": description})
+                rows.append({"id": rel, "title": title, "description": description, "details": preset_details(path)})
         rows.sort(key=lambda r: r["id"])
         return {"ok": True, "configured": self.presets_dir is not None, "presets": rows[:MAX_LISTED]}
 
@@ -903,7 +1038,8 @@ class _HubHandler(_Handler):
         if path.startswith("/hub/api/"):
             if not self._authed():
                 return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
-            return self._hub_get(path[len("/hub/api/"):])
+            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            return self._hub_get(path[len("/hub/api/"):], q)
         route = _SESSION_ROUTE.match(path)
         if route is None:
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -1002,9 +1138,15 @@ class _HubHandler(_Handler):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         self._send(HTTPStatus.OK, found[0], found[1])
 
-    def _hub_get(self, route: str) -> None:
+    def _hub_get(self, route: str, q: dict[str, str]) -> None:
         hub = self.app.hub
         try:
+            if route == "catalog":
+                return self._json(hub.curation.payload())
+            if route == "loadouts":
+                return self._json(hub.curation.loadout_list())
+            if route == "loadout":
+                return self._json(hub.curation.loadout_selection(q.get("name", "")))
             if route == "info":
                 return self._json(hub.info())
             if route == "sessions":
@@ -1016,7 +1158,7 @@ class _HubHandler(_Handler):
             if route == "doctor":
                 return self._json(hub.doctor_result())
             return self._error(HTTPStatus.NOT_FOUND, "not found")
-        except HubError as exc:
+        except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
@@ -1028,14 +1170,23 @@ class _HubHandler(_Handler):
             return None
         try:
             if route == "sessions":
-                return self._json(hub.start_session(data.get("preset"), data.get("task"), data.get("fields")))
+                return self._json(hub.start_session(
+                    data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"),
+                ))
+            if route == "loadouts":
+                try:
+                    return self._json(hub.curation.save_loadout(
+                        data.get("name"), data.get("selection"), overwrite=data.get("overwrite") is True,
+                    ))
+                except LoadoutExists as exc:
+                    return self._json({"ok": False, "exists": True, "error": str(exc)}, HTTPStatus.CONFLICT)
             if route == "sessions/stop":
                 return self._json(hub.stop_session(data.get("name")))
             if route == "doctor":
                 # The body is read and dropped: the command is the hub's.
                 return self._json(hub.doctor_result(refresh=True))
             return self._error(HTTPStatus.NOT_FOUND, "not found")
-        except HubError as exc:
+        except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")

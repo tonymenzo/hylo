@@ -165,6 +165,11 @@ def main(argv: list[str] | None = None) -> int:
         "--doctor", default=None, metavar="COMMAND",
         help="With --hub: a command printing JSON rows {name, ok, detail, required}, shown as a setup checklist.",
     )
+    web_p.add_argument(
+        "--project", type=Path, default=None, metavar="DIR",
+        help="With --hub: the toolbase project whose toolkits and loadouts the tool picker offers "
+        "(default: found from the working directory, as `tb serve` does).",
+    )
     # Set by the hub for the daemons it starts.
     web_p.add_argument("--name", default=None, help=argparse.SUPPRESS)
     web_p.add_argument(
@@ -254,12 +259,13 @@ def main(argv: list[str] | None = None) -> int:
                 records_dir=args.records,
                 ext_dirs=args.ext,
                 doctor=args.doctor,
+                project_root=args.project,
                 port=args.port,
                 host=args.host,
                 open_browser=not args.no_browser,
             )
-        if args.presets or args.records or args.ext or args.doctor:
-            parser.error("--presets, --records, --ext and --doctor need --hub")
+        if args.presets or args.records or args.ext or args.doctor or args.project:
+            parser.error("--presets, --records, --ext, --doctor and --project need --hub")
         if args.config is None:
             parser.error("config path required (or pass --replay / --attach / --hub)")
         return launch.cmd_web(
