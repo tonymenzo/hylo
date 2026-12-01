@@ -393,3 +393,6 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
   #form-body .pk-summary { top: var(--bar-h); }
   #composer .hint-end { display: none; }
 }
+
+/* Beside the sessions column the form needs the width it had alone, or its one-line descriptions are cut. */
+#hub-main:has(> #view-sessions.active) { max-width: calc(1400 * var(--u)); }
