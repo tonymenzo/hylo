@@ -552,3 +552,319 @@ def test_a_turn_that_ends_on_an_api_error_is_an_errored_turn(tmp_path):
     ])
     assert engine.step("go") == "done"
     rt.shutdown()
+
+
+# ---------- a reply as it is written ----------
+
+
+def _delta(text, kind="text_delta", key="text"):
+    from claude_agent_sdk.types import StreamEvent
+
+    return StreamEvent(uuid="u", session_id="s", event={"type": "content_block_delta", "index": 0, "delta": {"type": kind, key: text}})
+
+
+def _block_stop():
+    from claude_agent_sdk.types import StreamEvent
+
+    return StreamEvent(uuid="u", session_id="s", event={"type": "content_block_stop", "index": 0})
+
+
+def _result(text="done"):
+    from claude_agent_sdk.types import ResultMessage
+
+    return ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
+                         num_turns=1, session_id="s", result=text, usage={"input_tokens": 3, "output_tokens": 5})
+
+
+def _streaming_engine(tmp_path, rt):
+    engine = _bare_engine(tmp_path, rt)
+    events = []
+    engine._stream_emit = events.append
+    return engine, events
+
+
+def _text(events):
+    return "".join(e["text"] for e in events if e["kind"] == "chunk")
+
+
+def test_text_deltas_are_chunks_and_the_whole_message_adds_nothing(tmp_path, monkeypatch):
+    """The reply is shown as it is written; the complete message that
+    follows repeats none of it; the turn's text is the message's."""
+    from claude_agent_sdk.types import AssistantMessage, TextBlock
+
+    import hylo.engines.claude_agent as ca
+    from hylo.runtime import Runtime
+    monkeypatch.setattr(ca, "STREAM_FLUSH_S", 0.0)          # every delta is its own chunk
+    rt = Runtime()
+    engine, events = _streaming_engine(tmp_path, rt)
+    assert engine._options.include_partial_messages is True
+    _scripted_turn(engine, [
+        _delta("The wid"), _delta("th is "), _delta("", kind="thinking_delta", key="thinking"), _delta("4.1 MeV."), _block_stop(),
+        AssistantMessage(content=[TextBlock(text="The width is 4.1 MeV.")], model="m", usage={"output_tokens": 9}),
+        _result(),
+    ])
+    assert engine.step("go") == "The width is 4.1 MeV."
+    kinds = [e["kind"] for e in events]
+    assert [e["text"] for e in events if e["kind"] == "chunk"] == ["The wid", "th is ", "4.1 MeV."]
+    assert kinds.count("stream_end") == 1 and kinds.index("stream_end") > max(i for i, k in enumerate(kinds) if k == "chunk")
+    assert kinds[0] == "thinking_start" and kinds[-1] == "thinking_end"
+    assert [e for e in events if e["kind"] == "usage"] == [{"kind": "usage", "tokens_in": 0, "tokens_out": 9}]
+    assert any(e["kind"] == "turn_usage" for e in events)
+    rt.shutdown()
+
+
+def test_deltas_are_gathered_so_a_long_reply_is_not_an_event_per_token(tmp_path, monkeypatch):
+    from claude_agent_sdk.types import AssistantMessage, TextBlock
+
+    import hylo.engines.claude_agent as ca
+    from hylo.runtime import Runtime
+    clock = [100.0]
+    monkeypatch.setattr(ca.time, "monotonic", lambda: clock[0])
+    rt = Runtime()
+    engine, events = _streaming_engine(tmp_path, rt)
+    words = [f"w{i} " for i in range(200)]
+
+    class _Client:
+        async def query(self, prompt):
+            pass
+
+        async def receive_response(self):
+            for w in words:
+                clock[0] += 0.01                              # 100 tokens a second
+                yield _delta(w)
+            yield _block_stop()
+            yield AssistantMessage(content=[TextBlock(text="".join(words))], model="m")
+            yield _result()
+    engine._client, engine._connected = _Client(), True
+    assert engine.step("go") == "".join(words)
+    chunks = [e["text"] for e in events if e["kind"] == "chunk"]
+    assert "".join(chunks) == "".join(words) and 15 <= len(chunks) <= 25      # about ten a second, not 200
+    # a burst is cut by size as well as by time
+    events.clear()
+    big = "x" * 150
+
+    class _Burst(_Client):
+        async def receive_response(self):
+            for _ in range(10):
+                yield _delta(big)                             # no time passes
+            yield AssistantMessage(content=[TextBlock(text=big * 10)], model="m")
+            yield _result()
+    engine._client = _Burst()
+    engine.step("go")
+    chunks = [e["text"] for e in events if e["kind"] == "chunk"]
+    assert "".join(chunks) == big * 10 and all(len(c) <= 450 for c in chunks) and len(chunks) >= 3
+    rt.shutdown()
+
+
+def test_a_tool_call_mid_reply_closes_the_text_before_it_and_what_follows_is_a_new_block(tmp_path, monkeypatch):
+    from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
+
+    import hylo.engines.claude_agent as ca
+    from hylo.runtime import Runtime
+    monkeypatch.setattr(ca, "STREAM_FLUSH_S", 0.0)
+    rt = Runtime()
+    engine, events = _streaming_engine(tmp_path, rt)
+    _scripted_turn(engine, [
+        _delta("Let me "), _delta("look."), _block_stop(),
+        AssistantMessage(content=[TextBlock(text="Let me look.")], model="m"),
+        _delta('{"command": "ls"}', kind="input_json_delta", key="partial_json"), _block_stop(),      # a tool's arguments are not text
+        AssistantMessage(content=[ToolUseBlock(id="toolu_1", name="Bash", input={"command": "ls"})], model="m"),
+        UserMessage(content=[ToolResultBlock(tool_use_id="toolu_1", content="a.txt", is_error=False)]),
+        _delta("One "), _delta("file."), _block_stop(),
+        AssistantMessage(content=[TextBlock(text="One file.")], model="m"),
+        _result(),
+    ])
+    assert engine.step("go") == "Let me look.One file."
+    shape = [(e["kind"], e.get("text") if e["kind"] == "chunk" else [c["name"] for c in e.get("tool_calls", [])] if e["kind"] == "stream_end" else None)
+             for e in events if e["kind"] in ("chunk", "stream_end", "tool")]
+    assert shape == [("chunk", "Let me "), ("chunk", "look."), ("stream_end", []), ("stream_end", ["Bash"]), ("tool", None),
+                     ("chunk", "One "), ("chunk", "file."), ("stream_end", [])]
+    tool = next(e for e in events if e["kind"] == "tool")
+    assert tool["tool_call_id"] == "toolu_1"
+    rt.shutdown()
+
+
+def test_a_message_whose_deltas_were_lost_or_differ_is_never_repeated(tmp_path, monkeypatch):
+    from claude_agent_sdk.types import AssistantMessage, TextBlock
+
+    import hylo.engines.claude_agent as ca
+    from hylo.runtime import Runtime
+    monkeypatch.setattr(ca, "STREAM_FLUSH_S", 0.0)
+    rt = Runtime()
+    engine, events = _streaming_engine(tmp_path, rt)
+    # only the start arrived as deltas: the message adds the rest
+    _scripted_turn(engine, [_delta("Half of "), AssistantMessage(content=[TextBlock(text="Half of it.")], model="m"), _result()])
+    assert engine.step("go") == "Half of it." and _text(events) == "Half of it."
+    # no deltas at all (an older CLI): the message is the one chunk, as before
+    events.clear()
+    _scripted_turn(engine, [AssistantMessage(content=[TextBlock(text="Whole.")], model="m"), _result()])
+    assert engine.step("go") == "Whole." and [e["text"] for e in events if e["kind"] == "chunk"] == ["Whole."]
+    # the deltas of two blocks before either message: each message takes its own
+    events.clear()
+    _scripted_turn(engine, [_delta("First."), _block_stop(), _delta("Second."), _block_stop(),
+                            AssistantMessage(content=[TextBlock(text="First.")], model="m"),
+                            AssistantMessage(content=[TextBlock(text="Second.")], model="m"), _result()])
+    assert engine.step("go") == "First.Second." and _text(events) == "First.Second."
+    # deltas that disagree with the message: nothing is said twice, the turn's text is the message's
+    events.clear()
+    _scripted_turn(engine, [_delta("Draft text"), AssistantMessage(content=[TextBlock(text="Final text")], model="m"), _result()])
+    assert engine.step("go") == "Final text" and _text(events) == "Draft text"
+    # a subagent's deltas are not this agent's reply
+    events.clear()
+    from claude_agent_sdk.types import StreamEvent
+    inner = StreamEvent(uuid="u", session_id="s", parent_tool_use_id="toolu_9",
+                        event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "inner"}})
+    _scripted_turn(engine, [inner, AssistantMessage(content=[TextBlock(text="Outer.")], model="m"), _result()])
+    assert engine.step("go") == "Outer." and _text(events) == "Outer."
+    rt.shutdown()
+
+
+def test_an_interrupted_turn_keeps_what_was_written_and_closes_the_block(tmp_path, monkeypatch):
+    import hylo.engines.claude_agent as ca
+    from hylo.runtime import Runtime
+    clock = [50.0]
+    monkeypatch.setattr(ca.time, "monotonic", lambda: clock[0])
+    rt = Runtime()
+    engine, events = _streaming_engine(tmp_path, rt)
+
+    class _Client:
+        async def query(self, prompt):
+            pass
+
+        async def receive_response(self):
+            yield _delta("Written ")
+            yield _delta("so far")                          # still gathered when the turn breaks
+            raise RuntimeError("the CLI went away")
+    engine._client, engine._connected = _Client(), True
+    with pytest.raises(RuntimeError, match="went away"):
+        engine.step("go")
+    kinds = [e["kind"] for e in events]
+    assert _text(events) == "Written so far" and kinds[-2:] == ["stream_end", "thinking_end"]
+    rt.shutdown()
+
+
+def test_streaming_off_asks_the_cli_for_whole_messages(tmp_path):
+    from claude_agent_sdk.types import AssistantMessage, TextBlock
+
+    from hylo.config import RuntimeConfig
+    from hylo.runtime import Runtime
+    assert RuntimeConfig().stream_replies is True and RuntimeConfig(stream_replies=False).stream_replies is False
+    rt = Runtime()
+    rt.stream_replies = False
+    engine, events = _streaming_engine(tmp_path, rt)
+    assert not getattr(engine._options, "include_partial_messages", False)
+    _scripted_turn(engine, [AssistantMessage(content=[TextBlock(text="All at once.")], model="m"), _result()])
+    assert engine.step("go") == "All at once."
+    assert [e["text"] for e in events if e["kind"] == "chunk"] == ["All at once."]
+    rt.shutdown()
+
+
+# ---------- connecting before the first message ----------
+
+
+def test_the_cli_is_connected_in_the_background_and_a_first_turn_does_not_connect_again(tmp_path, monkeypatch):
+    """Building an engine returns at once; the connect goes on behind it;
+    a turn that comes while it is under way waits for that same connect."""
+    pytest.importorskip("claude_agent_sdk")
+    import asyncio
+    import time as _time
+    from unittest.mock import patch
+
+    from claude_agent_sdk.types import AssistantMessage, TextBlock
+
+    import hylo.engines.claude_agent as ca
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    monkeypatch.setenv("HYLO_WARM_CONNECT", "1")
+    monkeypatch.setattr(ca, "_MODEL_MAP", {})
+    connects = []
+
+    class _Client:
+        def __init__(self, options):
+            pass
+
+        async def connect(self):
+            connects.append(_time.monotonic())
+            await asyncio.sleep(0.4)
+
+        async def get_server_info(self):
+            return {"models": [{"value": "haiku", "resolvedModel": "claude-haiku-9"}]}
+
+        async def query(self, prompt):
+            pass
+
+        async def receive_response(self):
+            yield AssistantMessage(content=[TextBlock(text="hi")], model="m")
+            yield _result("hi")
+
+        async def disconnect(self):
+            pass
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent"))
+    t0 = _time.monotonic()
+    with patch("claude_agent_sdk.ClaudeSDKClient", _Client):
+        engine = ca.ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+    assert _time.monotonic() - t0 < 0.3 and not engine._connected          # the build did not wait
+    assert engine.step("go") == "hi"                                         # came while it was connecting
+    assert len(connects) == 1 and engine._connected
+    assert ca._MODEL_MAP.get("haiku") == "claude-haiku-9"                    # the connect told us the models: no separate probe
+    assert engine.step("again") == "hi" and len(connects) == 1
+    engine.shutdown()
+    rt.shutdown()
+
+
+def test_a_failed_background_connect_is_silent_and_the_first_turn_says_what_is_wrong(tmp_path, monkeypatch):
+    pytest.importorskip("claude_agent_sdk")
+    from unittest.mock import patch
+
+    import hylo.engines.claude_agent as ca
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    monkeypatch.setenv("HYLO_WARM_CONNECT", "1")
+
+    class _Client:
+        def __init__(self, options):
+            pass
+
+        async def connect(self):
+            raise RuntimeError("claude is not signed in")
+
+        async def disconnect(self):
+            pass
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent"))
+    with patch("claude_agent_sdk.ClaudeSDKClient", _Client):
+        engine = ca.ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+    engine._warm_future.result(timeout=5)                                    # ended, without raising
+    with pytest.raises(RuntimeError, match="not signed in"):
+        engine.step("go")
+    engine.shutdown()
+    rt.shutdown()
+
+
+def test_a_spec_that_names_an_alias_is_resolved_without_starting_the_cli(monkeypatch):
+    """Building a session's runtime resolved the root's model by asking the
+    CLI for its model table first: a second or more before the session
+    was up. An alias needs no table."""
+    import hylo.engines.claude_agent as ca
+    import hylo.models as models
+    from hylo.record import AgentSpec
+    monkeypatch.setenv("HYLO_MODEL_PROBE", "1")
+    monkeypatch.setattr(ca, "_MODEL_MAP", {})
+    probes = []
+
+    async def probe(env):
+        probes.append(1)
+        ca._MODEL_MAP.update({"opus": "claude-opus-9", "claude-opus-9": "claude-opus-9"})
+    monkeypatch.setattr(ca, "_probe_models", probe)
+    hub = models.ModelHub(claude=True, codex=False)
+    for alias in ("haiku", "sonnet", "opus", "default", "claude/haiku"):
+        spec = hub.resolve_spec(AgentSpec(role_prompt="r", engine="claude_agent", model=alias), parent_engine=None)
+        assert spec.engine == "claude_agent" and spec.model == alias.split("/")[-1]
+    assert hub.resolve_spec(AgentSpec(role_prompt="r", engine="claude_agent"), parent_engine=None).engine == "claude_agent"
+    assert probes == []
+    # an exact model name is not in the catalog until the table is known: then it is asked for
+    spec = hub.resolve_spec(AgentSpec(role_prompt="r", engine="claude_agent", model="claude-opus-9"), parent_engine=None)
+    assert probes == [1] and spec.model == "opus"
+    # the full catalog (what a model menu or ModelCatalog shows) names what each alias is
+    assert next(e for e in hub.entries() if e.model == "opus").resolves_to == "claude-opus-9"

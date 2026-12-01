@@ -959,6 +959,9 @@ class Hub:
             values = {e.id: e.clean_fields(fields.get(e.id)) for e in self.extensions}
         except ValueError as exc:
             raise HubError(str(exc)) from exc
+        from hylo._timing import mark
+
+        mark("hub: start asked")
         config = self._preset_config(preset)
         if task:
             config["mode"] = "one-shot"
@@ -1000,8 +1003,10 @@ class Hub:
         fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             yaml.safe_dump(config, fh, sort_keys=False)
+        mark("hub: config built (preset, harness, tools, extension hooks), checked and written")
         with self._start_lock:
             self.sessions.start(name, config_path)
+        mark("hub: the session's own process is up and answering")
         return {"ok": True, "name": name, "url": f"/s/{name}/", "curation": curated}
 
     # ----- renaming and removing (hylo.housekeeping) -----

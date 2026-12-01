@@ -388,3 +388,48 @@ def test_a_turn_cut_short_keeps_the_usage_the_session_file_recorded(tmp_path):
     finally:
         engine.shutdown()
         rt.shutdown()
+
+
+def test_a_reply_reported_as_it_grows_is_shown_as_it_grows_and_not_twice(tmp_path, monkeypatch):
+    """``codex exec --json`` reports a reply when it is complete. A CLI
+    that reported one with its text so far would have each addition
+    shown, and the completed item add only its end."""
+    import tests.unit.test_codex_engine as mod
+
+    grown = [
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "item.started", "item": {"id": "m0", "type": "agent_message", "text": ""}},
+        {"type": "item.updated", "item": {"id": "m0", "type": "agent_message", "text": "The wid"}},
+        {"type": "item.updated", "item": {"id": "m0", "type": "agent_message", "text": "The width is"}},
+        {"type": "item.updated", "item": {"id": "m0", "type": "agent_message", "text": "The width is"}},
+        {"type": "item.completed", "item": {"id": "m0", "type": "agent_message", "text": "The width is 4.1 MeV."}},
+        {"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "Done."}},
+        {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+    ]
+    monkeypatch.setattr(mod, "EVENTS", grown)
+    rt, rec, engine, events, calls = _engine(tmp_path)
+    try:
+        assert engine.step("hello") == "Done."
+        shape = [(e["kind"], e.get("text")) for e in events if e["kind"] in ("chunk", "stream_end")]
+        assert shape == [("chunk", "The wid"), ("chunk", "th is"), ("chunk", " 4.1 MeV."), ("stream_end", None),
+                         ("chunk", "Done."), ("stream_end", None)]
+    finally:
+        rt.shutdown()
+
+
+def test_streaming_off_shows_a_growing_reply_only_when_it_is_complete(tmp_path, monkeypatch):
+    import tests.unit.test_codex_engine as mod
+
+    monkeypatch.setattr(mod, "EVENTS", [
+        {"type": "thread.started", "thread_id": "thread-123"},
+        {"type": "item.updated", "item": {"id": "m0", "type": "agent_message", "text": "The wid"}},
+        {"type": "item.completed", "item": {"id": "m0", "type": "agent_message", "text": "The width."}},
+        {"type": "turn.completed", "usage": {}},
+    ])
+    rt, rec, engine, events, calls = _engine(tmp_path)
+    rt.stream_replies = False
+    try:
+        assert engine.step("hello") == "The width."
+        assert [e["text"] for e in events if e["kind"] == "chunk"] == ["The width."]
+    finally:
+        rt.shutdown()

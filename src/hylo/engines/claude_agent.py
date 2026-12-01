@@ -37,6 +37,7 @@ import shutil
 import string
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
@@ -433,22 +434,28 @@ class ClaudeAgentEngine:
             env=sdk_env,
             model=model,
             max_buffer_size=MAX_MESSAGE_BYTES,
+            **self._partial_messages_option(runtime),
         )
         self._options = opts
         self.system_prompt_text = opts.system_prompt  # provenance
         self._base_setting_sources = opts.setting_sources
         self._client = ClaudeSDKClient(opts)
-        self._start_model_probe(sdk_env)
         self._last_context: tuple[int, int] | None = None
         self._context_fetch_in_flight: bool = False
-        # Lazy connect: ``_client.connect()`` shells out to the ``claude``
-        # CLI and can take 3–30s. Deferring it to the first ``step``
-        # means ``Spawn`` over MCP returns immediately, multiple spawns
-        # connect concurrently (each child on its own first turn), and
-        # the parent agent isn't held hostage by child CLI startup.
-        # Single-step-at-a-time is enforced by the driver, so a bare
-        # bool here is enough — no lock needed.
+        # ``_client.connect()`` shells out to the ``claude`` CLI (and starts
+        # the agent's tool servers) and can take 1–30s. It is never done
+        # here, so ``Spawn`` over MCP returns immediately and the parent
+        # isn't held by a child's CLI startup. It is started in the
+        # background instead (``_warm_up``), so by the time the first
+        # message arrives the CLI is usually up; a first ``step`` that
+        # comes sooner waits for that same connect, under one lock.
         self._connected = False
+        self._connect_lock: asyncio.Lock | None = None
+        self._warm_future: Any = None
+        if os.environ.get("HYLO_WARM_CONNECT", "1") != "0":
+            self._warm_up()
+        else:
+            self._start_model_probe(sdk_env)
 
     # ----- interface mirroring OrchestralEngine -----
 
@@ -625,6 +632,13 @@ class ClaudeAgentEngine:
         event loop itself is owned by the runtime; we never stop it
         here. Safe to call multiple times — spawn's terminate
         path may call this more than once."""
+        warm, self._warm_future = self._warm_future, None
+        if warm is not None and not warm.done():
+            # A connect still under way: let it end, so there is a client to close.
+            try:
+                warm.result(timeout=5)
+            except Exception:
+                warm.cancel()
         self.close_toolkits()
         if not self._connected:
             return
@@ -636,6 +650,41 @@ class ClaudeAgentEngine:
         except Exception:
             pass
         self._connected = False
+
+    def _warm_up(self) -> None:
+        """Start the tool servers and the CLI now, in the background, so
+        the first message does not wait for them. A failure here is not
+        reported: the first turn connects again and says what is wrong."""
+        async def warm() -> None:
+            try:
+                await self._ensure_connected()
+            except Exception:
+                pass
+
+        try:
+            self._warm_future = asyncio.run_coroutine_threadsafe(warm(), self._loop)
+        except Exception:
+            self._warm_future = None
+
+    async def _ensure_connected(self) -> None:
+        """The agent's tool servers in line with its toolset and the CLI
+        connected; one caller at a time (the warm-up and a first turn)."""
+        from hylo._timing import mark
+
+        if self._connect_lock is None:
+            self._connect_lock = asyncio.Lock()
+        async with self._connect_lock:
+            await self._sync_toolkits()
+            if self._connected:
+                return
+            mark(f"{self._record.addr.id}: connecting to the CLI")
+            await self._client.connect()
+            self._connected = True
+            mark(f"{self._record.addr.id}: CLI connected (its MCP servers started)")
+            try:
+                _record_models(await self._client.get_server_info())
+            except Exception:
+                pass
 
     def close_toolkits(self) -> None:
         if self._toolbase is not None:
@@ -700,6 +749,21 @@ class ClaudeAgentEngine:
         self._client = ClaudeSDKClient(self._options)
         # The mount announces the change in the agent's log.
 
+    @staticmethod
+    def _partial_messages_option(runtime: Any) -> dict[str, Any]:
+        """Ask the CLI for a reply's text as it is written, unless the
+        session turned that off (``runtime.stream_replies``) or the
+        installed SDK cannot."""
+        import dataclasses
+
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        if not getattr(runtime, "stream_replies", True):
+            return {}
+        if "include_partial_messages" not in {f.name for f in dataclasses.fields(ClaudeAgentOptions)}:
+            return {}
+        return {"include_partial_messages": True}
+
     async def _step_async(self, prompt: str) -> str:
         from claude_agent_sdk.types import (
             AssistantMessage,
@@ -707,17 +771,14 @@ class ClaudeAgentEngine:
             UserMessage,
         )
 
-        await self._sync_toolkits()
+        from hylo._timing import mark
+
+        mark(f"{self._record.addr.id}: a message arrived")
+        await self._ensure_connected()
         if self._grant_note:
             prompt = f"{self._grant_note}\n\n{prompt}"
             self._grant_note = None
-        if not self._connected:
-            await self._client.connect()
-            self._connected = True
-            try:
-                _record_models(await self._client.get_server_info())
-            except Exception:
-                pass
+        first = True
 
         accumulated = ""
         pending_tool_calls: list[dict[str, Any]] = []
@@ -738,9 +799,24 @@ class ClaudeAgentEngine:
         # bottom gutter's context-window meter covers input.
         turn_tokens_out = 0
         api_error: str | None = None
+        # A reply's text as it is written (``include_partial_messages``):
+        # deltas are gathered and emitted as chunks a few times a second,
+        # so a long reply is some hundreds of events in the log and not
+        # one per token. ``live`` is what has gone out and has not yet
+        # come back whole; the complete message that follows is the
+        # authority for the turn's text, and only what the deltas did
+        # not already carry is emitted from it.
+        live = _LiveText(self._emit_chunk)
         try:
             await self._client.query(prompt)
             async for msg in self._client.receive_response():
+                if first:
+                    first = False
+                    mark(f"{self._record.addr.id}: first event of the reply")
+                if type(msg).__name__ == "StreamEvent":
+                    if getattr(msg, "parent_tool_use_id", None) is None and live.delta(getattr(msg, "event", None)):
+                        stream_open = True
+                    continue
                 if isinstance(msg, AssistantMessage):
                     if getattr(msg, "error", None):
                         # The CLI reports a failed API call (no network, a rate
@@ -771,7 +847,7 @@ class ClaudeAgentEngine:
                         )
                     text = _extract_text(msg)
                     if text:
-                        self._emit_chunk(text)
+                        live.whole(text)
                         accumulated += text
                         stream_open = True
                     tool_calls = _extract_tool_calls(msg)
@@ -820,6 +896,7 @@ class ClaudeAgentEngine:
         finally:
             # Close any block left dangling — exception mid-turn, or a
             # final assistant message we never saw the close of.
+            live.flush()
             if stream_open or pending_tool_calls:
                 self._emit_stream_end(pending_tool_calls)
             self._emit_event({"kind": "thinking_end"})
@@ -919,6 +996,65 @@ def _claude_auth_status() -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return info if isinstance(info, dict) else None
+
+
+# Text deltas are emitted as one chunk at most this often, or sooner once
+# this much has gathered.
+STREAM_FLUSH_S = 0.1
+STREAM_FLUSH_CHARS = 400
+
+
+class _LiveText:
+    """A reply's text deltas, gathered into chunks, and reconciled with
+    the complete message when it arrives."""
+
+    def __init__(self, emit: Callable[[str], None]) -> None:
+        self._emit = emit
+        self._buffer = ""          # gathered, not yet emitted
+        self._sent = ""            # emitted, not yet seen in a complete message
+        self._last = 0.0
+
+    def delta(self, event: Any) -> bool:
+        """Take one raw stream event; True when it carried text."""
+        if not isinstance(event, dict):
+            return False
+        kind = event.get("type")
+        if kind == "content_block_stop":
+            self.flush()
+            return False
+        if kind != "content_block_delta":
+            return False
+        delta = event.get("delta")
+        text = delta.get("text") if isinstance(delta, dict) and delta.get("type") == "text_delta" else None
+        if not isinstance(text, str) or not text:
+            return False
+        self._buffer += text
+        now = time.monotonic()
+        if now - self._last >= STREAM_FLUSH_S or len(self._buffer) >= STREAM_FLUSH_CHARS:
+            self.flush()
+        return True
+
+    def flush(self) -> None:
+        if self._buffer:
+            text, self._buffer = self._buffer, ""
+            self._sent += text
+            self._last = time.monotonic()
+            self._emit(text)
+
+    def whole(self, text: str) -> None:
+        """The complete text of a message: emit what its deltas did not."""
+        self.flush()
+        if self._sent.startswith(text):
+            # Its deltas went out in full (and perhaps the start of the next block's).
+            self._sent = self._sent[len(text):]
+        elif text.startswith(self._sent):
+            rest, self._sent = text[len(self._sent):], ""
+            if rest:
+                self._emit(rest)
+        else:
+            # The deltas and the message disagree: what went out stays, and
+            # nothing is repeated. The turn's own text is the message's.
+            self._sent = ""
 
 
 def _extract_usage(usage: dict[str, Any] | None) -> tuple[int, int]:

@@ -97,13 +97,17 @@ def cmd_web(
     from hylo.config import load_config
     from hylo.env import load_env_files
 
+    from hylo._timing import mark
+
     console = _ui.make_console()
+    mark("hylo imported")
     load_env_files()
     try:
         cfg = load_config(config_path)
     except Exception as exc:
         _ui.print_error(console, f"config invalid: {exc}")
         return 2
+    mark("config loaded")
 
     if name is None:
         name = f"hylo-{uuid.uuid4().hex[:6]}"
@@ -142,6 +146,7 @@ def _serve_live(
     console: Any = None,
     open_browser: bool = False,
 ) -> int:
+    from hylo._timing import mark
     from hylo.session import start_session
 
     stop = threading.Event()
@@ -157,6 +162,7 @@ def _serve_live(
             print(msg, flush=True)
         _cleanup_pid(pid_path)
         return 2
+    mark("runtime built (store, toolkits, root agent, control socket)")
     try:
         web = start_live_web(session, port=port, host=host)
     except Exception as exc:
@@ -164,6 +170,7 @@ def _serve_live(
         session.close()
         _cleanup_pid(pid_path)
         return 2
+    mark("web server up, URL written")
     if console is not None:
         _announce(console, name, web.url, detached=False)
         if open_browser:
@@ -193,7 +200,7 @@ def _wait_for_url(name: str, *, timeout_s: float) -> str | None:
             pid_seen = True
         elif pid_seen:
             return None
-        time.sleep(0.1)
+        time.sleep(0.02)
     return None
 
 
