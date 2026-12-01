@@ -399,14 +399,13 @@
     const d = p.details || {};
     // The engine and model are the Harness and Model rows' to say: a preset's own are replaced by them.
     const rows = [["file", file ? p.id : null], ["deepest level", d.max_depth],
-      ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)],
-      ["tools available", d.ceiling == null ? null : d.ceiling === "loadout" && d.ceiling_loadout ? `the ${d.ceiling_loadout} loadout` : ceilingText(d.ceiling, "none")]];
+      ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)]];
     return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
   }
   /** A preset's facts, closed until asked for. Behind axes the file
    *  name is left out: the axes are how that preset is named. */
   function disclosure(p, file = true) {
-    return h("details", { class: "more" }, h("summary", { text: "details" }), detailsList(p, file));
+    return h("details", { class: "more" }, h("summary", { text: "Details" }), detailsList(p, file));
   }
   function paintCards() {
     const box = $("#presets");
@@ -522,8 +521,8 @@
     else hint = `Starts with ${starts}. Can add tools from ${ceiling}.`;
     $("#curation-desc").textContent = manual
       ? "Agents are limited to the tools selected below."
-      : S.narrow ? "Agents acquire tools as the work requires, from the selection below."
-      : "Agents acquire tools as the work requires.";
+      : S.narrow ? "Tools are assigned dynamically by the root agent, from the selection below."
+      : "Tools are assigned dynamically by the root agent.";
     $("#curation-desc").title = hint;
     $("#narrow-row").style.visibility = manual ? "hidden" : "visible";
     $("#picker").hidden = !(manual || S.narrow);

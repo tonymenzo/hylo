@@ -47,7 +47,7 @@ button:disabled { opacity: .5; cursor: default; }
 .preset b { display: block; }
 .preset .desc { display: block; color: var(--dim); font-size: calc(12 * var(--u)); margin-top: calc(1 * var(--u)); }
 details.more { margin-top: calc(3 * var(--u)); font-size: calc(11 * var(--u)); }
-details.more > summary { color: var(--dim); cursor: pointer; width: fit-content; }
+details.more > summary { color: var(--dim); cursor: pointer; width: fit-content; font-size: calc(12 * var(--u)); }   /* as Advanced's */
 details.more > summary:hover { color: var(--green); }
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: calc(1 * var(--u)) calc(12 * var(--u)); margin: calc(4 * var(--u)) 0 calc(2 * var(--u)); }
 dl.kv dt { color: var(--dim); }
