@@ -340,7 +340,7 @@
     $("#adv-workers").placeholder = show(d.max_workers, "preset");
     $("#adv-depth").placeholder = show(d.max_depth, "preset");
     $("#adv-rounds").placeholder = show(d.max_tool_iterations, "preset");
-    $('#adv-approve [data-value=""]').textContent = d.auto_approve == null ? "Preset" : `Preset (${d.auto_approve ? "automatic" : "ask"})`;
+    $('#adv-approve [data-value=""]').title = d.auto_approve == null ? "As the preset says" : `The preset's: ${d.auto_approve ? "automatic" : "ask"}`;
   }
   function readFields() {
     const out = {};

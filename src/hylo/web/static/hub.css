@@ -137,6 +137,7 @@ button.stop.sure { border-color: var(--red); color: var(--red); }
 #new-form textarea { resize: vertical; }
 .field { margin-top: 12px; }
 #ext-fields .axis { margin-top: 4px; }
+#ext-fields .ext-group { border: none; padding: 0; margin: 0; }
 details.adv { margin-top: 14px; font-size: 12px; }
 details.adv > summary { font-size: 12px; }
 .adv-grid { display: grid; grid-template-columns: minmax(90px, 150px) minmax(120px, 220px); gap: 6px 14px; align-items: center; margin-top: 8px; }
