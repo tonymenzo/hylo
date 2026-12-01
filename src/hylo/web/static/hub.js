@@ -847,7 +847,7 @@
     paint(data) {
       $("#keys-pane").hidden = !data.keys.length;
       $("#keys-foot").textContent = data.writable
-        ? `Kept in ${data.file}, which only your account can read; a key is never shown again. ${data.effect}`
+        ? `Saved to ${data.file}. ${data.effect}`
         : "python-dotenv is not installed, so keys cannot be stored from this page.";
       fill($("#keys"), data.keys.map((k) => this.row(k)));
     },

@@ -209,7 +209,7 @@ button.primary { padding: calc(5 * var(--u)) calc(16 * var(--u)); }
 #hub #topbar > .spacer { flex-shrink: 1; min-width: 0; }
 
 /* Setup: signing in to an engine. */
-#signin-pane { margin-bottom: calc(22 * var(--u)); }
+#signin-pane, #keys-pane { margin-bottom: calc(22 * var(--u)); }
 .engine { padding: calc(9 * var(--u)) calc(8 * var(--u)); border-bottom: 1px solid var(--bg-3); }
 .engine:last-child { border-bottom: none; }
 .engine-head { display: flex; align-items: center; gap: calc(12 * var(--u)); flex-wrap: wrap; min-height: calc(26 * var(--u)); }
