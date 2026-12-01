@@ -27,6 +27,9 @@
     showInternal: false,
     toasts: new Map(),      // key -> toast element (permission toasts)
   };
+  // Where this session's API is: "" when the page is the whole server
+  // (hylo web <config>), "/s/<name>" or "/r/<record>" under a hub.
+  const BASE = location.pathname.replace(/\/[^/]*$/, "");
   const POLL_SNAPSHOT_MS = 1000;
   const POLL_EVENTS_MS = 400;
   const POLL_DETAIL_MS = 2000;
@@ -484,7 +487,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && at != null) q.set("at", at);
-    const res = await fetch(`/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
+    const res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
     setConn(res.ok || res.status < 500);
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     const data = await res.json();
@@ -496,7 +499,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && S.at != null) q.set("at", S.at);
-    const res = await fetch(`/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
+    const res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -505,7 +508,7 @@
     return res.blob();
   }
   async function post(path, body) {
-    const res = await fetch(`/api/${path}`, {
+    const res = await fetch(`${BASE}/api/${path}`, {
       method: "POST",
       headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1610,6 +1613,40 @@
     if (view === "timeline") Timeline.refresh();
     if (view === "files") Files.open(S.filePath && S.fileWs ? S.fileWs : S.selected, S.filePath);
     if (view === "chat" && !S.columns.length && S.selected) openChat(S.selected);
+    ExtViews.get(view)?.show();
+  }
+
+  // ---------- hub mode ----------
+  /** Under a hub: a way back to it, and the extensions' name, theme
+   *  and session panels (static/ext.js documents what a panel gets). */
+  const ExtViews = new Map();   // view name -> { show() }
+  async function hubChrome() {
+    const X = window.HyloExt;
+    if (!BASE || !X) return;
+    $(".brand").before(h("a", { class: "hub-link", href: "/", title: "All sessions", text: "‹ hub" }));
+    const info = await X.info(S.token);
+    if (!info) return;
+    X.brand(info);
+    document.title = `${info.name} · ${S.meta.session}`;
+    const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };
+    for (const entry of X.panels(info, "session")) {
+      const pane = h("div", { class: "pane ext-pane" }, h("h2", { class: "pane-title", text: entry.panel.title }));
+      const body = h("div", { class: "ext-body" });
+      pane.append(body);
+      $("#main").append(h("section", { id: `view-${entry.key}`, class: "view" }, pane));
+      const btn = h("button", { text: entry.panel.title, title: `${entry.ext.name || entry.ext.id}: ${entry.panel.title}` });
+      btn.dataset.view = entry.key;
+      btn.addEventListener("click", () => setView(entry.key));
+      $("#views").append(btn);
+      let mounted = false;
+      ExtViews.set(entry.key, {
+        show() {
+          if (mounted) return;
+          mounted = true;
+          X.mount(entry, body, { token: S.token, info, where: "session", session });
+        },
+      });
+    }
   }
 
   // ---------- replay player ----------
@@ -2110,7 +2147,7 @@
       const btn = $("#run-export");
       btn.disabled = true; btn.textContent = "exporting…";
       try {
-        const res = await fetch("/api/export", { headers: { "X-Hylo-Token": S.token } });
+        const res = await fetch(`${BASE}/api/export`, { headers: { "X-Hylo-Token": S.token } });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
         const blob = await res.blob();
         const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "hylo-export.tar.gz";
@@ -2173,6 +2210,7 @@
     badge.textContent = S.live ? "live" : "replay";
     badge.className = `badge ${S.live ? "live" : "replay"}`;
     if (!S.live) { $("#auto-toggle").hidden = true; Player.init(); }
+    await hubChrome();
     const [hashView, hashAgent, ...hashPath] = location.hash.slice(1).split("/");
     if (hashView === "files" && hashPath.length) S.filePath = hashPath.map(decodeURIComponent).join("/");
     if (hashAgent) S.selected = hashAgent;
