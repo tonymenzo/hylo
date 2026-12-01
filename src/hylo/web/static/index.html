@@ -7,11 +7,12 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300FF41'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/prefs.js"></script>
 </head>
 <body>
 <div id="app">
   <header id="topbar">
-    <div class="brand"><span class="dot pulse-green"></span>hylo</div>
+    <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
     <div id="session-name" class="dim"></div>
     <span id="mode-badge" class="badge"></span>
     <nav id="views" role="tablist">
@@ -24,9 +25,9 @@
     <div id="stats" class="dim"></div>
     <button id="auto-toggle" class="toggle" title="Auto-approve permission requests (F6)">auto <b>off</b></button>
     <button id="run-toggle" class="small-btn" title="Run record: config, versions, per-agent totals; export (r)">run</button>
-    <button id="theme-toggle" class="icon" title="Toggle theme">◐</button>
+    <button id="theme-toggle" class="icon" title="Toggle theme" aria-label="Toggle theme"><span class="half-disc" aria-hidden="true"></span></button>
     <button id="help-toggle" class="icon" title="Keyboard shortcuts (?)">?</button>
-    <span id="conn" class="conn" title="Connection"></span>
+    <span id="conn" class="conn" role="status" title="Connection"><span class="sr-only"></span></span>
   </header>
 
   <aside id="sidebar">
@@ -144,6 +145,11 @@
         <div id="files-content"><div class="empty">select a file</div></div>
       </div>
     </section>
+    <aside id="doc" class="pane" hidden aria-label="Document">
+      <h2 class="pane-title">document</h2>
+      <header id="doc-head"></header>
+      <div id="doc-body"></div>
+    </aside>
   </main>
 
   <footer id="scrubber" class="player" hidden aria-label="Replay">
@@ -194,6 +200,7 @@
           <dt><kbd>2</kbd></dt><dd>Graph</dd>
           <dt><kbd>3</kbd></dt><dd>Timeline</dd>
           <dt><kbd>4</kbd></dt><dd>Files</dd>
+          <dt><kbd>5</kbd></dt><dd>Trace (when tooltrace is installed)</dd>
         </dl>
       </section>
       <section>
@@ -285,8 +292,11 @@
 <script src="/static/vendor/katex/katex.min.js"></script>
 <script src="/static/vendor/highlight/highlight.min.js"></script>
 <script src="/static/code.js"></script>
+<script src="/static/pdfview.js"></script>
 <script src="/static/files.js"></script>
+<script src="/static/viewer.js"></script>
 <script src="/static/graph.js"></script>
+<script src="/static/ext.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

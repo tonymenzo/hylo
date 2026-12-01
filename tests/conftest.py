@@ -8,6 +8,8 @@ import os
 
 # Never start a real ``claude`` CLI to read its model table in tests.
 os.environ.setdefault("HYLO_MODEL_PROBE", "0")
+# Nor is the Claude CLI connected in the background when an engine is built.
+os.environ.setdefault("HYLO_WARM_CONNECT", "0")
 
 
 import pytest

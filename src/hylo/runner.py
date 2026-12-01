@@ -133,6 +133,7 @@ def build_runtime(
         max_wait_s=config.runtime.max_wait_s,
         tool_output_max_chars=config.runtime.tool_output_max_chars,
     )
+    runtime.stream_replies = bool(config.runtime.stream_replies)
     runtime.auto_mode = bool(config.runtime.auto_approve)
     # What the trace registers each agent as: the engine it runs on and
     # the model that engine will ask for (each engine's own default).

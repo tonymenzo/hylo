@@ -118,16 +118,22 @@ class ModelHub:
         self._codex_child_model = codex_child_model
         self._timeout = discover_timeout_s
         self._entries: list[ModelEntry] | None = None
+        self._probed = False        # the entries were built with Claude's own table asked for
         self._errors: dict[str, str] = {}
         self._lock = threading.Lock()
 
     # ----- catalog -----
 
-    def entries(self, *, refresh: bool = False) -> list[ModelEntry]:
+    def entries(self, *, refresh: bool = False, probe: bool = True) -> list[ModelEntry]:
+        """The catalog. ``probe=False`` does not start the Claude CLI to
+        ask which model each alias is (a second or more): the aliases are
+        listed without what they resolve to, which is enough to resolve a
+        spec that names one. A later call that does ask builds it again."""
         with self._lock:
-            if self._entries is None or refresh:
+            if self._entries is None or refresh or (probe and not self._probed):
                 self._errors = {}
-                self._entries = self._build()
+                self._entries = self._build(probe)
+                self._probed = self._probed or probe
             return list(self._entries)
 
     def refresh(self) -> list[ModelEntry]:
@@ -171,10 +177,10 @@ class ModelHub:
 
     # ----- resolution -----
 
-    def find(self, name: str) -> ModelEntry | None:
+    def find(self, name: str, *, probe: bool = True) -> ModelEntry | None:
         """``name`` as an id, an ``llms`` entry name, or a bare model /
         alias / resolved model name when exactly one entry matches."""
-        entries = self.entries()
+        entries = self.entries(probe=probe)
         for e in entries:
             if e.id == name:
                 return e
@@ -226,14 +232,19 @@ class ModelHub:
             if default and parent_engine is not None:
                 name = default
             else:
-                entry = self._implied(spec, parent_engine)
+                # Without asking the CLI first: the implied model is an alias.
+                entry = self._implied(spec, parent_engine, probe=False) or self._implied(spec, parent_engine)
                 if entry is None or root or self.allowed(entry, None if root else depth):
                     return spec
                 raise ModelDenied(
                     f"no model named, and the implied one ({entry.id}) isn't "
                     f"allowed in this session. Pick one: {self._allowed_ids(None if root else depth)}"
                 )
-        entry = self._find_for(name, spec.engine if explicit_engine else None)
+        # A name the catalog has without asking the Claude CLI for its table
+        # (an alias, an llms entry, a Codex model) is resolved at once; only
+        # an exact Claude model name needs the table, and waits for it.
+        engine = spec.engine if explicit_engine else None
+        entry = self._find_for(name, engine, probe=False) or self._find_for(name, engine)
         if entry is None:
             raise ModelDenied(
                 f"unknown model {name!r}. Available: {self._allowed_ids(None if root else depth)} "
@@ -253,18 +264,18 @@ class ModelHub:
             update["llm"] = entry.source
         return spec.model_copy(update=update)
 
-    def _find_for(self, name: str, engine: str | None) -> ModelEntry | None:
+    def _find_for(self, name: str, engine: str | None, *, probe: bool = True) -> ModelEntry | None:
         if engine is None:
-            return self.find(name)
+            return self.find(name, probe=probe)
         matches = [
-            e for e in self.entries()
+            e for e in self.entries(probe=probe)
             if e.engine == engine and name in (e.id, e.model, e.resolves_to, e.source)
         ]
         # Not on that engine: find it anywhere, so the caller can say
         # which engine it does run on.
-        return matches[0] if matches else self.find(name)
+        return matches[0] if matches else self.find(name, probe=probe)
 
-    def _implied(self, spec: "AgentSpec", parent_engine: str | None) -> ModelEntry | None:
+    def _implied(self, spec: "AgentSpec", parent_engine: str | None, *, probe: bool = True) -> ModelEntry | None:
         """The entry a spec without a model would run on."""
         from hylo.engines import resolve_engine_name
 
@@ -272,12 +283,12 @@ class ModelHub:
         if engine in (None, "", "auto"):
             engine = "codex" if parent_engine == "codex" else resolve_engine_name(engine)
         child = parent_engine is not None
-        for e in self.entries():
+        for e in self.entries(probe=probe):
             if e.engine != engine:
                 continue
             if engine == "orchestral" and e.source == (spec.llm or "default"):
                 if e.model == (self._llms.get(e.source) or {}).get("model") or len(
-                    [x for x in self.entries() if x.source == e.source]
+                    [x for x in self.entries(probe=probe) if x.source == e.source]
                 ) == 1:
                     return e
             if engine == "claude_agent" and e.model == ("haiku" if child else "default"):
@@ -295,12 +306,12 @@ class ModelHub:
 
     # ----- sources -----
 
-    def _build(self) -> list[ModelEntry]:
+    def _build(self, probe: bool = True) -> list[ModelEntry]:
         out: list[ModelEntry] = []
         for name, cfg in self._llms.items():
             out.extend(self._api_entries(name, cfg))
         if self._claude if self._claude is not None else _claude_available():
-            out.extend(_claude_entries())
+            out.extend(_claude_entries(probe))
         if self._codex if self._codex is not None else shutil.which("codex") is not None:
             out.extend(_codex_entries())
         seen: set[str] = set()
@@ -383,10 +394,10 @@ _CLAUDE_ALIASES = ("default", "opus", "sonnet", "haiku")
 _CATALOG_ENGINES = frozenset({"orchestral", "claude_agent", "codex"})
 
 
-def _claude_entries() -> list[ModelEntry]:
+def _claude_entries(probe: bool = True) -> list[ModelEntry]:
     from hylo.engines import claude_agent as ca
 
-    if not ca._MODEL_MAP and os.environ.get("HYLO_MODEL_PROBE", "1") != "0":
+    if probe and not ca._MODEL_MAP and os.environ.get("HYLO_MODEL_PROBE", "1") != "0":
         # One CLI start, no prompt: the account's alias → model table.
         import asyncio
 

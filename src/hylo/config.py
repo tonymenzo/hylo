@@ -75,6 +75,10 @@ class RuntimeConfig(BaseModel):
     # agent (with a note to check on its workers), whatever timeout it
     # asked for. 0 or null: uncapped.
     max_wait_s: float | None = 1800.0
+    # Show a reply's text as it is written (Claude Code: a few chunks a
+    # second), not only when each message is complete. False: whole
+    # messages, as before 0.3.6. The record holds the same text either way.
+    stream_replies: bool = True
 
 
 class LLMConfig(BaseModel):

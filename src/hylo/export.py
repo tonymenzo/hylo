@@ -20,6 +20,10 @@ or keep as the audit trail of a benchmark run:
                   result, turn and token count
   sandboxes/      each agent's working files (optional; large files
                   are listed in the manifest, not copied)
+  trace.json      the web UI's trace view of the session (every tool
+                  call, command, message and file, with hashes), when
+                  tooltrace is installed: built here, where the files
+                  are, so the record shows it without them
 
 ``hylo web --replay <export dir or .tar.gz>`` opens it in the web UI,
 read-only, with the scrubber, graph, timeline and files.
@@ -59,6 +63,7 @@ def export_session(
     max_file_mb: float = 50.0,
     scrub: bool = True,
     archive: bool = False,
+    trace: bool = True,
 ) -> dict[str, Any]:
     session_dir = Path(session_dir).resolve()
     if not (session_dir / "journal.jsonl").is_file():
@@ -107,6 +112,8 @@ def export_session(
     )
     (out_dir / "summary.json").write_text(clean(json.dumps(summary, indent=2, default=str)) + "\n", encoding="utf-8")
 
+    has_trace = trace and _write_trace(session_dir, out_dir / TRACE_FILE, clean)
+
     manifest = read_manifest(session_dir) or {"schema_version": SCHEMA_VERSION, "session": session_dir.name}
     from hylo import __version__
 
@@ -123,6 +130,7 @@ def export_session(
             "sandbox_files": copied,
             "shared_sandboxes": shared,
             "omitted_files": omitted,
+            "trace": has_trace,
         },
         "view": "hylo web --replay <this directory or its .tar.gz>",
     }
@@ -144,6 +152,32 @@ def export_session(
         report["archive"] = str(tar_path)
         report["archive_bytes"] = tar_path.stat().st_size
     return report
+
+
+TRACE_FILE = "trace.json"
+
+
+def _write_trace(session_dir: Path, out: Path, clean: Callable[[str], str]) -> bool:
+    """The trace view's data (``hylo.web.trace``), written where the
+    session's files still are: an agent's work in a folder of its own
+    choosing (``sandbox_dir``) is not copied into an export, so a record
+    could not list those files or say which call wrote them. Names,
+    sizes and hashes only; paths scrubbed like the rest. Optional: no
+    tooltrace, or any failure, and the export simply has no trace.json
+    (the web UI then builds the trace from the record's logs)."""
+    try:
+        from tooltrace.session import viewer_data
+    except Exception:
+        return False
+    try:
+        data = viewer_data(session_dir, live=False, files=True, redact=False)
+        text = clean(json.dumps(data, default=str, ensure_ascii=False, separators=(",", ":")))
+        json.loads(text)  # scrubbing left it JSON
+        out.write_text(text + "\n", encoding="utf-8")
+        return True
+    except Exception:
+        out.unlink(missing_ok=True)
+        return False
 
 
 def open_export(path: Path, workdir: Path) -> Path:

@@ -142,8 +142,36 @@ def main(argv: list[str] | None = None) -> int:
         "--store",
         type=Path,
         default=None,
-        help="Store dir to look up --replay session names in.",
+        help="Store dir to look up --replay session names in (with --hub: where sessions are kept and listed).",
     )
+    web_p.add_argument(
+        "--hub",
+        action="store_true",
+        help="Serve every session on one port: list, start from presets, replay.",
+    )
+    web_p.add_argument(
+        "--presets", type=Path, default=None, metavar="DIR",
+        help="With --hub: configs (*.yaml) a session can be started from.",
+    )
+    web_p.add_argument(
+        "--records", type=Path, default=None, metavar="DIR",
+        help="With --hub: exports (folders or .tar.gz) offered for replay.",
+    )
+    web_p.add_argument(
+        "--ext", type=Path, action="append", default=[], metavar="DIR",
+        help="With --hub: an extension directory (manifest.json); repeatable.",
+    )
+    web_p.add_argument(
+        "--doctor", default=None, metavar="COMMAND",
+        help="With --hub: a command printing JSON rows {name, ok, detail, required}, shown as a setup checklist.",
+    )
+    web_p.add_argument(
+        "--project", type=Path, default=None, metavar="DIR",
+        help="With --hub: the toolbase project whose toolkits and loadouts the tool picker offers "
+        "(default: found from the working directory, as `tb serve` does).",
+    )
+    # Set by the hub for the daemons it starts.
+    web_p.add_argument("--name", default=None, help=argparse.SUPPRESS)
     web_p.add_argument(
         "--attach",
         nargs="?",
@@ -164,6 +192,24 @@ def main(argv: list[str] | None = None) -> int:
     export_p.add_argument("--max-file-mb", type=float, default=50.0, help="Skip (and list) sandbox files larger than this.")
     export_p.add_argument("--no-scrub", action="store_true", help="Keep machine-specific absolute paths.")
     export_p.add_argument("--archive", action="store_true", help="Also write <out>.tar.gz.")
+
+    sessions_p = sub.add_parser(
+        "sessions",
+        help="List, rename and remove the past sessions in a store (removed ones go to its trash).",
+    )
+    sessions_p.add_argument("--store", type=Path, default=None, help="Store dir (default: ./.hylo/store).")
+    sessions_sub = sessions_p.add_subparsers(dest="subcmd", required=True)
+    sessions_sub.add_parser("ls", help="List the sessions in the store.")
+    mv_p = sessions_sub.add_parser("mv", help="Rename a session that is not running.")
+    mv_p.add_argument("name")
+    mv_p.add_argument("to")
+    rm_p = sessions_sub.add_parser("rm", help="Move a session that is not running, and its agents' files in the store, to the trash.")
+    rm_p.add_argument("name")
+    sessions_sub.add_parser("trash", help="List what is in the trash.")
+    restore_p = sessions_sub.add_parser("restore", help="Put a removed session back (by its trash id or its name).")
+    restore_p.add_argument("entry")
+    empty_p = sessions_sub.add_parser("empty-trash", help="Delete what is in the trash for good.")
+    empty_p.add_argument("--yes", action="store_true", help="Do not ask.")
 
     quit_p = sub.add_parser(
         "quit",
@@ -222,17 +268,36 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 open_browser=not args.no_browser,
             )
+        if args.hub:
+            if args.config is not None or args.detach:
+                parser.error("--hub takes no config and no --detach (start sessions from its page)")
+            return launch.cmd_web_hub(
+                store_dir=args.store,
+                presets_dir=args.presets,
+                records_dir=args.records,
+                ext_dirs=args.ext,
+                doctor=args.doctor,
+                project_root=args.project,
+                port=args.port,
+                host=args.host,
+                open_browser=not args.no_browser,
+            )
+        if args.presets or args.records or args.ext or args.doctor or args.project:
+            parser.error("--presets, --records, --ext, --doctor and --project need --hub")
         if args.config is None:
-            parser.error("config path required (or pass --replay / --attach)")
+            parser.error("config path required (or pass --replay / --attach / --hub)")
         return launch.cmd_web(
             args.config,
             port=args.port,
             host=args.host,
             open_browser=not args.no_browser,
             detach=args.detach,
+            name=args.name,
         )
     if args.cmd == "export":
         return _cmd_export(args)
+    if args.cmd == "sessions":
+        return _cmd_sessions(args)
     if args.cmd == "quit":
         return _cmd_quit(args.session)
     if args.cmd == "repl":
@@ -964,6 +1029,78 @@ def _cmd_config(args) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def _cmd_sessions(args) -> int:
+    """``hylo sessions ls | mv | rm | trash | restore | empty-trash``:
+    the store's past sessions (see ``hylo.housekeeping``)."""
+    import time
+
+    from hylo import _ui, housekeeping
+    from hylo.daemon import is_daemon_running, pid_path_for
+
+    console = _ui.make_console()
+    store = args.store
+
+    def idle(name: str) -> None:
+        if housekeeping.NAME.match(name) and is_daemon_running(pid_path_for(name)):
+            raise housekeeping.HousekeepingError(f"{name} is running; stop it first (hylo quit {name})")
+
+    def stamp(ts: object) -> str:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if isinstance(ts, (int, float)) else "-"
+
+    try:
+        if args.subcmd == "ls":
+            base = store / "sessions"
+            names = sorted(p.name for p in base.iterdir() if (p / "journal.jsonl").is_file()) if base.is_dir() else []
+            for name in names:
+                state = "running" if is_daemon_running(pid_path_for(name)) else "finished"
+                console.print(f"{state:9} {name}")
+            if not names:
+                console.print(f"[dim]no sessions in {store}[/]")
+        elif args.subcmd == "mv":
+            idle(args.name)
+            idle(args.to)
+            housekeeping.rename_session(store, args.name, args.to)
+            console.print(f"{args.name} is now {args.to}")
+        elif args.subcmd == "rm":
+            idle(args.name)
+            plan = housekeeping.session_files(store, args.name)
+            row = housekeeping.trash_session(store, args.name)
+            console.print(f"{args.name} is in the trash ({row['id']}): {plan['files']} files"
+                          f"{', with the working files of ' + str(row['sandboxes']) + ' agent(s)' if row['sandboxes'] else ''}")
+            for path in plan["outside"]:
+                console.print(f"  left where it is (outside the store): {path}")
+            console.print(f"  [dim]hylo sessions restore {args.name}[/]")
+        elif args.subcmd == "trash":
+            rows = housekeeping.list_trash(store)
+            for r in rows:
+                console.print(f"{r['id']}  {stamp(r['deleted_at'])}  {r['kind'] or '?':8} {r['name']}")
+            if not rows:
+                console.print("[dim]the trash is empty[/]")
+        elif args.subcmd == "restore":
+            rows = housekeeping.list_trash(store)
+            row = next((r for r in rows if args.entry in (r["id"], r["name"])), None)
+            if row is None:
+                raise housekeeping.HousekeepingError(f"nothing in the trash is called {args.entry}")
+            idle(row["name"])
+            out = housekeeping.restore(store, None, "store", row["id"])
+            console.print(f"{out['name']} is back")
+        elif args.subcmd == "empty-trash":
+            rows = housekeeping.list_trash(store)
+            if not rows:
+                console.print("[dim]the trash is empty[/]")
+                return 0
+            if not args.yes:
+                answer = input(f"Delete {len(rows)} item(s) in {store / housekeeping.STORE_TRASH} for good? [y/N] ")
+                if answer.strip().lower() not in ("y", "yes"):
+                    console.print("nothing was deleted")
+                    return 1
+            console.print(f"deleted {housekeeping.empty_trash(store)} item(s) for good")
+    except (housekeeping.HousekeepingError, OSError) as exc:
+        _ui.print_error(console, str(exc))
+        return 1
+    return 0
 
 
 def _cmd_export(args) -> int:

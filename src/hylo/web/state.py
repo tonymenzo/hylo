@@ -26,6 +26,7 @@ from hylo.address import SYSTEM, USER, Address
 from hylo.control import ControlServer
 from hylo.persistence import JOURNAL_FILENAME
 from hylo.runtime import Runtime, _engine_cost
+from hylo.web import attach as _attach
 from hylo.web import files
 
 # Initial chat backlog per agent; older history pages in on demand.
@@ -79,6 +80,7 @@ class SessionView:
         self.live = live
         self.until = until
         self._parse_cache: dict[str, _ParsedLog] = {}
+        self._uploads: set[str] = set()   # attachments taken in and not yet sent
         self._config: dict[str, Any] = {}  # a replay's recorded config (manifest)
         self._cache_lock = threading.Lock()
 
@@ -208,6 +210,24 @@ class SessionView:
             "toolbase": getattr(self.runtime, "toolbase", None) is not None,
             "session_dir": str(self.session_dir) if self.session_dir else None,
         }
+
+    def trace(self, *, files_too: bool = True, rev: str | None = None) -> bytes:
+        """The trace view's data (web/trace.py), as JSON bytes. The file
+        list is of the sandbox most agents worked in, as hylo resolves it
+        (so a record's stays inside the record)."""
+        from collections import Counter
+
+        from hylo.web import trace
+
+        if self.session_dir is None:
+            raise ValueError("this session has no on-disk record")
+        boxes = Counter()
+        for rec in self._records().values():   # in spawn order: a tie goes to the first
+            box = files.sandbox_dir(rec, self.runtime)
+            if box is not None:
+                boxes[box] += 1
+        sandbox = boxes.most_common(1)[0][0] if boxes else None
+        return trace.build(self.session_dir, sandbox=sandbox, live=self.live, files=files_too, rev=rev)
 
     def run_record(self) -> dict[str, Any]:
         """The run's provenance and totals: the session manifest (frozen
@@ -656,11 +676,87 @@ class SessionView:
     def files_raw(self, addr_id: str, path: str | None) -> tuple[bytes, str]:
         return files.raw(self._workspace(addr_id), path)
 
+    def files_raw_file(self, addr_id: str, path: str | None) -> tuple[Path, int, str]:
+        return files.raw_file(self._workspace(addr_id), path)
+
     # ----- writes (live only) -----
 
-    def send(self, addr_id: str, body: Any) -> dict[str, Any]:
+    def _sandbox_for_writing(self, addr_id: str) -> Path:
+        addr = self._addr(addr_id)
+        if addr is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        rec = self.runtime.record_for(addr)
+        if rec.status == "terminated":
+            raise _attach.AttachError("this agent has ended")
+        root = files.sandbox_dir(rec, self.runtime)
+        if root is None:
+            raise _attach.AttachError("this agent has no workspace")
+        return root
+
+    def attach(self, addr_id: str, name: Any, stream: Any, length: int, *, limit: int) -> dict[str, Any]:
+        """Write an uploaded file into the agent's ``inbox/``."""
         self._require_live()
-        return self.control._send(addr_id, body)  # noqa: SLF001
+        box = self._sandbox_for_writing(addr_id)
+        out = _attach.store(box, name, stream, length, limit=limit)
+        with self._cache_lock:
+            self._uploads.add(str(box.resolve() / out["path"]))
+        return out
+
+    def _forget_uploads(self, box: Path, items: list[tuple[str, int]], *, remove: bool) -> list[str]:
+        """Uploads that are now part of a message (kept), or whose
+        message was not sent (``remove``: deleted). Only files this
+        process took in and has not yet sent are ever deleted."""
+        gone = []
+        for rel, _size in items:
+            path = box.resolve() / rel
+            with self._cache_lock:
+                pending = str(path) in self._uploads
+                self._uploads.discard(str(path))
+            if remove and pending:
+                try:
+                    path.unlink()
+                    gone.append(rel)
+                except OSError:
+                    pass
+        return gone
+
+    def discard_attachments(self, addr_id: str, attachments: Any) -> dict[str, Any]:
+        """Remove uploads whose message did not go out."""
+        self._require_live()
+        if not isinstance(attachments, list):
+            raise _attach.AttachError("attachments must be a list")
+        addr = self._addr(addr_id)
+        root = files.sandbox_dir(self.runtime.record_for(addr), self.runtime) if addr is not None else None
+        if root is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        items = _attach.check(root, attachments, limit=1 << 62) if attachments else []
+        return {"ok": True, "removed": self._forget_uploads(root, items, remove=True)}
+
+    def send(
+        self, addr_id: str, body: Any, attachments: Any = None, *,
+        attachments_limit: int = _attach.MAX_MESSAGE_BYTES,
+    ) -> dict[str, Any]:
+        self._require_live()
+        if not attachments:
+            if attachments is not None and not isinstance(attachments, list):
+                raise _attach.AttachError("attachments must be a list")
+            return self.control._send(addr_id, body)  # noqa: SLF001
+        addr = self._addr(addr_id)
+        root = files.sandbox_dir(self.runtime.record_for(addr), self.runtime) if addr is not None else None
+        if root is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        items = _attach.check(root, attachments, limit=attachments_limit)
+        # From here on, a message that does not go out takes the files
+        # it uploaded with it: nothing is left in the inbox unannounced.
+        try:
+            if self.runtime.record_for(addr).status == "terminated":
+                raise _attach.AttachError("this agent has ended")
+            out = self.control._send(addr_id, _attach.with_attachments(body, items))  # noqa: SLF001
+        except Exception:
+            self._forget_uploads(root, items, remove=True)
+            raise
+        self._forget_uploads(root, items, remove=not out.get("ok"))
+        return out
 
     def terminate(self, addr_id: str, cascade: bool = True) -> dict[str, Any]:
         self._require_live()

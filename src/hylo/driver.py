@@ -289,9 +289,10 @@ class Driver:
         if event_log is None:
             return
         try:
-            event_log.emit(
-                {"kind": "error", "text": f"{type(exc).__name__}: {exc}"}
-            )
+            # An error written for the user (``plain``) is shown as it is;
+            # any other is named by its type.
+            text = str(exc) if getattr(exc, "plain", False) else f"{type(exc).__name__}: {exc}"
+            event_log.emit({"kind": "error", "text": text})
         except Exception:
             pass
 

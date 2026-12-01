@@ -1,0 +1,26 @@
+# title: A team, supervised
+# description: A lead that spawns workers and asks before commands and writes.
+#
+# A preset is an ordinary hylo config. The hub reads only the two
+# comment lines above; everything else in a comment stays in the file.
+
+runtime:
+  max_depth: 2
+
+llms:
+  default:
+    provider: anthropic
+    model: claude-haiku-4-5
+
+toolbase:
+  authority: loadout
+
+root:
+  role_prompt: |
+    You split the task between agents you spawn, give each only the
+    toolkits its part needs, and combine their results.
+  engine: orchestral
+  llm: default
+  permissions:
+    Bash: ask
+    Write: ask

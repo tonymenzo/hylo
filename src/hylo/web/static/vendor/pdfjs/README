@@ -1,0 +1,23 @@
+PDF.js 4.10.38 (Mozilla, Apache-2.0, see LICENSE), the prebuilt
+pdfjs-dist package from npm, "legacy" build (for webviews that lack the
+newest syntax). Copied as published; only the trailing
+"//# sourceMappingURL=" line of each script is removed, since the maps
+are not shipped.
+
+  pdf.min.mjs           legacy/build/pdf.min.mjs       the library
+  pdf.worker.min.mjs    legacy/build/pdf.worker.min.mjs  its worker
+  pdf_viewer.mjs        legacy/web/pdf_viewer.mjs      the page viewer component
+  pdf_viewer.css        legacy/web/pdf_viewer.css
+  images/               legacy/web/images/             icons that stylesheet names
+  cmaps/                cmaps/                         character maps (CJK fonts)
+  standard_fonts/       standard_fonts/                the 14 standard fonts' stand-ins
+                                                       (with their own LICENSE files)
+
+hylo's own viewer around it is ../../pdfview.js. Nothing here is
+loaded until a PDF is opened. It runs under the page's
+Content-Security-Policy as it is: scripts and the worker come from this
+origin, eval is off (isEvalSupported: false), and fonts and character
+maps are these files, not a remote copy.
+
+To update: npm install pdfjs-dist@<version> somewhere outside the
+repository and copy the same files.

@@ -580,3 +580,42 @@ def test_a_task_sent_from_outside_the_ui_is_in_the_chat_once(session):
     texts = [e["text"] for e in view.events(b.id)["events"] if e["kind"] == "user_input"]
     assert texts.count("the initial task") == 1 and texts.count("typed in the UI") == 1
     assert "a notice" not in texts
+
+
+# ---------- the PDF viewer's files ----------
+
+
+def test_pdf_viewer_is_served_from_this_origin_under_the_same_policy(server):
+    """PDFs are drawn by the page (vendored PDF.js), not by a browser
+    plug-in. Its files are static files of this server, typed so a
+    module script and a module worker load, under the policy as it was."""
+    from hylo.web.server import _SECURITY_HEADERS
+
+    assert _SECURITY_HEADERS["Content-Security-Policy"] == (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; frame-src blob:; connect-src 'self'; "
+        "frame-ancestors 'none'"
+    )
+    base = "/static/vendor/pdfjs"
+    for name in ("pdf.min.mjs", "pdf.worker.min.mjs", "pdf_viewer.mjs"):
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+        conn.request("GET", f"{base}/{name}", headers={"Host": f"127.0.0.1:{server.port}"})
+        res = conn.getresponse()
+        body = res.read()
+        conn.close()
+        assert res.status == 200 and res.getheader("Content-Type") == "text/javascript; charset=utf-8", name
+        assert res.getheader("X-Content-Type-Options") == "nosniff" and len(body) > 100_000
+        assert res.getheader("Content-Security-Policy") == _SECURITY_HEADERS["Content-Security-Policy"]
+    for name in ("pdf_viewer.css", "LICENSE", "README", "cmaps/Adobe-Japan1-UCS2.bcmap", "standard_fonts/LiberationSans-Regular.ttf", "images/loading-icon.gif"):
+        assert _req(server, "GET", f"{base}/{name}", token=False)[0] == 200, name
+    assert _req(server, "GET", f"{base}/../../server.py", token=False)[0] == 404
+    page = _req(server, "GET", "/", token=False)[1]
+    assert b'src="/static/pdfview.js"' in page
+    assert b"pdfjs" not in page                    # the library itself loads only when a PDF is opened
+    view = _req(server, "GET", "/static/pdfview.js", token=False)[1]
+    assert b"isEvalSupported: false" in view and b"/static/vendor/pdfjs/" in view
+    assert b"http://" not in view and b"https://" not in view          # nothing from another origin
+    # One PDF path: neither the document panel nor the files view frames a PDF.
+    for name in ("viewer.js", "files.js"):
+        script = _req(server, "GET", f"/static/{name}", token=False)[1]
+        assert b"HyloPdf.mount(" in script and b'h("iframe"' not in script, name

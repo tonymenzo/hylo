@@ -27,8 +27,13 @@
     showInternal: false,
     toasts: new Map(),      // key -> toast element (permission toasts)
   };
+  // Where this session's API is: "" when the page is the whole server
+  // (hylo web <config>), "/s/<name>" or "/r/<record>" under a hub.
+  const BASE = location.pathname.replace(/\/[^/]*$/, "");
   const POLL_SNAPSHOT_MS = 1000;
   const POLL_EVENTS_MS = 400;
+  const POLL_WRITING_MS = 120;     // while an agent of an open chat is in a turn
+  let expectReplyUntil = 0;        // a message was just sent: its turn is about to open
   const POLL_DETAIL_MS = 2000;
   const POLL_VIEW_MS = 2000;
   const MAX_COLUMNS = 4;
@@ -63,6 +68,7 @@
     const solid = { fill: "currentColor" };
     const paths = {
       mail: [["rect", { x: 1.75, y: 3.25, width: 12.5, height: 9.5, rx: 1.6 }], ["path", { d: "M2.5 4.5 8 8.75 13.5 4.5" }]],
+      clip: [["path", { d: "M12.6 7.4 7.7 12.3a3 3 0 0 1-4.2-4.2l5.3-5.3a2 2 0 0 1 2.8 2.8L6.4 10.8a1 1 0 0 1-1.4-1.4l4.5-4.5" }]],
       play: [["path", { d: "M4.9 3.2v9.6L12.1 8z", ...solid }]],
       pause: [["rect", { x: 4, y: 3, width: 2.6, height: 10, rx: 0.7, ...solid, stroke: "none" }], ["rect", { x: 9.4, y: 3, width: 2.6, height: 10, rx: 0.7, ...solid, stroke: "none" }]],
       start: [["path", { d: "M3.75 3.5v9" }], ["path", { d: "M12.5 3.7v8.6L6.2 8z", ...solid }]],
@@ -281,6 +287,33 @@
   /** Set while a file's markdown renders: ``image(src, alt)`` and
    *  ``link(href, label)`` resolve relative targets (files.js). */
   let MD_CTX = null;
+  /** A reply's text while it is still being written, made safe to
+   *  render: a display formula that has opened and not yet closed
+   *  ($$…, \[…) is left out until it does, as is a \(…; a code fence
+   *  left open is drawn as code up to where the text ends, which is how
+   *  it will look. Outside an open fence only. */
+  function whileWriting(text) {
+    let fenced = false, open = -1, at = 0;
+    for (const line of text.split("\n")) {
+      const fence = FENCE.test(line);
+      if (fence) { fenced = !fenced; open = -1; }
+      else if (!fenced) {
+        const re = /\$\$|\\\[|\\\]|\\\(|\\\)/g;
+        let m;
+        while ((m = re.exec(line))) {
+          const tok = m[0];
+          if (open < 0) { if (tok === "$$" || tok === "\\[" || tok === "\\(") open = at + m.index; }
+          else {
+            const how = text.slice(open, open + 2);
+            if ((how === "$$" && tok === "$$") || (how === "\\[" && tok === "\\]") || (how === "\\(" && tok === "\\)")) open = -1;
+          }
+        }
+      }
+      at += line.length + 1;
+    }
+    // Only a formula near the end is one being written; an opener far back is just text.
+    return open >= 0 && !fenced && text.length - open < 1200 ? text.slice(0, open).replace(/\s+$/, "") + " …" : text;
+  }
   function renderMarkdown(text, ctx) {
     if (ctx === undefined) return markdownBlocks(text);
     const prev = MD_CTX;
@@ -484,7 +517,9 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && at != null) q.set("at", at);
-    const res = await fetch(`/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
+    let res;
+    // No answer at all (the server stopped, the network went): the dot says so.
+    try { res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } }); } catch (e) { setConn(false); throw e; }
     setConn(res.ok || res.status < 500);
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     const data = await res.json();
@@ -496,7 +531,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && S.at != null) q.set("at", S.at);
-    const res = await fetch(`/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
+    const res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -504,8 +539,30 @@
     }
     return res.blob();
   }
+  /** One file to the agent's inbox/: the body is the file itself. */
+  async function upload(addr, file) {
+    const q = new URLSearchParams({ addr, name: file.name });
+    const res = await fetch(`${BASE}/api/attach?${q}`, {
+      method: "POST",
+      headers: { "X-Hylo-Token": S.token, "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
+    if (!res.ok || data.ok === false) throw new Error(`${file.name}: ${data.error || res.statusText}`);
+    return data;
+  }
+  /** Take back uploads whose message did not go out (quietly: the
+   *  failure that led here has been reported already). */
+  function discard(addr, paths) {
+    if (!paths || !paths.length) return;
+    fetch(`${BASE}/api/attach/discard`, {
+      method: "POST",
+      headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ addr, attachments: paths }),
+    }).catch(() => {});
+  }
   async function post(path, body) {
-    const res = await fetch(`/api/${path}`, {
+    const res = await fetch(`${BASE}/api/${path}`, {
       method: "POST",
       headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -517,10 +574,20 @@
     }
     return data;
   }
-  function setConn(ok) {
+  /** The dot at the bar's right: red when the server is gone; else in the
+   *  accent, pulsing while an agent of this session is in a turn (the
+   *  snapshot's statuses, re-read every POLL_SNAPSHOT_MS). A replay is
+   *  never working. */
+  function setConn(ok) { S.connOk = ok; paintConn(); }
+  function paintConn() {
     const el = $("#conn");
-    el.className = "conn " + (ok ? "ok" : "bad");
-    el.title = ok ? "connected" : "connection lost";
+    const ok = S.connOk !== false;
+    const n = S.live ? [...S.agents.values()].filter((a) => a.status === "running").length : 0;
+    const cls = "conn " + (ok ? "ok" : "bad") + (ok && n ? " working" : "");
+    const text = !ok ? "connection lost" : n ? `${n} agent${n === 1 ? "" : "s"} working`
+      : S.live === false ? "connected (a replay: nothing is running)" : "idle";
+    if (el.className !== cls) el.className = cls;
+    if (el.title !== text) { el.title = text; (el.querySelector(".sr-only") || el).textContent = text; }
   }
   function showGate() { $("#gate").hidden = false; }
 
@@ -566,6 +633,7 @@
       group.forEach((n, i) => { n.base_label = n.label; n.label = `${n.label} #${i + 1}`; });
     }
     S.topRoots = topRoots();
+    paintConn();
     if (!S.selected && snap.tree) select(snap.tree.addr, { quiet: true });
     renderTree();
     renderActivity();
@@ -631,12 +699,117 @@
     const paths = [...all];
     return paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(q + "/"))).sort((a, b) => b.length - a.length);
   }
-  /** Open a path from a message (relative to the root's workspace) in the files view. */
+  /** Open a path from a message (relative to the root's workspace) in
+   *  the document panel, beside the chat. */
   function openPath(path) {
     if (!S.snap?.tree) return;
-    S.filePath = path;
-    S.fileWs = S.snap.tree.addr;
-    setView("files");
+    Viewer.open(S.snap.tree.addr, path);
+  }
+
+  // ---------- documents in the chat ----------
+  /** A file path in a reply, a tool call or a result becomes a link
+   *  that opens the file in the document panel. Paths are relative to
+   *  the agent's workspace; an absolute one counts when it lies inside
+   *  a workspace of this session, and no other does. */
+  const DOC_EXT = "pdf|png|jpe?g|gif|webp|svg|bmp|md|markdown|txt|log|csv|tsv|json|jsonl|ya?ml|toml|tex|bib|py|ipynb|html?|xml|sh|dat|out";
+  const DOC_BARE = /\.(pdf|png|jpe?g|gif|webp|svg|csv|ipynb)$/i;      // a bare name links only when it is plainly a document
+  const DOC_PATH = new RegExp(`^(?:[\\w.+@()-]+/)*[\\w.+@()-]+\\.(?:${DOC_EXT})$`, "i");
+  const DOC_IN_TEXT = new RegExp(`(?<![\\w/.~@$}-])((?:\\$\\{[A-Z_]+\\})?/?(?:[\\w.+@-]+/)+[\\w.+@-]+\\.(?:${DOC_EXT})|[\\w.+@-]+\\.pdf)(?![\\w/-])`, "gi");
+  function docPath(text) {
+    let t = String(text || "").trim().replace(/^["'`]|["'`]$/g, "");
+    if (!t || t.length > 300 || /\s/.test(t) || t.includes("://")) return null;
+    // hylo's own layout, <store>/sandboxes/<agent>/..., wherever the
+    // store was when the run was recorded (an export writes ${STORE}).
+    const boxed = /(?:^|\/)sandboxes\/([^/]+)\/(.+)$/.exec(t);
+    if (boxed && S.agents.has(boxed[1])) t = boxed[2];
+    else if (t.startsWith("/")) {
+      const root = (S.topRoots || []).find((r) => t.startsWith(r + "/"));
+      if (!root) return null;
+      t = t.slice(root.length + 1);
+    }
+    t = t.replace(/^(\.\/)+/, "");
+    if (t.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
+    if (!DOC_PATH.test(t)) return null;
+    return t.includes("/") || DOC_BARE.test(t) ? t : null;
+  }
+  function asDocLink(el, path) {
+    el.classList.add("doclink");
+    el.dataset.doc = path;
+    el.tabIndex = 0;
+    el.setAttribute("role", "link");
+    if (!el.title) el.title = `Open ${path}`;
+  }
+  function markDocs(root) {
+    if (!(root instanceof Element) || root.closest(".doclink, .katex, #doc")) return;
+    for (const el of root.querySelectorAll("code, .code-title, .md-rel")) {
+      if (el.classList.contains("doclink") || el.children.length || el.closest("pre, .doclink")) continue;
+      const path = docPath(el.classList.contains("md-rel") ? el.title : el.textContent);
+      if (path) asDocLink(el, path);
+    }
+    for (const box of root.matches(".resp, .prose") ? [root] : root.querySelectorAll(".resp, .prose")) {
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.parentElement.closest("code, pre, a, .doclink, .katex, .codeblock") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      const texts = [];
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.includes(".")) texts.push(walker.currentNode);
+      for (const node of texts) {
+        const text = node.nodeValue;
+        const parts = [];
+        let last = 0;
+        for (const m of text.matchAll(DOC_IN_TEXT)) {
+          const path = docPath(m[1]);
+          if (!path) continue;
+          if (m.index > last) parts.push(text.slice(last, m.index));
+          const span = h("span", { text: m[1] });
+          asDocLink(span, path);
+          parts.push(span);
+          last = m.index + m[1].length;
+        }
+        if (!parts.length) continue;
+        if (last < text.length) parts.push(text.slice(last));
+        node.replaceWith(...parts);
+      }
+    }
+  }
+  /** Mark links in everything a chat shows, as it is added. */
+  function watchDocs(el) {
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) if (n instanceof Element) markDocs(n);
+    }).observe(el, { childList: true, subtree: true });
+  }
+  function docFromEvent(e) {
+    const link = e.target instanceof Element ? e.target.closest(".doclink") : null;
+    if (!link) return false;
+    const chat = link.closest(".chat");
+    const col = chat && S.columns.find((c) => c.el === chat);
+    const addr = link.dataset.addr || col?.addr || S.snap?.tree?.addr;
+    if (!addr) return false;
+    e.preventDefault(); e.stopPropagation();
+    Viewer.open(addr, link.dataset.doc);
+    return true;
+  }
+  const HEADER = "Attached files, in your working directory:";
+  /** A user message and the files attached to it (the server writes
+   *  them as a list at the end of the text; see hylo/web/attach.py). */
+  function splitAttachments(text) {
+    const at = text.lastIndexOf(HEADER + "\n");
+    if (at < 0 || (at > 0 && text[at - 1] !== "\n")) return { text, files: [] };
+    const files = [];
+    for (const line of text.slice(at + HEADER.length + 1).split("\n")) {
+      const m = /^- (inbox\/[^/\n]+) \((\d+) bytes\)$/.exec(line);
+      if (!m) return { text, files: [] };
+      files.push({ path: m[1], size: Number(m[2]) });
+    }
+    return files.length ? { text: text.slice(0, at).trimEnd(), files } : { text, files: [] };
+  }
+  const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  function fileChip(path, size, { onRemove = null } = {}) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const chip = h("span", { class: "chip file" }, icon("clip", 12), h("span", { class: "chip-name", text: name }),
+      size != null ? h("span", { class: "chip-size", text: bytes(size) }) : null);
+    if (onRemove) chip.append(h("button", { type: "button", class: "chip-x", text: "✕", title: `Remove ${name}`, "aria-label": `Remove ${name}`, onclick: onRemove }));
+    else asDocLink(chip, path);
+    return chip;
   }
 
   // ---------- activity feed ----------
@@ -770,9 +943,10 @@
    *  stream_end finalizes with its tool calls; thinking_* / turn_*
    *  frame each turn with elapsed time and tokens. */
   class Renderer {
-    constructor(container, { live }) {
+    constructor(container, { live, addr = null }) {
       this.c = container;
       this.live = live;
+      this.addr = addr;     // whose log this is (a call's link to the trace)
       this.stream = null;   // {el, text, ts}
       this.turn = null;     // {el, start, tokens, done, src}
       this.roots = [];      // the agent's sandbox paths (relative display)
@@ -830,9 +1004,12 @@
           this.response(ev.text || "", [], ev.ts);
           return;
         case "tool": this.toolResult(ev); return;
-        case "user_input":
-          this.block(h("div", { class: "userblk", text: ev.text || "" }), ev.ts);
+        case "user_input": {
+          const msg = splitAttachments(ev.text || "");
+          this.block(h("div", { class: "userblk" }, msg.text,
+            msg.files.length ? h("div", { class: "chips files" }, msg.files.map((f) => fileChip(f.path, f.size))) : null), ev.ts);
           return;
+        }
         case "system_prompt":
           this.block(h("details", { class: "sysprompt" },
             h("summary", { text: `system prompt${ev.label ? " · " + ev.label : ""}` }),
@@ -883,16 +1060,22 @@
       );
     }
     tick() { if (this.turn && !this.turn.done && (this.live || this.clock)) this.paintTurn(); }
-    /** Re-render the streaming reply as markdown at most every 150 ms:
-     *  tables and math appear as they arrive, without re-typesetting
-     *  per token. */
+    /** Re-render the streaming reply as markdown, the whole of it each
+     *  time (so it is laid out exactly as the finished reply will be),
+     *  but no more often than the last rendering could afford: a reply
+     *  that takes 40 ms to typeset is redrawn every 120 ms, a short one
+     *  every 80. A formula still being written is held back until it
+     *  closes, so its source never flashes by. */
     paintStream() {
       const st = this.stream;
       if (!st || st.timer) return;
       st.timer = setTimeout(() => {
         st.timer = null;
-        if (this.stream === st) st.el.replaceChildren(renderMarkdown(st.text));
-      }, 150);
+        if (this.stream !== st) return;
+        const t0 = performance.now();
+        st.el.replaceChildren(renderMarkdown(whileWriting(st.text)));
+        st.cost = performance.now() - t0;
+      }, Math.min(600, Math.max(80, 3 * (st.cost || 0))));
     }
     finishStream(toolCalls, ts) {
       const st = this.stream;
@@ -917,6 +1100,9 @@
         const name = tc.name || tc.tool_name;
         const args = tc.args ?? tc.arguments ?? {};
         const el = this.block(toolCallBlock(name, args, this.roots, this.schemas), ts, true);
+        // Inside the opened call: its id, and the same call in the trace view.
+        const foot = Trace.callFoot({ agent: this.addr, id: tc.id, ts, name });
+        if (foot) (el.matches("details") ? el : el.querySelector("details") || el).append(foot);
         this.pendingCalls.push({ name, args: window.HyloCode ? window.HyloCode.relArgs(args, this.roots) : args, el });
       }
     }
@@ -936,6 +1122,8 @@
           (summary.querySelector(":scope > .callhead") || summary).append(h("span", { class: "res-chip" + (res.bad ? " bad" : ""), text: res.chip }));
           if (res.bad) target.classList.add("failed");
           if (res.body) target.append(h("div", { class: "resbody" }, res.body));
+          const foot = target.querySelector(":scope > .call-foot");
+          if (foot) target.append(foot);   // the id and the trace link stay last
           return;
         }
         const r = CC.renderResult(text, failed, call);
@@ -978,8 +1166,27 @@
       this.body = h("div", { class: "chat-body" });
       this.permBox = h("div");
       this.textarea = h("textarea", { rows: 1, placeholder: "message this agent…  (enter to send · shift+enter newline)" });
-      this.inputBox = h("div", { class: "chat-input pane" }, this.textarea,
-        h("div", { class: "hint" }, h("span", { text: "" }), h("span", { text: "esc to leave" })));
+      // Files to go with the next message: written to the agent's
+      // inbox/ when it is sent, and named in what the agent receives.
+      this.files = [];
+      this.fileInput = h("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
+      this.fileInput.addEventListener("change", () => { this.addFiles(this.fileInput.files); this.fileInput.value = ""; });
+      this.chips = h("div", { class: "chips files pending", hidden: true });
+      this.attachBtn = h("button", { type: "button", class: "attach-btn", title: "Attach files (or drop them here)", "aria-label": "Attach files",
+        onclick: () => this.fileInput.click() }, icon("clip", 13), h("span", { text: "attach" }));
+      this.inputBox = h("div", { class: "chat-input pane" }, this.chips,
+        h("div", { class: "chat-input-row" }, this.textarea), this.fileInput,
+        h("div", { class: "hint" }, this.attachBtn, h("span", { class: "send-status", text: "" }), h("span", { class: "hint-end", text: "esc to leave" })));
+      const dragging = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+      this.inputBox.addEventListener("dragover", (e) => { if (S.live && dragging(e)) { e.preventDefault(); this.inputBox.classList.add("drop"); } });
+      this.inputBox.addEventListener("dragleave", (e) => { if (!this.inputBox.contains(e.relatedTarget)) this.inputBox.classList.remove("drop"); });
+      this.inputBox.addEventListener("drop", (e) => {
+        this.inputBox.classList.remove("drop");
+        if (!S.live || !dragging(e)) return;
+        e.preventDefault();
+        this.addFiles(e.dataTransfer.files);
+      });
+      watchDocs(this.body);
       this.el.append(this.title, this.head, this.inspector, this.body, this.permBox, this.inputBox);
       this.el.addEventListener("mousedown", (e) => {
         const i = S.columns.indexOf(this);
@@ -1006,7 +1213,7 @@
       this.loaded = false;
       this.reading = false;
       this.body.replaceChildren();
-      this.renderer = new Renderer(this.body, { live: S.live });
+      this.renderer = new Renderer(this.body, { live: S.live, addr: this.addr });
       if (at != null) this.renderer.clock = () => Player.t ?? at;
       this.seenSeq.clear();
       let data, ahead = null;
@@ -1095,7 +1302,7 @@
     async loadOlder(btn) {
       const data = await api("events", { addr: this.addr, before: this.start });
       const holder = h("div");
-      const r = new Renderer(holder, { live: false });
+      const r = new Renderer(holder, { live: false, addr: this.addr });
       r.roots = this.renderer.roots;
       r.schemas = this.renderer.schemas;
       for (const ev of data.events) r.apply(ev);
@@ -1205,7 +1412,7 @@
       );
       this.textarea.disabled = !S.live || node?.status === "terminated";
       const model = (node || d).model;
-      this.inputBox.querySelector(".hint span").textContent = node?.status === "terminated"
+      this.inputBox.querySelector(".hint .send-status").textContent = node?.status === "terminated"
         ? "agent terminated"
         : `to ${label} · ${model ? shortModel(model) : "CLI default model"}`;
     }
@@ -1239,12 +1446,50 @@
             : h("pre", { text: JSON.stringify(r.args, null, 2) }))));
       if (this.nearBottom()) this.scrollEnd();
     }
+    addFiles(list) {
+      const limit = S.meta?.attach?.max_file;
+      for (const file of list || []) {
+        if (limit && file.size > limit) { toast(`${file.name} is larger than ${bytes(limit)}`, { err: true }); continue; }
+        this.files.push(file);
+      }
+      this.paintFiles();
+    }
+    paintFiles() {
+      this.chips.hidden = !this.files.length;
+      fill(this.chips, this.files.map((f) => fileChip(f.name, f.size, { onRemove: () => { this.files = this.files.filter((x) => x !== f); this.paintFiles(); } })));
+    }
     async send() {
+      if (this.sending) return;
       const text = this.textarea.value.trim();
-      if (!text) return;
-      this.textarea.value = "";
-      this.textarea.style.height = "auto";
-      try { await post("send", { addr: this.addr, body: text }); } catch { this.textarea.value = text; return; }
+      const files = this.files;
+      if (!text && !files.length) return;
+      const status = this.inputBox.querySelector(".send-status");
+      this.sending = true;
+      try {
+        // Each file goes up on its own, straight from disk; then the
+        // message names where they landed.
+        const paths = this.uploaded = [];
+        for (const [i, file] of files.entries()) {
+          status.textContent = `uploading ${file.name} (${i + 1} of ${files.length})…`;
+          paths.push((await upload(this.addr, file)).path);
+        }
+        this.textarea.value = "";
+        this.textarea.style.height = "auto";
+        this.files = [];
+        this.paintFiles();
+        expectReplyUntil = Date.now() + 4000;      // the reply is asked for often from now
+        try { await post("send", paths.length ? { addr: this.addr, body: text, attachments: paths } : { addr: this.addr, body: text }); }
+        catch { this.textarea.value = text; discard(this.addr, paths); return; }
+      } catch (e) {
+        // An upload failed part-way: the message is not sent, and what
+        // did go up is taken back. The files stay on the composer.
+        toast(`attach: ${e.message || e}`, { err: true });
+        discard(this.addr, this.uploaded || []);
+        return;
+      } finally {
+        this.sending = false;
+        status.textContent = "";
+      }
       this.poll();
     }
     async terminate() {
@@ -1290,7 +1535,13 @@
         h("dt", { text: "children" }), h("dd", null, d.children.length ? h("div", { class: "chips" }, d.children.map(chipLink)) : h("span", { class: "dim", text: "none" })),
         h("dt", { text: "can message" }), h("dd", null, h("div", { class: "chips" }, d.capabilities.map((c) => c.addr.startsWith("@") ? h("span", { class: "chip", text: labelOf(c.addr) }) : chipLink(c)))),
         h("dt", { text: "toolkits" }), h("dd", null, kits.length
-          ? h("div", { class: "chips" }, kits.map(([k, g]) => h("span", { class: "chip kit", title: JSON.stringify(g), text: g.bundles || g.tools ? `${k}: ${[...(g.bundles || []).map((b) => "/" + b), ...(g.tools || [])].join(" ")}` : k })))
+          ? h("div", { class: "kitgrants" }, kits.map(([k, g]) => {
+              // A toolkit's name, then each bundle and tool it was granted as its own chip:
+              // one chip around a long list wraps and its outline cuts through the names.
+              const parts = [...(g.bundles || []).map((b) => "/" + b), ...(g.tools || [])];
+              return h("div", { class: "kitgrant", title: JSON.stringify(g) }, h("span", { class: "chip kit", text: k }),
+                parts.length ? h("div", { class: "chips" }, parts.map((p) => h("span", { class: "chip part", text: p }))) : null);
+            }))
           : h("span", { class: "dim", text: d.toolbase_loadout ? `loadout ${d.toolbase_loadout}` : "none" })),
         d.may_grant ? [h("dt", { text: "may grant" }), h("dd", null, d.may_grant.length
           ? h("div", { class: "chips" }, d.may_grant.map((k) => h("span", { class: "chip kit", text: k })), h("span", { class: "dim small", text: ` (${d.authority_mode})` }))
@@ -1584,8 +1835,20 @@
   }
 
   // ---------- files (files.js) ----------
+  /** Where a workspace file's bytes are, and the header that opens it
+   *  (for the PDF viewer, which fetches the file itself). */
+  const rawUrl = (addr, path) => `${BASE}/api/files/raw?${new URLSearchParams({ addr, path })}`;
+  const authHeaders = () => ({ "X-Hylo-Token": S.token });
+  const Viewer = window.HyloViewer({
+    h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
+    isLive: () => S.live,
+    openInFiles: (addr, path) => { S.filePath = path; S.fileWs = addr; setView("files"); },
+  });
+  document.addEventListener("click", (e) => { docFromEvent(e); }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.classList.contains("doclink")) docFromEvent(e); }, true);
+
   const Files = window.HyloFiles({
-    h, fill, api, apiBlob, renderMarkdown,
+    h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
     isLive: () => S.live,
     onPath: (path, ws) => { S.filePath = path; S.fileWs = path ? ws : null; syncHash(); },
   });
@@ -1610,6 +1873,162 @@
     if (view === "timeline") Timeline.refresh();
     if (view === "files") Files.open(S.filePath && S.fileWs ? S.fileWs : S.selected, S.filePath);
     if (view === "chat" && !S.columns.length && S.selected) openChat(S.selected);
+    if (view === "trace") Trace.show();
+    ExtViews.get(view)?.show();
+  }
+
+  // ---------- trace ----------
+  /** The trace view: tooltrace's viewer over this session, when the
+   *  server has tooltrace (meta.trace names its stylesheet and script,
+   *  served from the installed package at /static/trace/). The viewer
+   *  takes hylo's tokens from the page, so it follows the theme and a
+   *  skin; its own row of views (agents, provenance, timeline, files)
+   *  sits under hylo's bar. The data comes from /api/trace: first
+   *  without the file list (quick), then with it; a running session's is
+   *  asked for again every POLL_TRACE_MS while the view is shown, and on
+   *  a click on the tab. */
+  const POLL_TRACE_MS = 5000;
+  const Trace = {
+    info: null, handle: null, host: null, rev: null, data: null, byUse: null, ready: null, busy: false, full: false,
+    init(info) {
+      if (!info || !Array.isArray(info.js) || !info.js.length) return;
+      this.info = info;
+      this.host = h("div", { id: "trace-host" });
+      $("#main").append(h("section", { id: "view-trace", class: "view" }, this.host));
+      const btn = h("button", { text: "trace", title: "Trace: every tool call, command, message and file (5)" });
+      btn.dataset.view = "trace";
+      btn.addEventListener("click", () => { const again = S.view === "trace"; setView("trace"); if (again) this.refresh(); });
+      $("#views").append(btn);
+    },
+    /** The viewer's stylesheet and script, once. */
+    assets() {
+      this.ready ||= Promise.all([
+        ...(this.info.css || []).map((href) => new Promise((res, rej) => {
+          const l = h("link", { rel: "stylesheet", href }); l.onload = res; l.onerror = () => rej(new Error(`${href} did not load`));
+          document.head.append(l);
+        })),
+        ...this.info.js.map((src) => new Promise((res, rej) => {
+          const sc = h("script", { src }); sc.onload = res; sc.onerror = () => rej(new Error(`${src} did not load`));
+          document.head.append(sc);
+        })),
+      ]).then(() => {
+        const V = window[this.info.global || "TooltraceViewer"];
+        if (!V || typeof V.mount !== "function") throw new Error("the viewer did not start");
+        return V;
+      });
+      return this.ready;
+    },
+    async get(files) {
+      // The whole session, whatever the playhead: a trace is not replayed.
+      return api("trace", { files: files ? 1 : 0, rev: this.rev }, { at: null });
+    },
+    take(res, V) {
+      if (!res || res.unchanged || !res.data) return;
+      this.rev = res.rev; this.data = res.data; this.full = !!res.files;
+      this.byUse = new Map();
+      for (const n of res.data.nodes || []) {
+        if (!n.tool_use_id) continue;
+        const key = String(n.tool_use_id).replace(/#\d+$/, "");    // a repeated id is told apart by time
+        if (!this.byUse.has(key)) this.byUse.set(key, []);
+        this.byUse.get(key).push(n);
+      }
+      if (this.handle) this.handle.setData(res.data);
+      else {
+        this.host.replaceChildren();
+        this.handle = V.mount(this.host, { data: res.data }, {
+          tokens: "host", brand: false, bar: "sub",
+          // "Copy link" gives this page at that entry.
+          linkFor: (id) => `${location.origin}${location.pathname}#trace/${S.selected || ""}/${encodeURIComponent(id)}`,
+          // A file opens in hylo's files view, in the workspace the trace lists.
+          onOpenFile: (f) => { if (!f || !f.path || !S.snap?.tree) return false; S.fileWs = S.snap.tree.addr; S.filePath = f.path; setView("files"); return true; },
+        });
+      }
+    },
+    async show() {
+      if (!this.info || this.busy) return;
+      if (this.handle) { if (S.live) this.refresh(); return; }
+      this.busy = true;
+      this.host.replaceChildren(h("div", { class: "empty", text: "Reading the trace…" }));
+      try {
+        const V = await this.assets();
+        this.take(await this.get(false), V);
+        this.busy = false;
+        await this.refresh();
+      } catch (e) {
+        if (!this.handle) this.host.replaceChildren(h("div", { class: "empty err", text: `The trace could not be read: ${e.message || e}` }));
+      } finally { this.busy = false; }
+    },
+    /** The trace as it is now (with the file list); nothing is redrawn when nothing changed. */
+    async refresh() {
+      if (!this.info || this.busy || !this.ready) return;
+      this.busy = true;
+      try { this.take(await this.get(true), await this.ready); } catch { /* the next one may do */ } finally { this.busy = false; }
+    },
+    themeChanged(theme) { try { this.handle?.setTheme(theme); } catch { /* a viewer without it follows the tokens anyway */ } },
+    /** The node of a tool use, from the id the log gives it and when it was asked. */
+    find({ agent, id, ts }) {
+      if (!this.byUse || !id) return null;
+      const tid = String(id);
+      const hits = this.byUse.get(tid) || this.byUse.get(`${agent}:${tid}`) || [];
+      if (hits.length < 2 || !ts) return hits[0] || null;
+      const at = Number(ts) * 1000;
+      return hits.reduce((best, n) => (Math.abs(Date.parse(n.ts_start) - at) < Math.abs(Date.parse(best.ts_start) - at) ? n : best));
+    },
+    async shown() {
+      setView("trace");
+      for (let i = 0; i < 100 && (this.busy || !this.handle); i++) await new Promise((r) => setTimeout(r, 100));
+      return !!this.handle;
+    },
+    /** Open an entry by the viewer's own id (a copied link: #trace/<agent>/<id>). */
+    async openNode(id) { if (await this.shown()) this.handle.open(id); },
+    /** Open one tool use in the trace; its agent when the trace has no node for it. */
+    async open(call) {
+      if (!(await this.shown())) return;
+      let node = this.find(call);
+      if (!node && S.live) { await this.refresh(); node = this.find(call); }
+      if (node) { this.handle.open(node.id); return; }
+      if (call.agent) this.handle.open(call.agent);
+      toast("The trace has no entry for this call (hylo's own tools appear there as messages); showing its agent.");
+    },
+    callFoot(call) {
+      if (!this.info || !call.id || !call.agent) return null;
+      return h("div", { class: "call-foot" },
+        h("span", { class: "call-id", text: String(call.id), title: "This tool use's id in the agent's log" }),
+        h("button", { class: "small-btn", type: "button", text: "open in trace", onclick: (e) => { e.preventDefault(); this.open(call); } }));
+    },
+  };
+
+  // ---------- hub mode ----------
+  /** Under a hub: a way back to it, and the extensions' name, theme
+   *  and session panels (static/ext.js documents what a panel gets). */
+  const ExtViews = new Map();   // view name -> { show() }
+  async function hubChrome() {
+    const X = window.HyloExt;
+    if (!BASE || !X) return;
+    $(".brand").before(h("a", { class: "hub-link", href: "/", title: "All sessions", text: "‹ hub" }));
+    const info = await X.info(S.token);
+    if (!info) return;
+    X.brand(info);
+    document.title = `${info.name} · ${S.meta.session}`;
+    const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };
+    for (const entry of X.panels(info, "session")) {
+      const pane = h("div", { class: "pane ext-pane" }, h("h2", { class: "pane-title", text: entry.panel.title }));
+      const body = h("div", { class: "ext-body" });
+      pane.append(body);
+      $("#main").append(h("section", { id: `view-${entry.key}`, class: "view" }, pane));
+      const btn = h("button", { text: entry.panel.title, title: `${entry.ext.name || entry.ext.id}: ${entry.panel.title}` });
+      btn.dataset.view = entry.key;
+      btn.addEventListener("click", () => setView(entry.key));
+      $("#views").append(btn);
+      let mounted = false;
+      ExtViews.set(entry.key, {
+        show() {
+          if (mounted) return;
+          mounted = true;
+          X.mount(entry, body, { token: S.token, info, where: "session", session });
+        },
+      });
+    }
   }
 
   // ---------- replay player ----------
@@ -1938,6 +2357,7 @@
       document.documentElement.dataset.theme = next;
       store.set("hylo-theme", next);
       if (S.view === "graph") Graph.render();
+      Trace.themeChanged(next);
     });
     $("#show-internal").addEventListener("change", (e) => {
       S.showInternal = e.target.checked;
@@ -2013,6 +2433,8 @@
       const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName);
       if (e.key === "F6" || (e.ctrlKey && e.key.toLowerCase() === "g")) { e.preventDefault(); toggleAuto(); return; }
       if (typing) return;
+      // The trace viewer has keys of its own (1 to 4, /) while the focus is in it.
+      if (e.target.closest?.(".tooltrace") && /^[1-4/]$/.test(e.key)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (S.view === "graph" && Graph.key(e)) { e.preventDefault(); return; }
       switch (e.key) {
@@ -2020,13 +2442,14 @@
         case "2": setView("graph"); break;
         case "3": setView("timeline"); break;
         case "4": setView("files"); break;
+        case "5": if (Trace.info) setView("trace"); break;
         case "/": if (S.view === "files") { e.preventDefault(); Files.focusFilter(); } break;
         case "j": case "ArrowDown": e.preventDefault(); moveSelection(1); break;
         case "k": case "ArrowUp": e.preventDefault(); moveSelection(-1); break;
         case "Enter": e.preventDefault(); openChat(S.selected, { focus: true }); break;
         case "s": splitColumn(); break;
         case "?": $("#help").hidden = !$("#help").hidden; break;
-        case "Escape": $("#help").hidden = true; $("#run").hidden = true; Player.closeSpeed?.(); break;
+        case "Escape": $("#help").hidden = true; $("#run").hidden = true; Player.closeSpeed?.(); Viewer.close(); break;
         case "r": $("#run").hidden ? RunRecord.open() : ($("#run").hidden = true); break;
       }
       if (!S.live) {
@@ -2110,7 +2533,7 @@
       const btn = $("#run-export");
       btn.disabled = true; btn.textContent = "exporting…";
       try {
-        const res = await fetch("/api/export", { headers: { "X-Hylo-Token": S.token } });
+        const res = await fetch(`${BASE}/api/export`, { headers: { "X-Hylo-Token": S.token } });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
         const blob = await res.blob();
         const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "hylo-export.tar.gz";
@@ -2137,7 +2560,18 @@
     if (!S.live) return;
     let snapBusy = false, evBusy = false, detBusy = false, viewBusy = false;
     setInterval(async () => { if (snapBusy) return; snapBusy = true; await refreshSnapshot(); snapBusy = false; }, POLL_SNAPSHOT_MS);
-    setInterval(async () => { if (evBusy) return; evBusy = true; await Promise.all(S.columns.map((c) => c.poll())); evBusy = false; }, POLL_EVENTS_MS);
+    // The agents' logs: asked for again as soon as the last answer is in and a
+    // short pause has passed, shorter while a reply is being written, so its
+    // text flows instead of arriving in steps.
+    const events = async () => {
+      if (!evBusy) {
+        evBusy = true;
+        try { await Promise.all(S.columns.map((c) => c.poll())); } finally { evBusy = false; }
+      }
+      const writing = !document.hidden && (Date.now() < expectReplyUntil || S.columns.some((c) => c.renderer?.turn && !c.renderer.turn.done));
+      setTimeout(events, writing ? POLL_WRITING_MS : POLL_EVENTS_MS);
+    };
+    events();
     setInterval(async () => { if (detBusy) return; detBusy = true; await Promise.all(S.columns.map((c) => c.refreshDetail())); detBusy = false; }, POLL_DETAIL_MS);
     setInterval(async () => {
       if (viewBusy || document.hidden) return;
@@ -2147,6 +2581,7 @@
       else if (S.view === "files" && Files.addr) await Files.refresh();
       viewBusy = false;
     }, POLL_VIEW_MS);
+    setInterval(() => { if (S.live && S.view === "trace" && !document.hidden) Trace.refresh(); }, POLL_TRACE_MS);
   }
 
   // ---------- boot ----------
@@ -2173,12 +2608,15 @@
     badge.textContent = S.live ? "live" : "replay";
     badge.className = `badge ${S.live ? "live" : "replay"}`;
     if (!S.live) { $("#auto-toggle").hidden = true; Player.init(); }
+    Trace.init(S.meta.trace);
+    await hubChrome();
     const [hashView, hashAgent, ...hashPath] = location.hash.slice(1).split("/");
     if (hashView === "files" && hashPath.length) S.filePath = hashPath.map(decodeURIComponent).join("/");
     if (hashAgent) S.selected = hashAgent;
     await refreshSnapshot();
     if (hashAgent && S.agents.has(hashAgent)) openChat(hashAgent);
     if (["graph", "timeline", "files"].includes(hashView)) setView(hashView);
+    if (hashView === "trace" && Trace.info) { if (hashPath.length) Trace.openNode(hashPath.map(decodeURIComponent).join("/")); else setView("trace"); }
     loops();
   }
   boot();

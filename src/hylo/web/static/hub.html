@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hylo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300FF41'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/hub.css">
+<script src="/static/prefs.js"></script>
+</head>
+<body class="hub">
+<div id="hub">
+  <header id="topbar">
+    <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
+    <nav id="views" role="tablist">
+      <button data-view="sessions" class="active">sessions</button>
+      <button data-view="records" hidden>records</button>
+      <button data-view="setup" hidden>setup <span id="setup-flag" class="flag" hidden>!</span></button>
+    </nav>
+    <div class="spacer"></div>
+    <div id="hub-version" class="dim small"></div>
+    <button id="theme-toggle" class="icon" title="Toggle theme" aria-label="Toggle theme"><span class="half-disc" aria-hidden="true"></span></button>
+    <span id="conn" class="conn" role="status" title="Connection"><span class="sr-only"></span></span>
+  </header>
+
+  <main id="hub-main">
+    <section id="view-sessions" class="hub-view active">
+      <aside id="side" class="pane" aria-label="Sessions">
+        <h2 class="pane-title">sessions</h2>
+        <div class="pane-tools"><button type="button" id="side-toggle" class="side-toggle" aria-controls="sessions" aria-expanded="true" title="Hide the list of sessions" aria-label="Hide the list of sessions"><span class="chev" aria-hidden="true"></span></button></div>
+        <div id="sessions"><div class="empty">loading…</div></div>
+        <div class="pane-foot"><button type="button" class="small-btn trash-open" title="Deleted sessions and records: put one back, or delete it for good">trash <span class="trash-count">0</span></button></div>
+      </aside>
+      <div id="new-wrap" hidden>
+      <form id="new-form" class="pane" autocomplete="off">
+        <h2 class="pane-title">new session</h2>
+        <div id="form-body">
+
+        <h3 id="preset-title">Configuration</h3>
+        <div id="axes" hidden></div>
+        <div id="presets" role="radiogroup" aria-labelledby="preset-title"></div>
+
+        <div id="harness">
+          <div class="axis">
+            <div class="axis-label" id="harness-title">Harness</div>
+            <div id="harness-engine" class="seg big" role="radiogroup" aria-labelledby="harness-title"></div>
+            <div class="axis-desc" id="harness-desc"></div>
+          </div>
+          <div class="axis">
+            <label class="axis-label" for="root-model" id="root-model-label">Model</label>
+            <span class="model-slot">
+              <select id="root-model" class="model-select"></select>
+              <input id="root-model-text" class="model-select" type="text" spellcheck="false" autocomplete="off" aria-labelledby="root-model-label" hidden>
+            </span>
+            <div class="axis-desc" id="model-desc"></div>
+          </div>
+        </div>
+
+        <div id="ext-fields"></div>
+        <p id="tools-note" class="dim small" hidden></p>
+        <div id="tools" hidden>
+          <div class="axis">
+            <div class="axis-label" id="tools-title">Tool curation</div>
+            <div id="curation-mode" class="seg big" role="radiogroup" aria-labelledby="tools-title">
+              <button type="button" role="radio" data-mode="dynamic" aria-checked="true" class="active">Dynamic</button>
+              <button type="button" role="radio" data-mode="manual" aria-checked="false">Manual</button>
+            </div>
+            <div class="axis-desc curation-desc"><span id="curation-desc"></span>
+              <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Restrict available tools</label></div>
+          </div>
+          <div id="picker" hidden></div>
+        </div>
+
+        <details id="advanced" class="more adv">
+          <summary>Advanced</summary>
+          <div class="adv-grid">
+            <div class="adv-head">Workers</div>
+            <label for="w-default">Default model</label>
+            <select id="w-default" class="model-select" aria-describedby="w-note"></select>
+            <span id="w-allow-label">Models allowed</span>
+            <details id="w-allow" class="multi">
+              <summary aria-labelledby="w-allow-label w-allow-sum"><span id="w-allow-sum">Preset</span></summary>
+              <div class="multi-list" id="w-allow-list" role="group" aria-labelledby="w-allow-label"></div>
+            </details>
+            <label for="codex-child">Codex worker model</label>
+            <select id="codex-child" class="model-select"></select>
+            <label for="adv-workers">Workers at once</label>
+            <input id="adv-workers" type="number" min="0" max="64" step="1" data-adv="max_workers">
+            <label for="adv-depth">Delegation depth</label>
+            <input id="adv-depth" type="number" min="0" max="8" step="1" data-adv="max_depth">
+
+            <div class="adv-head">Limits</div>
+            <label for="adv-rounds">Tool rounds per turn</label>
+            <input id="adv-rounds" type="number" min="1" max="5000" step="1" data-adv="max_tool_iterations">
+            <label for="adv-time">Time limit, minutes</label>
+            <input id="adv-time" type="number" min="1" max="43200" step="1" data-adv="wall_clock_s" data-scale="60">
+            <label for="adv-wait">Longest wait, seconds</label>
+            <input id="adv-wait" type="number" min="0" max="86400" step="1" data-adv="max_wait_s">
+            <label for="adv-output">Tool output, characters</label>
+            <input id="adv-output" type="number" min="0" max="10000000" step="1000" data-adv="tool_output_max_chars">
+
+            <div class="adv-head">Codex</div>
+            <label for="codex-effort">Reasoning effort</label>
+            <input id="codex-effort" type="text" pattern="[a-z]{2,16}" spellcheck="false" autocomplete="off">
+            <label for="codex-web">Web search</label>
+            <select id="codex-web" class="model-select"></select>
+
+            <div class="adv-head">Approvals</div>
+            <label for="adv-approve">Tools that ask first</label>
+            <div id="adv-approve" class="seg big" role="radiogroup" aria-label="Approvals" data-adv="auto_approve">
+              <button type="button" role="radio" data-value="" aria-checked="true" class="active">Preset</button>
+              <button type="button" role="radio" data-value="false" aria-checked="false">Ask</button>
+              <button type="button" role="radio" data-value="true" aria-checked="false">Automatic</button>
+            </div>
+          </div>
+        </details>
+        </div>
+        <div id="composer" class="chat-input pane">
+          <div class="chat-input-row"><textarea id="task" rows="1" placeholder="the first request…" aria-label="The session's first request"></textarea></div>
+          <div class="hint">
+            <span id="start-status" class="send-status" role="status"></span>
+            <span class="hint-end">enter to start · shift+enter newline</span>
+            <button id="start" type="button" class="start-btn" title="Start the session with no request; it waits for one">Start</button>
+          </div>
+        </div>
+      </form>
+      </div>
+    </section>
+
+
+    <section id="view-records" class="hub-view">
+      <div class="pane">
+        <h2 class="pane-title">records</h2>
+        <div id="records"><div class="empty">loading…</div></div>
+        <div class="pane-foot"><button type="button" class="small-btn trash-open" title="Deleted sessions and records: put one back, or delete it for good">trash <span class="trash-count">0</span></button></div>
+      </div>
+    </section>
+
+    <section id="view-setup" class="hub-view">
+      <div class="pane" id="signin-pane" hidden>
+        <h2 class="pane-title">sign in</h2>
+        <div id="engines"><div class="doctor-head dim">Checking…</div></div>
+      </div>
+      <div class="pane" id="keys-pane" hidden>
+        <h2 class="pane-title">API keys</h2>
+        <div id="keys"><div class="doctor-head dim">Reading…</div></div>
+        <p class="dim small keys-foot" id="keys-foot"></p>
+      </div>
+      <div class="pane" id="doctor-pane" hidden>
+        <h2 class="pane-title">setup</h2>
+        <div class="pane-tools"><button id="doctor-run" class="small-btn" type="button">Check again</button></div>
+        <div id="doctor"><div class="doctor-head dim">Checking…</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toasts"></div>
+<div id="dialog" class="overlay" hidden></div>
+<div id="gate" class="overlay" hidden>
+  <div class="overlay-card pane">
+    <h2 class="pane-title">token required</h2>
+    <p>Open the URL that <code>hylo web --hub</code> printed — it carries the hub's token.</p>
+  </div>
+</div>
+<script src="/static/ext.js"></script>
+<script src="/static/picker.js"></script>
+<script src="/static/hub.js"></script>
+</body>
+</html>

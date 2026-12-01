@@ -1,0 +1,129 @@
+{
+  "id": "example",
+  "name": "Example Lab",
+  "theme": {
+    "css": "theme.css",
+    "mark": "mark.svg",
+    "variables": {
+      "--green": "#7aa2f7",
+      "--green-mid": "#6b8fe0",
+      "--green-soft": "#7aa2f733",
+      "--border-quiet": "#33467c",
+      "--header": "#1f2335"
+    }
+  },
+  "panels": [
+    {
+      "id": "overview",
+      "title": "overview",
+      "where": "home",
+      "module": "overview.js"
+    },
+    {
+      "id": "summary",
+      "title": "summary",
+      "where": "session",
+      "module": "summary.js"
+    }
+  ],
+  "fields": [
+    {
+      "name": "notes",
+      "label": "Standing instructions",
+      "type": "textarea",
+      "help": "Added to the end of the root agent's role prompt."
+    }
+  ],
+  "preset_axes": {
+    "axes": [
+      {
+        "id": "oversight",
+        "label": "Oversight",
+        "options": [
+          {
+            "id": "supervised",
+            "label": "Supervised",
+            "description": "The agent asks you before it runs a command or writes a file."
+          },
+          {
+            "id": "independent",
+            "label": "Independent",
+            "description": "The agent works without asking; you read the result."
+          }
+        ]
+      },
+      {
+        "id": "organization",
+        "label": "Organization",
+        "options": [
+          {
+            "id": "solo",
+            "label": "Solo",
+            "description": "One agent does all of the work."
+          },
+          {
+            "id": "team",
+            "label": "Team",
+            "description": "A lead agent hands parts of the work to workers it creates."
+          }
+        ]
+      }
+    ],
+    "presets": [
+      {
+        "when": {
+          "oversight": "supervised",
+          "organization": "solo"
+        },
+        "preset": "solo-supervised.yaml"
+      },
+      {
+        "when": {
+          "oversight": "independent",
+          "organization": "solo"
+        },
+        "preset": "solo-independent.yaml"
+      },
+      {
+        "when": {
+          "oversight": "supervised",
+          "organization": "team"
+        },
+        "preset": "team-supervised.yaml"
+      },
+      {
+        "when": {
+          "oversight": "independent",
+          "organization": "team"
+        },
+        "unavailable": "An independent team is not offered in this example."
+      }
+    ]
+  },
+  "bundle_groups": {
+    "example-toolkit": [
+      {
+        "label": "Reading",
+        "bundles": [
+          "search",
+          "fetch"
+        ]
+      },
+      {
+        "label": "Writing",
+        "bundles": [
+          "notes"
+        ]
+      }
+    ]
+  },
+  "harness": {
+    "offer": [
+      "claude_agent",
+      "codex",
+      "orchestral"
+    ],
+    "default": "signed-in"
+  },
+  "hook": "hook.py"
+}

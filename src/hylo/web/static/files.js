@@ -15,7 +15,7 @@
  */
 "use strict";
 (() => {
-  window.HyloFiles = function createFiles({ h, fill, api, apiBlob, renderMarkdown, isLive, onPath }) {
+  window.HyloFiles = function createFiles({ h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown, isLive, onPath }) {
     const $ = (sel) => document.querySelector(sel);
     const CC = () => window.HyloCode;
 
@@ -317,6 +317,8 @@
     function revokeBlobs() {
       for (const u of st.blobs) URL.revokeObjectURL(u);
       st.blobs = [];
+      if (st.pdf) st.pdf.destroy();
+      st.pdf = null;
     }
     async function blobUrl(path, type, wsId = st.ws) {
       let blob = await apiBlob("files/raw", { addr: wsId, path });
@@ -418,8 +420,10 @@
       }
       if (meta.kind === "pdf") {
         if (meta.size > meta.raw_limit) return tooLarge(meta);
-        const url = await blobUrl(meta.path, "application/pdf");
-        return h("iframe", { class: "fv-pdf", src: url, title: meta.name });
+        // The same viewer as the document panel beside the chat.
+        const box = h("div", { class: "fv-pdf" });
+        st.pdf = window.HyloPdf.mount(box, { url: rawUrl(st.ws, meta.path), headers: authHeaders(), name: meta.name });
+        return box;
       }
       if (meta.kind === "binary") {
         return h("div", { class: "fv-binary" },

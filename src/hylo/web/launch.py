@@ -11,6 +11,9 @@ finished one, or reopen a running one's URL.
                                         session's URL.
 - ``hylo run <config> --web``        tmux cockpit plus the web UI on
                                         one runtime.
+- ``hylo web --hub``                 every session on one port: list,
+                                        start from presets, replay
+                                        (``hylo.web.hub``).
 
 The URL carries the session token; it's also written, owner-only, to
 ``~/.hylo/sessions/<session>.url`` for ``--attach``.
@@ -19,6 +22,7 @@ The URL carries the session token; it's also written, owner-only, to
 from __future__ import annotations
 
 import os
+import re
 import signal
 import threading
 import time
@@ -39,6 +43,7 @@ from hylo.web.server import WebServer
 from hylo.web.state import ReplayCache, SessionView
 
 DEFAULT_PORT = 8765
+_NAME = re.compile(r"^hylo-[A-Za-z0-9._-]{1,58}\Z")
 
 
 def url_path_for(session: str) -> Path:
@@ -87,19 +92,29 @@ def cmd_web(
     host: str = "127.0.0.1",
     open_browser: bool = True,
     detach: bool = False,
+    name: str | None = None,
 ) -> int:
     from hylo.config import load_config
     from hylo.env import load_env_files
 
+    from hylo._timing import mark
+
     console = _ui.make_console()
+    mark("hylo imported")
     load_env_files()
     try:
         cfg = load_config(config_path)
     except Exception as exc:
         _ui.print_error(console, f"config invalid: {exc}")
         return 2
+    mark("config loaded")
 
-    name = f"hylo-{uuid.uuid4().hex[:6]}"
+    if name is None:
+        name = f"hylo-{uuid.uuid4().hex[:6]}"
+    elif not _NAME.match(name) or pid_path_for(name).exists() or url_path_for(name).exists():
+        # ``list_session_names`` finds daemons by the ``hylo-`` prefix.
+        _ui.print_error(console, f"session name {name!r} is taken or is not hylo-<letters, digits, . _ ->")
+        return 2
     if detach:
         pid_path = pid_path_for(name)
         child = daemonize(log_path=log_path_for(name), pid_path=pid_path)
@@ -131,6 +146,7 @@ def _serve_live(
     console: Any = None,
     open_browser: bool = False,
 ) -> int:
+    from hylo._timing import mark
     from hylo.session import start_session
 
     stop = threading.Event()
@@ -146,6 +162,7 @@ def _serve_live(
             print(msg, flush=True)
         _cleanup_pid(pid_path)
         return 2
+    mark("runtime built (store, toolkits, root agent, control socket)")
     try:
         web = start_live_web(session, port=port, host=host)
     except Exception as exc:
@@ -153,6 +170,7 @@ def _serve_live(
         session.close()
         _cleanup_pid(pid_path)
         return 2
+    mark("web server up, URL written")
     if console is not None:
         _announce(console, name, web.url, detached=False)
         if open_browser:
@@ -182,7 +200,7 @@ def _wait_for_url(name: str, *, timeout_s: float) -> str | None:
             pid_seen = True
         elif pid_seen:
             return None
-        time.sleep(0.1)
+        time.sleep(0.02)
     return None
 
 
@@ -285,4 +303,94 @@ def cmd_web_attach(session: str | None, *, open_browser: bool = True) -> int:
     console.print(url)
     if open_browser:
         webbrowser.open(url)
+    return 0
+
+
+# ----- hylo web --hub -----
+
+
+def hub_url_path() -> Path:
+    return session_dir().parent / "hub.url"
+
+
+def cmd_web_hub(
+    *,
+    store_dir: Path,
+    presets_dir: Path | None = None,
+    records_dir: Path | None = None,
+    ext_dirs: list[Path] | None = None,
+    doctor: str | None = None,
+    project_root: Path | None = None,
+    port: int = DEFAULT_PORT,
+    host: str = "127.0.0.1",
+    open_browser: bool = True,
+) -> int:
+    """Serve the hub in the foreground. Sessions it starts are detached
+    daemons: they outlive it, and ``hylo quit`` (or the hub's stop
+    button) ends them."""
+    import shlex
+
+    from hylo.env import load_env_files
+    from hylo.web.ext import ExtensionError, load_extensions
+    from hylo.web.hub import Hub, HubServer
+
+    console = _ui.make_console()
+    load_env_files()
+    for label, path in (("presets", presets_dir), ("records", records_dir)):
+        if path is not None and not path.is_dir():
+            _ui.print_error(console, f"--{label}: {path} is not a directory")
+            return 2
+    try:
+        extensions = load_extensions(list(ext_dirs or []))
+        argv = shlex.split(doctor) if doctor else None
+        if doctor and not argv:
+            raise ValueError("--doctor: empty command")
+    except (ExtensionError, ValueError) as exc:
+        _ui.print_error(console, str(exc))
+        return 2
+    if project_root is not None and not project_root.is_dir():
+        _ui.print_error(console, f"--project: {project_root} is not a directory")
+        return 2
+    try:
+        hub = Hub(
+            store_dir=store_dir, presets_dir=presets_dir, records_dir=records_dir,
+            doctor=argv, extensions=extensions, project_root=project_root,
+        )
+    except ExtensionError as exc:
+        _ui.print_error(console, str(exc))
+        return 2
+    try:
+        web = HubServer(hub, host=host, port=port)
+    except OSError as exc:
+        hub.close()
+        _ui.print_error(console, f"hub failed to start: {exc}")
+        return 2
+    hub.warm()        # the setup checks, ready by the time the tab is opened
+    url_path = hub_url_path()
+    url_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(url_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(web.url + "\n")
+    _ui.print_system(console, f"[cyan]{hub.name}[/] hub up")
+    console.print(f"  [bold]{web.url}[/]")
+    console.print(f"  [dim]URL also in {url_path} · Ctrl+C stops the hub (running sessions keep going)[/]")
+    if open_browser:
+        webbrowser.open(web.url)
+
+    def _term(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _term)
+    try:
+        web.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        web.stop()
+        hub.close()
+        try:
+            if url_path.read_text(encoding="utf-8").strip() == web.url:
+                url_path.unlink()
+        except OSError:
+            pass
     return 0

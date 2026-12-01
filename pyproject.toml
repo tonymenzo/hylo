@@ -98,7 +98,7 @@ hylo-input = "hylo.cli_input:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hylo = ["system_prompts/*.md", "py.typed", "web/static/*", "web/static/vendor/katex/*", "web/static/vendor/katex/fonts/*", "web/static/vendor/highlight/*"]
+hylo = ["system_prompts/*.md", "py.typed", "web/static/*", "web/static/vendor/katex/*", "web/static/vendor/katex/fonts/*", "web/static/vendor/highlight/*", "web/static/vendor/pdfjs/*", "web/static/vendor/pdfjs/images/*", "web/static/vendor/pdfjs/cmaps/*", "web/static/vendor/pdfjs/standard_fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

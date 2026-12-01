@@ -31,6 +31,11 @@ PROJECT_ENV_FILENAME = ".env"
 
 _SECRET_KEY_HINTS = ("API_KEY", "TOKEN", "SECRET")
 
+# Which file each variable that ``load_env_files`` put in ``os.environ`` came
+# from: "user" or "project". A variable not here was in the environment the
+# process started with.
+LOADED: dict[str, str] = {}
+
 
 def adopt_legacy_variables(environ: "os._Environ[str] | dict[str, str] | None" = None) -> list[str]:
     """Copy each ``CONJURE_*`` variable to its ``HYLO_*`` name when that is unset.
@@ -99,6 +104,7 @@ def load_env_files(*, project_dir: Path | None = None) -> None:
             if not allow_override_user and k in os.environ:
                 continue
             os.environ[k] = v
+            LOADED[k] = "project" if allow_override_user else "user"
 
 
 def redact(key: str, value: str) -> str:
@@ -129,9 +135,19 @@ def set_user_env(key: str, value: str) -> Path:
 
     _carry_legacy_env()
     USER_ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
-    USER_ENV_PATH.touch(exist_ok=True)
+    _owner_only()
+    # python-dotenv writes a new file beside the old one and moves it into
+    # place, so a reader never sees half a file.
     set_key(str(USER_ENV_PATH), key, value)
+    _owner_only()
     return USER_ENV_PATH
+
+
+def _owner_only() -> None:
+    """The user .env holds keys: it exists, and only its owner reads it."""
+    fd = os.open(USER_ENV_PATH, os.O_WRONLY | os.O_CREAT, 0o600)
+    os.close(fd)
+    os.chmod(USER_ENV_PATH, 0o600)
 
 
 def unset_user_env(key: str) -> Path:
@@ -142,4 +158,5 @@ def unset_user_env(key: str) -> Path:
     if not USER_ENV_PATH.exists():
         return USER_ENV_PATH
     unset_key(str(USER_ENV_PATH), key)
+    _owner_only()
     return USER_ENV_PATH

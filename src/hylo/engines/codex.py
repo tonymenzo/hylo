@@ -183,6 +183,12 @@ class CodexEngine:
         drain.start()
         final = ""
         streamed = False  # a reply segment is open (chunks since the last stream_end)
+        # ``codex exec --json`` gives a reply when it is complete. Should a
+        # CLI report one as it grows (``item.started`` / ``item.updated``
+        # with the text so far), what is new each time is shown, and the
+        # completed item adds only what was not.
+        partial: dict[str, str] = {}
+        partials = bool(getattr(self._runtime, "stream_replies", True))
         try:
             for raw in proc.stdout or []:
                 try:
@@ -197,9 +203,25 @@ class CodexEngine:
                     # The session file names the model from the turn's
                     # start; don't make the UI wait for the turn to end.
                     self._read_session_meta()
-                if kind == "item.completed" and item.get("type") == "agent_message":
+                if kind in ("item.started", "item.updated") and item.get("type") == "agent_message":
+                    text, iid = item.get("text"), str(item.get("id") or "")
+                    seen = partial.get(iid, "")
+                    if not partials or not iid or not isinstance(text, str) or not text.startswith(seen) or text == seen:
+                        continue
+                    if streamed and not seen:  # a new message: close the previous one
+                        self._emit({"kind": "stream_end", "tool_calls": []})
+                    self._emit({"kind": "chunk", "text": text[len(seen):]})
+                    partial[iid], streamed = text, True
+                elif kind == "item.completed" and item.get("type") == "agent_message":
                     text = item.get("text") or ""
                     if not text:
+                        continue
+                    seen = partial.pop(str(item.get("id") or ""), "")
+                    if seen and text.startswith(seen):
+                        # Shown as it grew: only its end is new.
+                        if text != seen:
+                            self._emit({"kind": "chunk", "text": text[len(seen):]})
+                        final = text
                         continue
                     if streamed:  # a new message: close the previous one
                         self._emit({"kind": "stream_end", "tool_calls": []})
