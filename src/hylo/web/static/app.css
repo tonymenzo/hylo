@@ -196,11 +196,12 @@ code, .mono { font-family: var(--mono); }
 /* The connection dot: steady in the accent when connected and nothing is
    working, pulsing while an agent works, red when the server is gone. With
    reduced motion a working dot has a ring instead of a pulse. */
-.conn { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.conn { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; position: relative; }
 .conn.ok { background: var(--green); }
 .conn.ok.working { animation: pulse 2s ease-in-out infinite; }
 .conn.bad { background: var(--red); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Text for assistive technology only. Its parent is positioned, so it never widens the page. */
+.sr-only { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 #sidebar {
   grid-area: side;
