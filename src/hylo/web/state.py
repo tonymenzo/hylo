@@ -26,6 +26,7 @@ from hylo.address import SYSTEM, USER, Address
 from hylo.control import ControlServer
 from hylo.persistence import JOURNAL_FILENAME
 from hylo.runtime import Runtime, _engine_cost
+from hylo.web import attach as _attach
 from hylo.web import files
 
 # Initial chat backlog per agent; older history pages in on demand.
@@ -656,10 +657,38 @@ class SessionView:
     def files_raw(self, addr_id: str, path: str | None) -> tuple[bytes, str]:
         return files.raw(self._workspace(addr_id), path)
 
+    def files_raw_file(self, addr_id: str, path: str | None) -> tuple[Path, int, str]:
+        return files.raw_file(self._workspace(addr_id), path)
+
     # ----- writes (live only) -----
 
-    def send(self, addr_id: str, body: Any) -> dict[str, Any]:
+    def _sandbox_for_writing(self, addr_id: str) -> Path:
+        addr = self._addr(addr_id)
+        if addr is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        rec = self.runtime.record_for(addr)
+        if rec.status == "terminated":
+            raise _attach.AttachError("this agent has ended")
+        root = files.sandbox_dir(rec, self.runtime)
+        if root is None:
+            raise _attach.AttachError("this agent has no workspace")
+        return root
+
+    def attach(self, addr_id: str, name: Any, stream: Any, length: int, *, limit: int) -> dict[str, Any]:
+        """Write an uploaded file into the agent's ``inbox/``."""
         self._require_live()
+        return _attach.store(self._sandbox_for_writing(addr_id), name, stream, length, limit=limit)
+
+    def send(
+        self, addr_id: str, body: Any, attachments: Any = None, *,
+        attachments_limit: int = _attach.MAX_MESSAGE_BYTES,
+    ) -> dict[str, Any]:
+        self._require_live()
+        if attachments:
+            items = _attach.check(self._sandbox_for_writing(addr_id), attachments, limit=attachments_limit)
+            body = _attach.with_attachments(body, items)
+        elif attachments is not None and not isinstance(attachments, list):
+            raise _attach.AttachError("attachments must be a list")
         return self.control._send(addr_id, body)  # noqa: SLF001
 
     def terminate(self, addr_id: str, cascade: bool = True) -> dict[str, Any]:

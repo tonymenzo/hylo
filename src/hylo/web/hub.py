@@ -90,7 +90,7 @@ from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
 from hylo.web.logins import EngineLogins, LoginError
-from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _Handler
+from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _content_length, _Handler
 from hylo.web.state import ReplayCache, SessionView, toolkit_items
 
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
@@ -117,6 +117,7 @@ OPEN_REPLAYS = 8
 
 # What a proxied response keeps of the session daemon's headers.
 _PROXY_HEADERS = ("Content-Disposition",)
+_PROXY_CHUNK = 256 * 1024
 
 
 # The settings of one session the form's Advanced section may change, with
@@ -1063,9 +1064,11 @@ class HubServer(WebServer):
 
     def __init__(
         self, hub: Hub, *, host: str = "127.0.0.1", port: int = 8765, token: str | None = None,
+        **limits: int,
     ) -> None:
         self.hub = hub
-        super().__init__(_no_session, host=host, port=port, token=token, live=True)
+        # ``limits``: max_attachment_bytes, max_message_attachment_bytes.
+        super().__init__(_no_session, host=host, port=port, token=token, live=True, **limits)
 
 
 def _no_session(_at: float | None) -> SessionView:
@@ -1131,6 +1134,7 @@ class _HubHandler(_Handler):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         kind, name, rest = route.group(1), route.group(2), route.group(3)
         if kind == "r":
+            self._drain(_content_length(self.headers))
             return self._error(HTTPStatus.FORBIDDEN, "records are read-only")
         if not SESSION_NAME.match(name):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -1138,14 +1142,19 @@ class _HubHandler(_Handler):
         if target is None:
             return None
         if not isinstance(target, Endpoint):
+            self._drain(_content_length(self.headers))
             return self._error(HTTPStatus.FORBIDDEN, "replayed sessions are read-only")
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._error(HTTPStatus.BAD_REQUEST, "bad Content-Length")
-        if length > _MAX_BODY:
+        # An attachment is one file's bytes; everything else is small JSON.
+        cap = self.app.max_attachment_bytes if rest == "/api/attach" else _MAX_BODY
+        if length > cap:
+            self._drain(length)
             return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
-        return self._proxy(target, "POST", rest, body=self.rfile.read(max(0, length)))
+        query = urlparse(self.path).query
+        return self._proxy(target, "POST", rest + (f"?{query}" if query else ""), length=max(0, length))
 
     # ----- pieces -----
 
@@ -1174,17 +1183,62 @@ class _HubHandler(_Handler):
             self._error(HTTPStatus.NOT_FOUND, "no such session" if kind == "s" else "no such record")
         return target
 
-    def _proxy(self, endpoint: Endpoint, method: str, path: str, *, body: bytes | None = None) -> None:
+    def _proxy(self, endpoint: Endpoint, method: str, path: str, *, length: int | None = None) -> None:
+        """Forward one request to a session's own server and pass its
+        answer back, both a piece at a time: an attached file going in
+        and a PDF coming out are never held whole in the hub.
+        ``length`` is the size of the request body still to be read."""
+        conn = http.client.HTTPConnection("127.0.0.1", endpoint.port, timeout=PROXY_TIMEOUT_S)
         try:
-            status, headers, data = forward(endpoint, method, path, body=body)
-        except (OSError, http.client.HTTPException) as exc:
-            return self._error(HTTPStatus.BAD_GATEWAY, f"the session is not answering: {exc}")
-        if status == HTTPStatus.UNAUTHORIZED:
-            # The daemon refused the hub's copy of its token; the
-            # browser's own token was fine, so don't send it to the gate.
-            return self._error(HTTPStatus.BAD_GATEWAY, "the session refused the hub")
-        ctype = headers.pop("Content-Type")
-        self._send(status, data, ctype, extra=headers)
+            try:
+                conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+                conn.putheader("Host", f"127.0.0.1:{endpoint.port}")
+                conn.putheader("X-Hylo-Token", endpoint.token)
+                if length is not None:
+                    binary = path.startswith("/api/attach")
+                    conn.putheader("Content-Type", "application/octet-stream" if binary else "application/json")
+                    conn.putheader("Content-Length", str(length))
+                conn.endheaders()
+                left = length or 0
+                while left > 0:
+                    chunk = self.rfile.read(min(_PROXY_CHUNK, left))
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+                    left -= len(chunk)
+                res = conn.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                return self._error(HTTPStatus.BAD_GATEWAY, f"the session is not answering: {exc}")
+            if res.status == HTTPStatus.UNAUTHORIZED:
+                # The daemon refused the hub's copy of its token; the
+                # browser's own token was fine, so don't send it to the gate.
+                return self._error(HTTPStatus.BAD_GATEWAY, "the session refused the hub")
+            size = res.getheader("Content-Length")
+            if size is None or not size.isdigit():
+                data = res.read()
+                extra = {k: v for k in _PROXY_HEADERS if (v := res.getheader(k))}
+                return self._send(res.status, data, res.getheader("Content-Type") or "application/octet-stream", extra=extra)
+            self.send_response(res.status)
+            self.send_header("Content-Type", res.getheader("Content-Type") or "application/octet-stream")
+            self.send_header("Content-Length", size)
+            for key in _PROXY_HEADERS:
+                value = res.getheader(key)
+                if value:
+                    self.send_header(key, value)
+            self.send_header("Cache-Control", "no-store")
+            for k, v in _SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.end_headers()
+            try:
+                while True:
+                    chunk = res.read(_PROXY_CHUNK)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (OSError, http.client.HTTPException):
+                pass    # either side went away mid-way; the length tells the browser
+        finally:
+            conn.close()
 
     def _ext_static(self, rest: str) -> None:
         ext_id, _, rel = rest.partition("/")

@@ -301,7 +301,19 @@ def raw(root: Path, rel: str | None) -> tuple[bytes, str]:
     return target.read_bytes(), ctype
 
 
+def raw_file(root: Path, rel: str | None) -> tuple[Path, int, str]:
+    """``(path, size, content type)`` of a file of at most ``RAW_LIMIT``
+    bytes, for a caller that sends it a piece at a time."""
+    target = resolve(root, rel)
+    if not target.is_file():
+        raise FileAccessError("not found")
+    size = target.stat().st_size
+    if size > RAW_LIMIT:
+        raise FileAccessError(f"larger than {RAW_LIMIT // (1024 * 1024)} MB")
+    return target, size, RAW_TYPES.get(target.suffix.lower(), "application/octet-stream")
+
+
 __all__ = [
-    "FileAccessError", "find", "listing", "preview_kind", "raw", "read",
+    "FileAccessError", "find", "listing", "preview_kind", "raw", "raw_file", "read",
     "recent", "resolve", "sandbox_dir", "workspaces",
 ]

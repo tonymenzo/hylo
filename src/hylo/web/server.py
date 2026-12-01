@@ -20,7 +20,8 @@ Routes — every ``/api/*`` call needs the session token in an
   GET  /api/files/find?addr=&q=&hidden=
   GET  /api/files/recent?addr=&hidden=
   GET  /api/files/raw?addr=&path=       bytes (images, PDFs, downloads)
-  POST /api/send              {addr, body}
+  POST /api/attach?addr=&name=   a file's bytes, into the agent's inbox/
+  POST /api/send              {addr, body, attachments}
   POST /api/terminate         {addr, cascade}
   POST /api/permission        {req_id, decision, scope}
   POST /api/auto_mode         {on}
@@ -39,6 +40,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
 import threading
 from http import HTTPStatus
@@ -47,6 +49,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from hylo.web import attach
 from hylo.web.state import ReadOnly, SessionView
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -58,6 +61,27 @@ _CONTENT_TYPES = {
     ".woff2": "font/woff2",
 }
 _MAX_BODY = 1_000_000
+_CHUNK = 256 * 1024
+_DRAIN_LIMIT = 256 * 1024 * 1024
+
+
+class _Counted:
+    """A reader that knows how much has been read from it."""
+
+    def __init__(self, raw: Any) -> None:
+        self._raw, self.count = raw, 0
+
+    def read(self, n: int) -> bytes:
+        data = self._raw.read(n)
+        self.count += len(data)
+        return data
+
+
+def _content_length(headers: Any) -> int:
+    try:
+        return int(headers.get("Content-Length") or 0)
+    except ValueError:
+        return 0
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -87,7 +111,12 @@ class WebServer:
         port: int = 8765,
         token: str | None = None,
         live: bool = True,
+        max_attachment_bytes: int = attach.MAX_FILE_BYTES,
+        max_message_attachment_bytes: int = attach.MAX_MESSAGE_BYTES,
     ) -> None:
+        # Largest file a message may attach, and largest sum for one message.
+        self.max_attachment_bytes = max_attachment_bytes
+        self.max_message_attachment_bytes = max_message_attachment_bytes
         self.provider = provider
         self.token = token or secrets.token_urlsafe(24)
         self.live = live
@@ -162,6 +191,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_file(self, path: Path, size: int, ctype: str) -> None:
+        with path.open("rb") as fh:
+            size = min(size, os.fstat(fh.fileno()).st_size)
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in _SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.end_headers()
+            left = size
+            while left > 0:
+                chunk = fh.read(min(_CHUNK, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def _json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, default=str, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
@@ -211,8 +258,8 @@ class _Handler(BaseHTTPRequestHandler):
             at = float(q["at"]) if q.get("at") else None
             view = provider(at)
             if path == "/api/files/raw":
-                data, ctype = view.files_raw(q.get("addr", ""), q.get("path"))
-                return self._send(HTTPStatus.OK, data, ctype)
+                # Sent a piece at a time: a large PDF is never held whole.
+                return self._send_file(*view.files_raw_file(q.get("addr", ""), q.get("path")))
             if path == "/api/export":
                 filename, data = view.export_archive()
                 return self._send(
@@ -227,7 +274,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _get(self, view: SessionView, path: str, q: dict[str, str]) -> Any:
         if path == "/api/meta":
-            return {"ok": True, **view.meta()}
+            return {
+                "ok": True, **view.meta(),
+                # What the composer may attach (live sessions only).
+                "attach": {"max_file": self.app.max_attachment_bytes, "max_message": self.app.max_message_attachment_bytes},
+            }
         if path == "/api/snapshot":
             return view.snapshot()
         if path == "/api/agent":
@@ -295,11 +346,51 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return data
 
+    def _attach(self, view: SessionView) -> None:
+        """``POST /api/attach?addr=&name=``: the body is one file's
+        bytes. The name is a suggestion (``attach.safe_name``)."""
+        q = {k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            return self._error(HTTPStatus.LENGTH_REQUIRED, "Content-Length required")
+        body = _Counted(self.rfile)
+        try:
+            out = view.attach(q.get("addr", ""), q.get("name", ""), body, length, limit=self.app.max_attachment_bytes)
+        except ReadOnly as exc:
+            self._drain(length - body.count)
+            return self._error(HTTPStatus.FORBIDDEN, str(exc))
+        except attach.AttachError as exc:
+            self._drain(length - body.count)
+            return self._error(exc.status, str(exc))
+        except Exception as exc:
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+        return self._json(out)
+
+    def _drain(self, length: int) -> None:
+        """Read and drop what is left of a refused upload, so the
+        browser gets the refusal instead of a broken connection. A body
+        too large to be worth reading is left; the connection closes."""
+        if not 0 < length <= _DRAIN_LIMIT:
+            return
+        try:
+            while length > 0:
+                chunk = self.rfile.read(min(_CHUNK, length))
+                if not chunk:
+                    return
+                length -= len(chunk)
+        except OSError:
+            pass
+
     def _api_post(self, provider: ViewProvider, live: bool, path: str) -> None:
         """Answer one session's ``POST /api/...``. The caller has
         checked the Host header and the token."""
         if not live:
+            if path == "/api/attach":
+                self._drain(_content_length(self.headers))
             return self._error(HTTPStatus.FORBIDDEN, "replayed sessions are read-only")
+        if path == "/api/attach":
+            return self._attach(provider(None))
         data = self._read_json()
         if data is None:
             return None
@@ -307,9 +398,12 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/send":
                 body = data.get("body")
-                if body is None or body == "":
+                if (body is None or body == "") and not data.get("attachments"):
                     raise ValueError("empty message")
-                return self._json(view.send(str(data.get("addr", "")), body))
+                return self._json(view.send(
+                    str(data.get("addr", "")), body, data.get("attachments"),
+                    attachments_limit=self.app.max_message_attachment_bytes,
+                ))
             if path == "/api/terminate":
                 return self._json(view.terminate(str(data.get("addr", "")), bool(data.get("cascade", True))))
             if path == "/api/permission":
@@ -325,6 +419,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except ReadOnly as exc:
             return self._error(HTTPStatus.FORBIDDEN, str(exc))
+        except attach.AttachError as exc:
+            return self._error(exc.status, str(exc))
         except ValueError as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
