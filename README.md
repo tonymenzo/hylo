@@ -138,6 +138,30 @@ local files, and a document's own JavaScript is never run. Images inside a
 PDF that are JPEG 2000 may not draw, since the decoder for them is
 WebAssembly, which the policy does not allow.
 
+With tooltrace (a separate package, optional) installed where hylo runs, a
+session page has a fifth view, **trace** (`5`):
+every tool call, shell command, message and file of the session, with what
+each call read and wrote, drawn by tooltrace's own viewer in hylo's colours
+and face. Its four views (agents, provenance, timeline, files) are a row
+under hylo's bar. Opening a tool call in the chat shows its id and "open in
+trace", which goes to that call there; "Copy link" on an entry gives the
+session page's address at that entry. A running session's trace is current
+when opened and follows the session while it is shown (it is asked for again
+every five seconds, and rebuilt at most every ten; a click on the tab asks at
+once). A replay shows the same trace. So does an exported record: `hylo
+export` writes the trace into it as `trace.json` (names, sizes and hashes of
+the files, paths scrubbed like the rest), since it is made where the files
+are and a record does not hold an agent's work in a folder of its own
+choosing; a record without one has its trace built from its own journal,
+logs and copy of the files, and nothing outside a record is read. The
+viewer's two files are served from the
+installed package under `/static/trace/`, like hylo's own script; the data is
+`GET /api/trace`, behind the token. Without tooltrace there is no tab and
+nothing else changes. The file list is of the sandbox most of the agents
+worked in; on a large session (12 agents, 900 calls and commands, 3,500
+files) the first build took about 6 s, most of it hashing the files, and the
+view shows the calls without files after 0.2 s while it waits.
+
 `--replay` reopens any journaled session with a player, so you can watch
 it unfold again: play it at any speed from ¼× to 2000×, skip the idle
 stretches, step from event to event, or drag to any moment. It ends on
