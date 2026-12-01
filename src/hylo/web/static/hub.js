@@ -374,6 +374,123 @@
     btn.disabled = false;
   }
 
+  // ---------- setup: signing in to an engine ----------
+  /** The hub runs the engine's own login command. The page gets the
+   *  link that command printed (and, for some, a code to type there),
+   *  sends back the code the user pastes, and watches for the command
+   *  to finish. The pasted code is cleared from the field as it is
+   *  sent and is kept nowhere on the page. */
+  const Engines = {
+    rows: [], timer: null, busy: new Set(), sure: new Set(), method: {},
+    live: (a) => a && ["starting", "waiting", "verifying"].includes(a.state),
+    async load() {
+      let data;
+      try { data = await call("engines"); } catch { return; }
+      this.paint(data.engines);
+    },
+    paint(rows) {
+      this.rows = rows;
+      const box = $("#engines");
+      for (const stale of box.querySelectorAll(":scope > :not(.engine)")) stale.remove();
+      for (const row of rows) {
+        // A row is rebuilt only when what it shows changes, so a
+        // refresh never disturbs a field being typed in.
+        const key = JSON.stringify([row, this.busy.has(row.id), this.sure.has(row.id)]);
+        let el = box.querySelector(`.engine[data-engine="${row.id}"]`);
+        if (el && el.dataset.shape === key) continue;
+        const fresh = this.row(row);
+        fresh.dataset.shape = key;
+        if (el) el.replaceWith(fresh); else box.append(fresh);
+      }
+      clearTimeout(this.timer);
+      if (rows.some((r) => this.live(r.attempt))) this.timer = setTimeout(() => this.load(), 1500);
+    },
+    replace(row) { this.paint(this.rows.map((r) => (r.id === row.id ? row : r))); },
+    async act(id, action, body = {}) {
+      this.busy.add(id); this.paint(this.rows);
+      try {
+        const out = await call(`engines/${action}`, { method: "POST", body: { engine: id, ...body } });
+        this.busy.delete(id);
+        this.replace(out.engine);
+      } catch (e) {
+        this.busy.delete(id);
+        toast(String(e.message || e), true);
+        await this.load();
+      }
+    },
+    row(r) {
+      const a = r.attempt, live = this.live(a), busy = this.busy.has(r.id);
+      const el = h("div", { class: "engine" });
+      el.dataset.engine = r.id;
+      let state;
+      if (!r.installed) state = h("span", { class: "engine-state dim", text: "not installed" });
+      else if (r.signed_in) state = h("span", { class: "engine-state ok", text: r.how ? `signed in · ${r.how}` : "signed in" });
+      else if (live) state = h("span", { class: "engine-state wait", text: "signing in…" });
+      else state = h("span", { class: "engine-state dim", text: "not signed in" });
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: r.label }), state);
+      if (r.installed && !live) {
+        if (r.signed_in) {
+          const sure = this.sure.has(r.id);
+          head.append(h("button", { type: "button", class: `small-btn stop${sure ? " sure" : ""}`, disabled: busy, text: busy ? "signing out…" : sure ? "Really sign out?" : "Sign out",
+            onclick: () => {
+              if (!this.sure.has(r.id)) {
+                this.sure.add(r.id); this.paint(this.rows);
+                setTimeout(() => { if (this.sure.delete(r.id)) this.paint(this.rows); }, 5000);
+                return;
+              }
+              this.sure.delete(r.id);
+              this.act(r.id, "logout");
+            } }));
+        } else {
+          let pick = null;
+          if (r.methods.length > 1) {
+            pick = h("select", { class: "engine-method", "aria-label": `How to sign in to ${r.label}`, disabled: busy },
+              r.methods.map((m) => h("option", { value: m.id, text: m.label })));
+            pick.value = this.method[r.id] || r.methods[0].id;
+            pick.addEventListener("change", () => { this.method[r.id] = pick.value; });
+          }
+          head.append(h("span", { class: "engine-acts" }, pick,
+            h("button", { type: "button", class: "primary small", disabled: busy, text: busy ? "starting…" : "Sign in",
+              onclick: () => this.act(r.id, "login", { method: (pick && pick.value) || r.methods[0].id }) })));
+        }
+      }
+      el.append(head);
+      if (live) el.append(this.steps(r, a, busy));
+      else if (a && a.error) el.append(h("div", { class: "engine-note bad", role: "alert", text: a.error }));
+      else if (a && a.state === "signed_in" && !r.signed_in) el.append(h("div", { class: "engine-note bad", role: "alert", text: "The sign-in command finished, but the engine does not report being signed in." }));
+      return el;
+    },
+    steps(r, a, busy) {
+      const steps = [];
+      if (a.url) {
+        let host = "";
+        try { host = new URL(a.url).host; } catch { /* shown without it */ }
+        steps.push(h("li", null, h("a", { class: "open", href: a.url, target: "_blank", rel: "noopener noreferrer", text: "Open the sign-in page" }),
+          host ? h("span", { class: "dim", text: `  ${host}, in a new tab` }) : null));
+      }
+      if (a.user_code) {
+        steps.push(h("li", null, "Enter this code there: ", h("code", { class: "user-code", text: a.user_code })));
+        steps.push(h("li", { class: "dim", text: "This page updates when the sign-in completes." }));
+      }
+      if (a.needs_code) {
+        const id = `code-${r.id}`;
+        const input = h("input", { id, type: "password", class: "engine-code", autocomplete: "off", spellcheck: "false", autocapitalize: "off", maxlength: 4096 });
+        const send = () => {
+          const code = input.value.trim();
+          input.value = "";                       // not kept on the page
+          if (code) this.act(r.id, "code", { code });
+        };
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+        steps.push(h("li", null, h("label", { for: id, text: a.url ? `Paste the ${a.code_label.toLowerCase()} it gives you: ` : `${a.code_label}: ` }), input,
+          h("button", { type: "button", class: "small-btn", disabled: busy, text: "Submit", onclick: send })));
+      }
+      if (a.state === "verifying") steps.push(h("li", { class: "dim", role: "status", text: "Checking…" }));
+      if (a.state === "starting") steps.push(h("li", { class: "dim", role: "status", text: "Starting…" }));
+      return h("div", { class: "engine-steps" }, h("ol", null, steps),
+        h("button", { type: "button", class: "small-btn", text: "Cancel", onclick: () => this.act(r.id, "cancel") }));
+    },
+  };
+
   // ---------- views ----------
   const ExtViews = new Map();
   function setView(view) {
@@ -383,6 +500,7 @@
     if (location.hash !== `#${view}`) history.replaceState(null, "", `${location.pathname}#${view}`);
     if (view === "sessions") refreshSessions();
     if (view === "records") loadRecords();
+    if (view === "setup" && S.info.engines) Engines.load();
     ExtViews.get(view)?.show();
   }
   function addPanels() {
@@ -433,7 +551,9 @@
     $("#new-wrap").hidden = !S.info.presets;
     if (S.info.presets) loadPresets();
     $('#views [data-view="records"]').hidden = !S.info.records;
-    $('#views [data-view="setup"]').hidden = !S.info.doctor;
+    $('#views [data-view="setup"]').hidden = !(S.info.doctor || S.info.engines);
+    $("#doctor-pane").hidden = !S.info.doctor;
+    $("#signin-pane").hidden = !S.info.engines;
     S.axes = (S.info.extensions.find((e) => e.preset_axes) || {}).preset_axes || null;
     if (S.axes) for (const axis of S.axes.axes) S.choice[axis.id] = axis.options[0].id;
     addPanels();

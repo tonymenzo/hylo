@@ -23,6 +23,7 @@ from hylo.web import SessionView, WebServer
 from hylo.toolbase import Catalog, SkillInfo, ToolInfo, ToolkitInfo
 from hylo.web.curation import Curation, CurationError
 from hylo.web.ext import ExtensionError, load_extension, load_extensions
+from hylo.web.logins import EngineLogins
 from hylo.web.hub import (
     DaemonSessions,
     Doctor,
@@ -210,6 +211,7 @@ def hubenv(session, tmp_path):  # noqa: F811
         doctor=[sys.executable, str(doctor), "--fixed"], extensions=[ext],
         sessions=backend, work_dir=tmp_path / "work",
         curation=Curation(project, catalog_loader=_catalog, loadout_names=dict),
+        logins=EngineLogins(path=str(tmp_path / "no-engines")),
     )
     web = HubServer(hub, port=0).start()
     yield {
@@ -411,6 +413,8 @@ def test_stop_a_running_session(hubenv):
     name = _start(web)
     assert _req(web, "POST", "/hub/api/sessions/stop", body={"name": "s1"})[0] == 400  # not running
     assert _req(web, "POST", "/hub/api/sessions/stop", body={"name": "../x"})[0] == 400
+    status, out = _req(web, "POST", "/hub/api/sessions/stop", body={"name": name + "\n"})
+    assert status == 400 and "bad session name" in out["error"]
     assert _req(web, "POST", "/hub/api/sessions/stop", body={})[0] == 400
     status, out = _req(web, "POST", "/hub/api/sessions/stop", body={"name": name})
     assert status == 200 and out["ok"] and name not in backend.live
@@ -463,9 +467,14 @@ def test_presets_cannot_leave_their_directory(hubenv):
     os.symlink(tmp / "elsewhere", presets / "linkdir")
     (presets / "sub").mkdir()
     (presets / "sub" / "inner.yaml").write_text(PRESET)
+    # Presets are the files directly in the directory; a folder beside
+    # them (parts presets are composed from, say) holds none.
+    (presets / "blocks").mkdir()
+    (presets / "blocks" / "base.yaml").write_text(PRESET)
     ids = [p["id"] for p in _req(web, "GET", "/hub/api/presets")[1]["presets"]]
-    assert ids == ["idle.yaml", "sub/inner.yaml"]
+    assert ids == ["idle.yaml"]
     bad = [
+        "sub/inner.yaml", "blocks/base.yaml",
         "../outside.yaml", str(outside), "link.yaml", "linkdir/deep.yaml", "sub/../../outside.yaml",
         "./idle.yaml", "sub//inner.yaml", "idle.yaml\x00", "..\\outside.yaml", "notes.txt", "missing.yaml",
         "", None, 7, ["idle.yaml"], {"path": "idle.yaml"},
@@ -474,7 +483,7 @@ def test_presets_cannot_leave_their_directory(hubenv):
         status, out = _req(web, "POST", "/hub/api/sessions", body={"preset": preset})
         assert status == 400, preset
     assert backend.live == {}
-    assert _req(web, "POST", "/hub/api/sessions", body={"preset": "sub/inner.yaml"})[0] == 200
+    assert _req(web, "POST", "/hub/api/sessions", body={"preset": "idle.yaml"})[0] == 200
 
 
 def test_resolve_inside(tmp_path):
@@ -988,10 +997,10 @@ AXES = {
     ],
     "presets": [
         {"when": {"pace": "steady", "team": "solo"}, "preset": "idle.yaml"},
-        {"when": {"pace": "steady", "team": "pair"}, "preset": "sub/pair.yaml"},
+        {"when": {"pace": "steady", "team": "pair"}, "preset": "pair.yaml"},
         {"when": {"pace": "steady", "team": "crew"}, "unavailable": "Not offered yet."},
         {"when": {"pace": "quick", "team": "solo"}, "preset": "idle.yaml"},
-        {"when": {"pace": "quick", "team": "pair"}, "preset": "sub/pair.yaml"},
+        {"when": {"pace": "quick", "team": "pair"}, "preset": "pair.yaml"},
         {"when": {"pace": "quick", "team": "crew"}, "unavailable": "Not offered yet."},
     ],
 }
@@ -1043,29 +1052,35 @@ def test_preset_axes_manifest_validation(tmp_path):
 
 def test_axes_must_name_presets_that_exist(tmp_path):
     presets = tmp_path / "presets"
-    (presets / "sub").mkdir(parents=True)
+    presets.mkdir()
     (presets / "idle.yaml").write_text(PRESET)
     ext = load_extension(_make_ext(tmp_path / "ax", {"id": "ax", "preset_axes": AXES}))
     make = lambda **kw: Hub(store_dir=tmp_path, sessions=FakeSessions(), work_dir=tmp_path / "w", **kw)  # noqa: E731
-    with pytest.raises(ExtensionError, match="sub/pair.yaml"):
+    with pytest.raises(ExtensionError, match="pair.yaml"):
         make(presets_dir=presets, extensions=[ext])
     with pytest.raises(ExtensionError, match="presets directory"):
         make(extensions=[ext])
     outside = tmp_path / "outside.yaml"
     outside.write_text(PRESET)
-    os.symlink(outside, presets / "sub" / "pair.yaml")                          # a link out is not a preset
-    with pytest.raises(ExtensionError, match="sub/pair.yaml"):
+    os.symlink(outside, presets / "pair.yaml")                          # a link out is not a preset
+    with pytest.raises(ExtensionError, match="pair.yaml"):
         make(presets_dir=presets, extensions=[ext])
-    (presets / "sub" / "pair.yaml").unlink()
-    (presets / "sub" / "pair.yaml").write_text(PRESET)
+    (presets / "pair.yaml").unlink()
+    (presets / "pair.yaml").write_text(PRESET)
     hub = make(presets_dir=presets, extensions=[ext])
-    assert hub.info()["extensions"][0]["preset_axes"]["presets"][1]["preset"] == "sub/pair.yaml"
+    # A preset in a folder below the directory is not one the axes can name.
+    nested = dict(AXES, presets=[dict(e, preset="sub/pair.yaml") if e.get("preset") == "pair.yaml" else e for e in AXES["presets"]])
+    (presets / "sub").mkdir()
+    (presets / "sub" / "pair.yaml").write_text(PRESET)
+    with pytest.raises(ExtensionError, match="sub/pair.yaml"):
+        make(presets_dir=presets, extensions=[load_extension(_make_ext(tmp_path / "ax3", {"id": "ax", "preset_axes": nested}))])
+    assert hub.info()["extensions"][0]["preset_axes"]["presets"][1]["preset"] == "pair.yaml"
     other = load_extension(_make_ext(tmp_path / "ax2", {"id": "ax2", "preset_axes": AXES}))
     with pytest.raises(ExtensionError, match="only one"):
         make(presets_dir=presets, extensions=[ext, other])
     from hylo.web import launch
 
-    (presets / "sub" / "pair.yaml").unlink()
+    (presets / "pair.yaml").unlink()
     assert launch.cmd_web_hub(store_dir=tmp_path, presets_dir=presets, ext_dirs=[tmp_path / "ax"], open_browser=False) == 2
 
 
@@ -1239,6 +1254,7 @@ def test_a_selection_is_checked_name_by_name(hubenv):
         {"toolkits": {"../lab": {"all": True}}},               # path-like names
         {"toolkits": {"/etc/passwd": {"all": True}}},
         {"toolkits": {".hidden": {"all": True}}},
+        {"toolkits": {"lab\n": {"all": True}}},
         {"toolkits": {"lab/fit": {"all": True}}},
         kit(bundles=["../fit"]), kit(bundles=["fit/../../x"]), kit(tools=["/bin/sh"]), kit(tools=["Fit\x00"]),
         kit(skills=["..\\guide"]), kit(tools=["$(id)"]), kit(tools=["Fit; rm -rf x"]), kit(bundles=[""]),
@@ -1367,7 +1383,7 @@ def test_a_loadout_is_only_ever_written_in_the_projects_loadouts_folder(hubenv, 
     before = sorted(p.name for p in tmp.rglob("*.yaml"))
     for name in [
         "../escape", "../../escape", "/tmp/escape", "a/b", "a\\b", "..", ".", ".hidden", "x.local", "x.yaml",
-        "name with space", "", "x" * 65, "x\x00y", None, 7, ["x"], {"name": "x"}, "~", "$HOME", "x;id",
+        "name with space", "", "x" * 65, "mine\n", "\nmine", "x\x00y", None, 7, ["x"], {"name": "x"}, "~", "$HOME", "x;id",
     ]:
         for overwrite in (False, True):
             body = {"name": name, "selection": one, "overwrite": overwrite, "path": "/tmp/escape.yaml", "dir": "/tmp"}

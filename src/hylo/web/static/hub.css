@@ -163,6 +163,26 @@ button.primary { padding: 5px 16px; }
 #hub #topbar > #views { flex-shrink: 1; }
 #hub #topbar > .spacer { flex-shrink: 1; min-width: 0; }
 
+/* Setup: signing in to an engine. */
+#signin-pane { margin-bottom: 22px; }
+.engine { padding: 9px 8px; border-bottom: 1px solid var(--bg-3); }
+.engine:last-child { border-bottom: none; }
+.engine-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 26px; }
+.engine-name { min-width: 12ch; }
+.engine-state.ok { color: var(--green); }
+.engine-state.wait { color: var(--amber); }
+.engine-head > button, .engine-acts { margin-left: auto; }
+.engine-acts { display: inline-flex; gap: 8px; align-items: center; }
+.engine-method { background: var(--bg-2); border: 1px solid var(--faint); border-radius: 6px; padding: 2px 6px; max-width: 100%; }
+button.primary.small { padding: 2px 12px; }
+.engine-steps { margin: 6px 0 2px; padding: 8px 12px; border: 1px solid var(--faint); border-radius: 8px; background: var(--bg-2); }
+.engine-steps ol { margin: 0 0 8px; padding-left: 22px; display: grid; gap: 7px; }
+.engine-code { background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: 3px 8px; width: min(32ch, 100%); margin-right: 8px; }
+.user-code { font-size: 15px; letter-spacing: 1.5px; padding: 1px 8px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); user-select: all; }
+.engine-note { margin-top: 5px; font-size: 12px; }
+.engine-note.bad { color: var(--red); }
+.signin-note { margin: 10px 8px 2px; max-width: 86ch; }
+
 @media (max-width: 640px) {
   #hub-version { display: none; }
   .axis { grid-template-columns: 1fr; }

@@ -22,6 +22,11 @@ under a prefix on the hub's port:
   GET  /hub/api/loadouts           named loadouts of the toolbase project
   GET  /hub/api/loadout?name=      one loadout, as a selection
   POST /hub/api/loadouts           {name, selection, overwrite} -> save one
+  GET  /hub/api/engines            engines with a sign-in, and their state
+  POST /hub/api/engines/login      {engine, method} -> run its login command
+  POST /hub/api/engines/code       {engine, code} -> the pasted code, to its stdin
+  POST /hub/api/engines/cancel     {engine}
+  POST /hub/api/engines/logout     {engine}
   POST /hub/api/sessions           {preset, task, fields, curation} -> start one
   POST /hub/api/sessions/stop      {name}
 
@@ -84,11 +89,12 @@ from hylo.persistence import JOURNAL_FILENAME
 from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
+from hylo.web.logins import EngineLogins, LoginError
 from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _Handler
 from hylo.web.state import ReplayCache, SessionView, toolkit_items
 
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-RECORD_ID = re.compile(r"^[0-9a-f]{16}$")
+SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+RECORD_ID = re.compile(r"^[0-9a-f]{16}\Z")
 PRESET_SUFFIXES = (".yaml", ".yml")
 ARCHIVE_SUFFIXES = (".tar.gz", ".tgz")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -508,6 +514,7 @@ class Hub:
         work_dir: Path | None = None,
         curation: Curation | None = None,
         project_root: Path | None = None,
+        logins: EngineLogins | None = None,
     ) -> None:
         self.store_dir = Path(store_dir).expanduser().resolve()
         self.presets_dir = Path(presets_dir).expanduser().resolve() if presets_dir else None
@@ -517,6 +524,7 @@ class Hub:
         self.sessions: SessionBackend = sessions or DaemonSessions()
         offered = {k for ext in self.extensions for k in ext.toolkits}
         self.curation = curation or Curation(project_root, only=offered or None)
+        self.logins = logins or EngineLogins()
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -532,6 +540,7 @@ class Hub:
         self._live_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def close(self) -> None:
+        self.logins.close()
         if self._own_work_dir:
             shutil.rmtree(self.work_dir, ignore_errors=True)
 
@@ -570,6 +579,7 @@ class Hub:
             "presets": self.presets_dir is not None,
             "records": self.records_dir is not None,
             "doctor": self.doctor is not None,
+            "engines": self.logins.any_installed(),
             "extensions": [e.public() for e in self.extensions],
         }
 
@@ -831,6 +841,10 @@ class Hub:
     def _preset_path(self, rel: Any) -> Path:
         if self.presets_dir is None:
             raise HubError("no presets directory is configured")
+        # A preset is a file directly in the directory: a folder beside
+        # them holds parts that presets are made of, not presets.
+        if not isinstance(rel, str) or "/" in rel:
+            raise HubError("no such preset")
         path = resolve_inside(self.presets_dir, rel)
         if path.suffix not in PRESET_SUFFIXES or not path.is_file():
             raise HubError("no such preset")
@@ -838,7 +852,7 @@ class Hub:
 
     def list_presets(self) -> dict[str, Any]:
         rows = []
-        for rel, path in _walk(self.presets_dir, depth=RECORD_SCAN_DEPTH):
+        for rel, path in _walk(self.presets_dir, depth=0):
             if path.suffix in PRESET_SUFFIXES and path.is_file():
                 title, description = preset_summary(path)
                 rows.append({"id": rel, "title": title, "description": description, "details": preset_details(path)})
@@ -1020,7 +1034,7 @@ def _no_session(_at: float | None) -> SessionView:
     raise ValueError("the hub has no session of its own")
 
 
-_SESSION_ROUTE = re.compile(r"^/(s|r)/([^/]+)(/.*)?$")
+_SESSION_ROUTE = re.compile(r"^/(s|r)/([^/]+)(/.*)?\Z")
 
 
 class _HubHandler(_Handler):
@@ -1161,11 +1175,36 @@ class _HubHandler(_Handler):
                 return self._json(hub.list_records())
             if route == "doctor":
                 return self._json(hub.doctor_result())
+            if route == "engines":
+                return self._json(hub.logins.listing())
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+
+    def _engines_post(self, action: str, data: dict[str, Any]) -> None:
+        """Sign-in actions. Only an engine id, a method id and the
+        pasted code are read from the body; an error says nothing of
+        what was sent."""
+        logins = self.app.hub.logins
+        try:
+            engine = data.get("engine")
+            if action == "login":
+                row = logins.start(engine, data.get("method"))
+            elif action == "code":
+                row = logins.submit(engine, data.get("code"))
+            elif action == "cancel":
+                row = logins.cancel(engine)
+            elif action == "logout":
+                row = logins.logout(engine)
+            else:
+                return self._error(HTTPStatus.NOT_FOUND, "not found")
+        except LoginError as exc:
+            return self._error(exc.status, str(exc))
+        except Exception as exc:
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"sign-in failed ({type(exc).__name__})")
+        return self._json({"ok": True, "engine": row})
 
     def _hub_post(self, route: str) -> None:
         hub = self.app.hub
@@ -1189,6 +1228,8 @@ class _HubHandler(_Handler):
             if route == "doctor":
                 # The body is read and dropped: the command is the hub's.
                 return self._json(hub.doctor_result(refresh=True))
+            if route.startswith("engines/"):
+                return self._engines_post(route[len("engines/"):], data)
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
