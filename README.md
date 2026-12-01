@@ -124,16 +124,55 @@ hylo web --hub --presets configs/ --records exports/
 | `--presets DIR` | configs (`*.yaml`) a session can be started from |
 | `--records DIR` | export folders and `.tar.gz` archives offered for replay |
 | `--store DIR` | where sessions are journaled and listed (default `./.hylo/store`) |
+| `--project DIR` | the toolbase project whose toolkits and loadouts the tool picker offers (default: found from the working directory) |
 | `--doctor COMMAND` | a setup checklist (below) |
 | `--ext DIR` | an extension: branding, panels, form fields (below); repeatable |
 
-The home page lists running sessions and the finished ones in the store
-with their start time, agent count and cost. From it you open a running session, replay a finished one or a record,
-start a new session from a preset with an optional first task, and stop a
-running one. A preset is a hylo config; its leading `#` comment lines are its
-title and description. Sessions started from the hub are journaled in the
-hub's store, and relative paths in a preset are relative to the directory the
-hub was started in.
+The home page lists the sessions in the hub's store, running and finished,
+with their start time, agent count, cost and starting toolkits. From it you
+open a running session, replay a finished one or a record, start a new session
+and stop a running one. The hub lists, forwards to and stops only sessions
+journaled in its own store; another project's sessions are not its business.
+
+**Presets.** A preset is a hylo config. Its name and one-line description on
+the form come from two comment lines at the top of the file, and from nothing
+else:
+
+```yaml
+# title: A team, supervised
+# description: A lead that spawns workers and asks before commands and writes.
+```
+
+Without a title the file's name is used, tidied up (`two_agents.yaml` is shown
+as "Two agents"). Each preset is a compact card; the file name and a few facts
+read from the config (engine, model, starting toolkits) sit behind a "details"
+disclosure. Sessions started from the hub are journaled in the hub's store, and
+relative paths in a preset are relative to the directory the hub was started
+in.
+
+**Tools.** When hylo's toolbase support is installed and the project has
+toolkits, the form asks who decides what the agents may use:
+
+- *The agent chooses* (the default) runs the preset as written: the root starts
+  with the preset's `root.toolkits` and may give itself and its workers more,
+  up to the preset's ceiling (`toolbase.authority`). You can narrow that
+  ceiling with the picker; the starting toolkits are then kept where they fit
+  under it.
+- *I choose* makes your selection both `root.toolkits` and the ceiling, so the
+  root starts with exactly that and nothing beyond it can be granted. A root
+  with workers can still hand parts of it to them.
+
+The picker lists each toolkit's bundles with their tool counts, a bundle's
+tools when expanded, tools in no bundle, and skills (on unless you switch them
+off, as in a toolbase loadout). Bundles this machine cannot serve are shown
+disabled with what they need. It has a search box, all/none per toolkit and a
+running count. You can start from nothing, everything or one of the project's
+loadouts, and save the selection as a loadout in the project
+(`<project>/.toolbase/loadouts/<name>.yaml`; replacing one asks first). The
+browser sends names only; the hub checks each against the catalog it loaded,
+builds the toolset with hylo's own parser and writes it into the config before
+any extension hook runs. Without toolbase or a catalog the section is replaced
+by a one-line note and sessions start as the preset says.
 
 Everything is reached through the hub's one port: a session's page is at
 `/s/<session>/` and a record's at `/r/<id>/`. A live session is the same
@@ -165,7 +204,11 @@ and theme, serve static files under `/ext/<id>/`, add panels to the home page
 and to every session (each an ES module handed a container, the session's
 details and a `fetch` that carries the token), and add fields to the
 new-session form whose values go to a Python hook that turns the preset into
-the config to run. Extensions work inside the page's Content-Security-Policy:
+the config to run. It can also replace the preset cards with `preset_axes`
+(a few named choices, such as how the agent works and how it is organized,
+each combination mapped to a preset or marked unavailable, so the form shows
+one control per choice and no file names) and put a toolkit's bundles under
+headings in the picker with `bundle_groups`. Extensions work inside the page's Content-Security-Policy:
 same-origin scripts only. The hook runs with the hub's privileges, which is
 why an extension is only ever named on the command line.
 [`examples/web-extension`](examples/web-extension) is a working one, with the
