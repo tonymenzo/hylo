@@ -57,6 +57,8 @@ _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",   # module scripts (the vendored PDF.js) need a script type
+    ".gif": "image/gif",
     ".svg": "image/svg+xml",
     ".woff2": "font/woff2",
 }
@@ -435,7 +437,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         ctype = _CONTENT_TYPES.get(target.suffix, "application/octet-stream")
-        self._send(HTTPStatus.OK, target.read_bytes(), ctype)
+        # Vendored libraries are fixed files, and large: let them be kept a while.
+        self._send(HTTPStatus.OK, target.read_bytes(), ctype, cache=name.startswith("vendor/"))
 
 
 WebServer.handler_class = _Handler

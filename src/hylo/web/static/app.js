@@ -1761,8 +1761,12 @@
   }
 
   // ---------- files (files.js) ----------
+  /** Where a workspace file's bytes are, and the header that opens it
+   *  (for the PDF viewer, which fetches the file itself). */
+  const rawUrl = (addr, path) => `${BASE}/api/files/raw?${new URLSearchParams({ addr, path })}`;
+  const authHeaders = () => ({ "X-Hylo-Token": S.token });
   const Viewer = window.HyloViewer({
-    h, fill, api, apiBlob, renderMarkdown,
+    h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
     isLive: () => S.live,
     openInFiles: (addr, path) => { S.filePath = path; S.fileWs = addr; setView("files"); },
   });
@@ -1770,7 +1774,7 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.classList.contains("doclink")) docFromEvent(e); }, true);
 
   const Files = window.HyloFiles({
-    h, fill, api, apiBlob, renderMarkdown,
+    h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
     isLive: () => S.live,
     onPath: (path, ws) => { S.filePath = path; S.fileWs = path ? ws : null; syncHash(); },
   });

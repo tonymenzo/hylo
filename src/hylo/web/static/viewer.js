@@ -2,26 +2,29 @@
  * opened beside the chat instead of in place of it.
  *
  * A path an agent mentions, a file it wrote, or something the user
- * attached opens here. A PDF goes into a frame on a blob URL typed
- * application/pdf, so the browser's own viewer pages and scrolls it;
- * an image into <img>; text is shown as text (Markdown rendered).
- * Bytes come through fetch with the token in a header, as everywhere,
- * and are held once, as one Blob. Every open reads the file again, so
- * a document an agent rewrites is the new one the next time.
+ * attached opens here. A PDF is drawn by hylo's own viewer (pdfview.js,
+ * on PDF.js), so it shows in any webview, with or without a PDF viewer
+ * of its own; an image goes into <img>; text is shown as text (Markdown
+ * rendered). Bytes come through fetch with the token in a header, as
+ * everywhere, and are held once. Every open reads the file again, so a
+ * document an agent rewrites is the new one the next time, and a
+ * reload of an open PDF keeps the place.
  *
  * Exposed as window.HyloViewer(deps) for app.js.
  */
 "use strict";
 (() => {
-  window.HyloViewer = function createViewer({ h, fill, api, apiBlob, renderMarkdown, isLive, openInFiles, onChange }) {
+  window.HyloViewer = function createViewer({ h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown, isLive, openInFiles, onChange }) {
     const $ = (id) => document.getElementById(id);
-    const st = { addr: null, path: null, meta: null, url: null, seq: 0, timer: null };
+    const st = { addr: null, path: null, meta: null, url: null, pdf: null, seq: 0, timer: null };
     const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
     const baseOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 
     function release() {
       if (st.url) URL.revokeObjectURL(st.url);
       st.url = null;
+      if (st.pdf) st.pdf.destroy();        // the document, its worker and canvases
+      st.pdf = null;
       clearInterval(st.timer);
       st.timer = null;
     }
@@ -37,11 +40,15 @@
     }
 
     async function body(meta) {
+      release();        // whatever was open before: its blob, or its PDF document and worker
       if (meta.kind !== "text" && meta.size > meta.raw_limit) {
         return note("too large to open here", `${size(meta.size)}; files up to ${size(meta.raw_limit)} open in the page. It is in the agent's workspace.`);
       }
       if (meta.kind === "pdf") {
-        return h("iframe", { class: "doc-pdf", src: await blob("application/pdf"), title: meta.name });
+        release();
+        const box = h("div", { class: "doc-pdf" });
+        st.pdf = window.HyloPdf.mount(box, { url: rawUrl(st.addr, st.path), headers: authHeaders(), name: meta.name });
+        return box;
       }
       if (meta.kind === "image") {
         const svg = meta.name.toLowerCase().endsWith(".svg");
@@ -59,7 +66,7 @@
     }
 
     function head(meta) {
-      const reload = h("button", { class: "small-btn", id: "doc-reload", type: "button", text: "reload", title: "Read the file again", onclick: () => show() });
+      const reload = h("button", { class: "small-btn", id: "doc-reload", type: "button", text: "reload", title: "Read the file again", onclick: () => show({ quiet: true }) });
       const canGet = meta.size <= meta.raw_limit;
       fill($("doc-head"),
         h("div", { class: "doc-name" }, h("b", { text: meta.name }),
@@ -112,6 +119,14 @@
         return;
       }
       if (seq !== st.seq) return;
+      // An open PDF read again stays where it was being read.
+      if (quiet && st.pdf && st.meta && st.meta.kind === "pdf" && meta.kind === "pdf" && meta.size <= meta.raw_limit) {
+        st.meta = meta;
+        head(meta);
+        st.pdf.reload();
+        watch();
+        return;
+      }
       st.meta = meta;
       head(meta);
       let view;

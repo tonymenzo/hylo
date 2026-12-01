@@ -629,7 +629,7 @@ code, .mono { font-family: var(--mono); }
 .fv-image img { cursor: zoom-out; image-rendering: auto; }
 .fv-image.fit img { max-width: 100%; max-height: calc(100vh - 230px); object-fit: contain; cursor: zoom-in; }
 .fv-caption { color: var(--dim); font-size: 11.5px; margin: 6px 2px; }
-.fv-pdf { width: 100%; height: 100%; min-height: 480px; border: 1px solid var(--faint); border-radius: 6px; background: #fff; }
+.fv-pdf { width: 100%; height: 100%; min-height: 480px; display: flex; }
 .fv-binary { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; color: var(--dim); }
 .fv-binary .big { color: var(--fg); font-size: 14px; }
 .fv-markdown { max-width: 88ch; padding: 4px 4px 24px; line-height: 1.6; }
@@ -1082,7 +1082,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .doc-tools { display: flex; gap: 6px; flex: none; align-items: center; }
 #doc-reload.changed { border-color: var(--amber); color: var(--amber); }
 #doc-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
-.doc-pdf { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--faint); border-radius: 6px; background: #fff; }
+.doc-pdf { flex: 1; width: 100%; min-height: 0; display: flex; }
 .doc-image { flex: 1; display: flex; align-items: flex-start; justify-content: center; }
 .doc-image img { max-width: 100%; height: auto; }
 .doc-text { padding: 2px 4px; }
@@ -1111,3 +1111,22 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .attach-btn { flex: none; border: none; padding: 2px 4px; color: var(--dim); display: inline-flex; }
 .attach-btn:hover { color: var(--green); }
 .chat-input.drop { border-color: var(--green); background: var(--green-soft); }
+
+/* ---------- the PDF viewer (pdfview.js, on vendor/pdfjs) ---------- */
+.pdfv { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--faint); border-radius: 6px; overflow: hidden; }
+.pdfv-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--faint); flex-wrap: wrap; font-size: 12px; background: var(--bg-2); }
+.pdfv-bar .small-btn { min-width: 24px; }
+.pdfv-gap { width: 4px; }
+.pdfv-page { width: 4.5ch; text-align: right; background: var(--bg); border: 1px solid var(--faint); border-radius: 5px; padding: 0 4px; }
+.pdfv-pages, .pdfv-zoom, .pdfv-found { color: var(--dim); white-space: nowrap; }
+.pdfv-zoom { min-width: 5ch; text-align: center; }
+.pdfv-found { min-width: 7ch; }
+.pdfv-find { flex: 1 1 90px; min-width: 80px; max-width: 150px; background: var(--bg); border: 1px solid var(--faint); border-radius: 5px; padding: 1px 6px; }
+.pdfv-stage { position: relative; flex: 1; min-height: 0; background: var(--bg-3); }
+.pdfv-scroll { position: absolute; inset: 0; overflow: auto; outline: none; }
+.pdfv-scroll:focus-visible { box-shadow: inset 0 0 0 1px var(--fg); }
+.pdfv-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; color: var(--dim); }
+.pdfv-msg[hidden] { display: none; }
+/* PDF.js lays the pages out; these keep them tight in a narrow panel. */
+.pdfv .pdfViewer .page { margin: 6px auto; border: none; box-shadow: 0 1px 6px #0006; }
+.pdfv .pdfViewer { padding-bottom: 6px; }
