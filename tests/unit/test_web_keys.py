@@ -76,7 +76,8 @@ def test_the_providers_are_listed_with_state_source_and_use_and_never_a_value(hu
     assert set(rows["GROQ_API_KEY"]) == {"env", "label", "uses", "notes", "set", "source", "source_text", "editable", "stored"}
     # not the value, nor a prefix, a suffix or its length
     text = json.dumps(out)
-    assert SECRET not in text and SECRET[:6] not in text and SECRET[-6:] not in text and str(len(SECRET)) not in text
+    assert SECRET not in text and SECRET[:6] not in text and SECRET[-6:] not in text
+    assert str(len(SECRET)) not in json.dumps(out["keys"])      # (the file's path, in a numbered temp folder, is not a row)
     assert out["effect"] == "Used by sessions started from now on." and _req(web, "GET", "/hub/api/info")[1]["keys"] is True
     assert _req(web, "GET", "/hub/api/keys", token=False)[0] == 401 and _req(web, "GET", "/hub/api/keys", host="evil.example")[0] == 421
 
