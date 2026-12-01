@@ -94,6 +94,22 @@ hylo run agent.yaml --web                  # tmux cockpit and web UI on one sess
 hylo web --hub --presets configs/          # every session on one port (see below)
 ```
 
+A reply appears as it is written. With Claude Code the text arrives a few
+times a second (the CLI's partial messages, gathered into chunks about every
+tenth of a second, so a long reply is some hundreds of events in the log and
+not one per token), and the page asks for it at that pace while a turn is
+under way; a formula still being written is held back until it closes, and
+the view follows the text only while you are at the bottom. The log, a replay
+and an export hold the same text as before. Codex's `exec` output gives a
+reply only when it is complete. `runtime.stream_replies: false` in a config
+gives whole messages on every engine.
+
+The CLI behind a Claude Code agent is started in the background when the
+agent is created, so the first message usually finds it up
+(`HYLO_WARM_CONNECT=0` leaves it to the first message). `HYLO_TIMING=1` in
+the environment of `hylo web` prints where a start and a first turn spend
+their time, one line per phase, to the session's log.
+
 The web UI has the cockpit's layout: an agent tree, an activity feed, and
 streaming chat, with permission requests you can approve. It adds a few
 views tmux can't show:
