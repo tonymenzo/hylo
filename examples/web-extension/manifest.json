@@ -12,17 +12,20 @@
     }
   },
   "panels": [
-    {"id": "overview", "title": "overview", "where": "home", "module": "overview.js"},
-    {"id": "summary", "title": "summary", "where": "session", "module": "summary.js"}
+    {
+      "id": "overview",
+      "title": "overview",
+      "where": "home",
+      "module": "overview.js"
+    },
+    {
+      "id": "summary",
+      "title": "summary",
+      "where": "session",
+      "module": "summary.js"
+    }
   ],
   "fields": [
-    {
-      "name": "max_depth",
-      "label": "Deepest level of sub-agents",
-      "type": "number",
-      "default": 2,
-      "help": "0 keeps the root agent on its own."
-    },
     {
       "name": "notes",
       "label": "Standing instructions",
@@ -30,5 +33,88 @@
       "help": "Added to the end of the root agent's role prompt."
     }
   ],
+  "preset_axes": {
+    "axes": [
+      {
+        "id": "oversight",
+        "label": "Oversight",
+        "options": [
+          {
+            "id": "supervised",
+            "label": "Supervised",
+            "description": "The agent asks you before it runs a command or writes a file."
+          },
+          {
+            "id": "independent",
+            "label": "Independent",
+            "description": "The agent works without asking; you read the result."
+          }
+        ]
+      },
+      {
+        "id": "organization",
+        "label": "Organization",
+        "options": [
+          {
+            "id": "solo",
+            "label": "Solo",
+            "description": "One agent does all of the work."
+          },
+          {
+            "id": "team",
+            "label": "Team",
+            "description": "A lead agent hands parts of the work to workers it creates."
+          }
+        ]
+      }
+    ],
+    "presets": [
+      {
+        "when": {
+          "oversight": "supervised",
+          "organization": "solo"
+        },
+        "preset": "solo-supervised.yaml"
+      },
+      {
+        "when": {
+          "oversight": "independent",
+          "organization": "solo"
+        },
+        "preset": "solo-independent.yaml"
+      },
+      {
+        "when": {
+          "oversight": "supervised",
+          "organization": "team"
+        },
+        "preset": "team-supervised.yaml"
+      },
+      {
+        "when": {
+          "oversight": "independent",
+          "organization": "team"
+        },
+        "unavailable": "An independent team is not offered in this example."
+      }
+    ]
+  },
+  "bundle_groups": {
+    "example-toolkit": [
+      {
+        "label": "Reading",
+        "bundles": [
+          "search",
+          "fetch"
+        ]
+      },
+      {
+        "label": "Writing",
+        "bundles": [
+          "notes"
+        ]
+      }
+    ]
+  },
   "hook": "hook.py"
 }

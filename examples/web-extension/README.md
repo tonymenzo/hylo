@@ -2,10 +2,12 @@
 
 An extension brands and extends the hub (`hylo web --hub`) without changing
 hylo. This one renames the UI, recolours it, adds a panel to the home page and
-one to every session, and adds two fields to the new-session form.
+one to every session, adds a field to the new-session form, replaces the
+preset list with two choices, and groups a toolkit's bundles in the tool
+picker.
 
 ```sh
-hylo web --hub --presets examples --ext examples/web-extension
+hylo web --hub --presets examples/web-extension/presets --ext examples/web-extension
 ```
 
 ## Layout
@@ -14,6 +16,7 @@ hylo web --hub --presets examples --ext examples/web-extension
 web-extension/
   manifest.json     what the extension declares
   hook.py           build_config(config, fields, context) -> config
+  presets/          the presets its axes choose between
   static/           served at /ext/example/...
     theme.css
     overview.js     home-page panel
@@ -30,10 +33,59 @@ web-extension/
 | `theme.variables` | CSS custom properties set on the page (`--green`, `--bg`, ... as in hylo's `app.css`); plain values only, no `url()` |
 | `panels[]` | `{id, title, where, module}`: `where` is `home` or `session`, `module` an ES module in `static/` |
 | `fields[]` | `{name, label, type, options, default, required, help}`: `type` is `text`, `textarea`, `number`, `checkbox` or `select` |
+| `preset_axes` | `{axes, presets}`: choose a preset by a few named choices (below) |
+| `bundle_groups` | `{toolkit: [{label, bundles}]}`: headings for a toolkit's bundles in the tool picker (below) |
 | `hook` | a `.py` file in the extension directory defining `build_config` |
 
 Only `id` is required. An unknown key, a file outside the extension directory,
 or a value of the wrong type stops the hub at start with the reason.
+
+## Preset axes
+
+With many presets that differ along a few lines, the form can ask for those
+lines instead of showing a list:
+
+```json
+"preset_axes": {
+  "axes": [
+    {"id": "oversight", "label": "Oversight", "options": [
+      {"id": "supervised", "label": "Supervised", "description": "The agent asks you before ..."},
+      {"id": "independent", "label": "Independent", "description": "The agent works without asking ..."}]},
+    {"id": "organization", "label": "Organization", "options": [ ... ]}
+  ],
+  "presets": [
+    {"when": {"oversight": "supervised", "organization": "solo"}, "preset": "solo-supervised.yaml"},
+    {"when": {"oversight": "independent", "organization": "team"}, "unavailable": "Not offered in this example."}
+  ]
+}
+```
+
+The form shows one segmented control per axis, with the selected option's
+`description` beside it, and no file names. Up to 4 axes of 2 to 8 options.
+`presets` must give every combination of options exactly once, with either the
+`preset` it starts (a path inside the hub's `--presets` directory; the hub
+refuses to start if one is missing) or the reason it is `unavailable` (shown
+when picked, with the start button disabled). Only one extension may declare
+axes. The preset's own `# title:` and `# description:` lines still supply the
+line under the controls.
+
+## Bundle groups
+
+```json
+"bundle_groups": {
+  "example-toolkit": [
+    {"label": "Reading", "bundles": ["search", "fetch"]},
+    {"label": "Writing", "bundles": ["notes"]}
+  ]
+}
+```
+
+In the tool picker the named toolkit's bundles are shown under these headings,
+each with a switch for the whole group; bundles in no group come under
+"Other". A bundle may be in one group only. Names that the installed toolkit
+does not have are ignored, so a manifest can describe a toolkit that is not
+installed everywhere. (`example-toolkit` is a stand-in: put a toolkit of yours
+there.)
 
 ## Panels
 
@@ -71,7 +123,9 @@ def build_config(config: dict, fields: dict, context: dict) -> dict: ...
 ```
 
 Called when a session is started from the hub. `config` is the chosen preset,
-parsed (with `mode` and `initial_task` set when a task was typed); `fields`
+parsed (with `mode` and `initial_task` set when a task was typed, and the tool
+selection, if one was made, already in `root.toolkits` and
+`toolbase.authority`); `fields`
 holds this extension's field values, already checked against the manifest;
 `context` has `preset`, `task`, `session` and `store_dir`. Return the config to
 run, or raise to refuse the start (the message is shown in the browser). The

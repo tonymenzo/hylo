@@ -19,9 +19,4 @@ def build_config(config: dict[str, Any], fields: dict[str, Any], context: dict[s
     notes = fields.get("notes")
     if notes:
         root["role_prompt"] = f"{root.get('role_prompt', '')}\n\n{notes}".strip()
-    depth = fields.get("max_depth")
-    if depth is not None:
-        if depth < 0 or depth != int(depth):
-            raise ValueError("the deepest level must be a whole number, 0 or more")
-        config.setdefault("runtime", {})["max_depth"] = int(depth)
     return config
