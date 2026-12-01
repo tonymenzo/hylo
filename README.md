@@ -104,7 +104,7 @@ views tmux can't show:
 - a sandbox **file browser**;
 - **documents beside the chat**: a file path in a reply, a tool call or a
   result is a link that opens the file in a panel next to the conversation
-  (a PDF in the browser's own viewer, paged and scrollable; an image; text),
+  (a PDF, drawn by the page itself; an image; text),
   with reload, download and a jump to the file browser;
 - **attachments**: files dropped on the composer, or picked with its paperclip,
   go with the message.
@@ -118,7 +118,25 @@ file and 200 MB a message (`WebServer(max_attachment_bytes=...,
 max_message_attachment_bytes=...)`), and files up to 64 MB open in the page.
 Files are sent a piece at a time in both directions, so a large PDF is held
 once, by the browser. A document an agent rewrites is the new one the next
-time it is opened, and an open one offers a reload.
+time it is opened, and an open one offers a reload that keeps the place. A
+message that fails to send takes the files it had uploaded back out of the
+inbox.
+
+PDFs do not depend on the browser having a PDF viewer (a desktop webview may
+have none): the page draws them with [PDF.js](https://mozilla.github.io/pdf.js/),
+vendored under `web/static/vendor/pdfjs` (4.7 MB, loaded the first time a PDF
+is opened). Pages are one vertical scroll, drawn at the screen's pixel
+density only near what is in view, so a paper of hundreds of pages opens at
+once and holds a handful of canvases. There is page n of N with jump, zoom
+and fit-width, find in the document, text that selects and copies, and
+PageUp/PageDown/Home/End and +/- on the keyboard. A damaged or
+password-protected PDF gets a plain message and can still be downloaded. The
+files view uses the same viewer. It runs under the same
+Content-Security-Policy as the rest of the page: the library and its worker
+are scripts of the server itself, `eval` is off, fonts and character maps are
+local files, and a document's own JavaScript is never run. Images inside a
+PDF that are JPEG 2000 may not draw, since the decoder for them is
+WebAssembly, which the policy does not allow.
 
 `--replay` reopens any journaled session with a player, so you can watch
 it unfold again: play it at any speed from ¼× to 2000×, skip the idle
@@ -177,7 +195,9 @@ leaves it open, the first signed-in one. An engine that is not signed in is
 marked and can still be chosen. *Model* lists that engine's models as hylo
 knows them (`hylo.models`: the Claude aliases, Codex's own list, the API models
 of the preset's `llms:`), with the preset's or the engine's default first;
-where hylo lists none it is a plain text field. The hub checks the engine
+where hylo lists none it is a plain text field. A model gateway
+(`llms.<entry>.discover`) is asked for its list only when the Harness is the
+engine that uses it. The hub checks the engine
 against its own table and each model against the catalogue it built, then
 writes `root.engine` and `root.model` before any extension hook runs.
 
@@ -231,7 +251,10 @@ started later finds it again. Replays are served by the hub itself.
 `--doctor` names a command that prints JSON rows
 `{"name", "ok", "detail", "required"}` (an array, or one object per line;
 `required` defaults to true). The hub runs it and shows the rows as a
-checklist on a **setup** tab.
+checklist on a **setup** tab. It is run in the background when the hub starts,
+as are the engines' sign-in states, so the tab has them when it is opened;
+"Check again" runs it again the same way, the rows keeping their place while
+they are filled in. One run at a time.
 
 **Signing in to an engine.** The setup tab also lists the engines that run on
 an account their own program signs in to (Claude Code for `engine:
@@ -284,7 +307,10 @@ the config to run. It can also replace the preset cards with `preset_axes`
 (a few named choices, such as how the agent works and how it is organized,
 each combination mapped to a preset or marked unavailable, so the form shows
 one control per choice and no file names) and put a toolkit's bundles under
-headings in the picker with `bundle_groups`. Extensions work inside the page's Content-Security-Policy:
+headings in the picker with `bundle_groups`, and say which engines the Harness
+row offers and which it starts on with `harness` (`offer`, and `default`: an
+engine, or `"signed-in"` for the first offered one the user is signed in to).
+Extensions work inside the page's Content-Security-Policy:
 same-origin scripts only. The hook runs with the hub's privileges, which is
 why an extension is only ever named on the command line.
 [`examples/web-extension`](examples/web-extension) is a working one, with the
