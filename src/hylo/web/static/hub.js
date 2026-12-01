@@ -336,7 +336,7 @@
   function paintAdvanced() {
     const d = (presetById(S.preset) || {}).details || {};
     const show = (v, none) => (v == null ? none : String(v));
-    $("#adv-model").placeholder = show(d.model, "the engine's default");
+    $("#adv-model").placeholder = show(d.model, "default");
     $("#adv-workers").placeholder = show(d.max_workers, "preset");
     $("#adv-depth").placeholder = show(d.max_depth, "preset");
     $("#adv-rounds").placeholder = show(d.max_tool_iterations, "preset");
