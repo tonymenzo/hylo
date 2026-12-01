@@ -466,6 +466,9 @@ code, .mono { font-family: var(--mono); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { border: 1px solid var(--faint); border-radius: 10px; padding: 0 7px; font-size: 11px; }
 .chip.kit { border-color: var(--cyan); color: var(--cyan); }
+.kitgrants { display: flex; flex-direction: column; gap: 8px; }
+.kitgrant { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.chip.part { border-radius: 5px; color: var(--dim); overflow-wrap: anywhere; }
 .chip.model { border-color: var(--green-mid); color: var(--dim); font-size: 12px; padding: 1px 8px; }
 .chip.model b { color: var(--fg); }
 .chip.model.configured { border-style: dashed; }
@@ -1196,21 +1199,32 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 }
 
 /* ---------- files attached to a message ---------- */
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
-.chips.pending { margin: 0 0 8px; }
-.chip {
+/* Scoped to files: the inspector has chips of its own (.chips, .chip above). */
+.chips.files { gap: 6px; margin-top: 6px; white-space: normal; }
+.chips.files.pending { margin: 0 0 8px; }
+.chip.file {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
-  border: 1px solid var(--faint); border-radius: 999px; padding: 1px 10px; font-size: 12px; background: var(--bg);
+  border: 1px solid var(--faint); border-radius: 6px; padding: 2px 8px; font-size: 12px; background: var(--bg);
 }
+.chip.file > svg { flex: none; color: var(--dim); }
 .chip.doclink { text-decoration: none; color: var(--fg); }
 .chip.doclink:hover, .chip.doclink:focus-visible { border-color: var(--green); color: var(--green); }
 .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-size { color: var(--dim); flex: none; }
-.chip-x { border: none; padding: 0 calc(2 * var(--u)); color: var(--dim); font-size: calc(11 * var(--u)); }
+.chip-x { border: none; padding: 0 calc(2 * var(--u)); color: var(--dim); font-size: calc(11 * var(--u)); line-height: 1; }
+.chip-x:hover { color: var(--red); }
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
 .chat-input-row textarea { flex: 1; min-width: 0; }
-.attach-btn { flex: none; border: none; padding: calc(2 * var(--u)) calc(4 * var(--u)); color: var(--dim); display: inline-flex; }
-.attach-btn:hover { color: var(--green); }
+/* Attach sits in the composer's foot, before the status: a labelled control, not a bare glyph beside the text. */
+.chat-input .hint { align-items: center; gap: calc(10 * var(--u)); margin-top: calc(4 * var(--u)); }
+.chat-input .hint .send-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-input .hint .hint-end { flex: none; }
+.attach-btn {
+  flex: none; display: inline-flex; align-items: center; gap: calc(5 * var(--u)); font-size: inherit; line-height: 1.5;
+  border: 1px solid var(--faint); border-radius: 6px; padding: 0 calc(7 * var(--u)); color: var(--dim);
+}
+.attach-btn svg { flex: none; }
+.attach-btn:hover, .attach-btn:focus-visible { color: var(--green); border-color: var(--green); }
 .chat-input.drop { border-color: var(--green); background: var(--green-soft); }
 
 /* ---------- the PDF viewer (pdfview.js, on vendor/pdfjs) ---------- */

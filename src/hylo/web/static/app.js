@@ -776,7 +776,7 @@
   const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
   function fileChip(path, size, { onRemove = null } = {}) {
     const name = path.slice(path.lastIndexOf("/") + 1);
-    const chip = h("span", { class: "chip" }, icon("clip", 12), h("span", { class: "chip-name", text: name }),
+    const chip = h("span", { class: "chip file" }, icon("clip", 12), h("span", { class: "chip-name", text: name }),
       size != null ? h("span", { class: "chip-size", text: bytes(size) }) : null);
     if (onRemove) chip.append(h("button", { type: "button", class: "chip-x", text: "✕", title: `Remove ${name}`, "aria-label": `Remove ${name}`, onclick: onRemove }));
     else asDocLink(chip, path);
@@ -978,7 +978,7 @@
         case "user_input": {
           const msg = splitAttachments(ev.text || "");
           this.block(h("div", { class: "userblk" }, msg.text,
-            msg.files.length ? h("div", { class: "chips" }, msg.files.map((f) => fileChip(f.path, f.size))) : null), ev.ts);
+            msg.files.length ? h("div", { class: "chips files" }, msg.files.map((f) => fileChip(f.path, f.size))) : null), ev.ts);
           return;
         }
         case "system_prompt":
@@ -1136,12 +1136,12 @@
       this.files = [];
       this.fileInput = h("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
       this.fileInput.addEventListener("change", () => { this.addFiles(this.fileInput.files); this.fileInput.value = ""; });
-      this.chips = h("div", { class: "chips pending", hidden: true });
+      this.chips = h("div", { class: "chips files pending", hidden: true });
       this.attachBtn = h("button", { type: "button", class: "attach-btn", title: "Attach files (or drop them here)", "aria-label": "Attach files",
-        onclick: () => this.fileInput.click() }, icon("clip", 14));
+        onclick: () => this.fileInput.click() }, icon("clip", 13), h("span", { text: "attach" }));
       this.inputBox = h("div", { class: "chat-input pane" }, this.chips,
-        h("div", { class: "chat-input-row" }, this.attachBtn, this.textarea), this.fileInput,
-        h("div", { class: "hint" }, h("span", { class: "send-status", text: "" }), h("span", { text: "esc to leave" })));
+        h("div", { class: "chat-input-row" }, this.textarea), this.fileInput,
+        h("div", { class: "hint" }, this.attachBtn, h("span", { class: "send-status", text: "" }), h("span", { class: "hint-end", text: "esc to leave" })));
       const dragging = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
       this.inputBox.addEventListener("dragover", (e) => { if (S.live && dragging(e)) { e.preventDefault(); this.inputBox.classList.add("drop"); } });
       this.inputBox.addEventListener("dragleave", (e) => { if (!this.inputBox.contains(e.relatedTarget)) this.inputBox.classList.remove("drop"); });
@@ -1499,7 +1499,13 @@
         h("dt", { text: "children" }), h("dd", null, d.children.length ? h("div", { class: "chips" }, d.children.map(chipLink)) : h("span", { class: "dim", text: "none" })),
         h("dt", { text: "can message" }), h("dd", null, h("div", { class: "chips" }, d.capabilities.map((c) => c.addr.startsWith("@") ? h("span", { class: "chip", text: labelOf(c.addr) }) : chipLink(c)))),
         h("dt", { text: "toolkits" }), h("dd", null, kits.length
-          ? h("div", { class: "chips" }, kits.map(([k, g]) => h("span", { class: "chip kit", title: JSON.stringify(g), text: g.bundles || g.tools ? `${k}: ${[...(g.bundles || []).map((b) => "/" + b), ...(g.tools || [])].join(" ")}` : k })))
+          ? h("div", { class: "kitgrants" }, kits.map(([k, g]) => {
+              // A toolkit's name, then each bundle and tool it was granted as its own chip:
+              // one chip around a long list wraps and its outline cuts through the names.
+              const parts = [...(g.bundles || []).map((b) => "/" + b), ...(g.tools || [])];
+              return h("div", { class: "kitgrant", title: JSON.stringify(g) }, h("span", { class: "chip kit", text: k }),
+                parts.length ? h("div", { class: "chips" }, parts.map((p) => h("span", { class: "chip part", text: p }))) : null);
+            }))
           : h("span", { class: "dim", text: d.toolbase_loadout ? `loadout ${d.toolbase_loadout}` : "none" })),
         d.may_grant ? [h("dt", { text: "may grant" }), h("dd", null, d.may_grant.length
           ? h("div", { class: "chips" }, d.may_grant.map((k) => h("span", { class: "chip kit", text: k })), h("span", { class: "dim small", text: ` (${d.authority_mode})` }))
