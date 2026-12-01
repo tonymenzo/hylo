@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-01
+
 ### Added
 - A Claude Code agent's reply is shown as it is written: the adapter asks the CLI for partial messages (`include_partial_messages`) and emits the text deltas as `chunk` events, gathered to about ten a second, then takes from the complete message only what the deltas did not carry, so nothing is repeated and the turn's text, the log, a replay and an export are as before. Tool calls, thinking and usage accounting are unchanged. `runtime.stream_replies` (default true) turns it off. The web page asks for an agent's log every 120 ms while one of its turns is under way (400 ms otherwise), redraws the growing reply no more often than its last rendering could afford, and holds back a display formula until it has closed. The Codex adapter shows a reply as it grows if the CLI reports it that way (`item.updated`); `codex exec --json` does not today.
 - `HYLO_TIMING=1`: one line per phase of a session's start and first turn (hylo imported, config loaded, runtime built, web server up, CLI connected, message arrived, first event of the reply; in a hub, config built and session process up), with the time since the start and since the previous line.
