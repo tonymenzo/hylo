@@ -38,6 +38,7 @@ web-extension/
 | `preset_axes` | `{axes, presets}`: choose a preset by a few named choices (below) |
 | `bundle_groups` | `{toolkit: [{label, bundles}]}`: headings for a toolkit's bundles in the tool picker (below) |
 | `harness` | `{offer, default}`: which engines the form's Harness row shows, and which it starts on (below) |
+| `api_keys` | `{extra, offer}`: `extra` adds keys of the extension's own to the setup page's "API keys" pane, each `{env, label, purpose}` with `env` a variable name like `LAB_SEARCH_KEY`; `offer` lists the variables the pane shows, in order (`[]` hides it). Left out, the pane shows the provider keys that an offered harness can use |
 | `hook` | a `.py` file in the extension directory defining `build_config` |
 
 Only `id` is required. An unknown key, a file outside the extension directory,

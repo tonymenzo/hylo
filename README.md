@@ -308,6 +308,24 @@ as are the engines' sign-in states, so the tab has them when it is opened;
 "Check again" runs it again the same way, the rows keeping their place while
 they are filled in. One run at a time.
 
+**API keys.** The setup tab has a pane for the provider keys: Anthropic,
+OpenAI, Google and Groq (the keys of `hylo.llm`), the `api_key_env` of any
+`llms` entry in the presets, and any an extension declares. Each row says
+whether the key is set, where it comes from and what uses it, and never shows
+a value, in part or in length. A key is looked for in three places, the first
+that has it winning: the environment the hub was started in, the `.env` of
+the folder it was started in, and hylo's own `~/.config/hylo/.env`. The page
+writes only the last, the file `hylo config set` writes, kept readable by its
+owner alone; a key that comes from either of the other two is shown as set
+and is not changed from the page. Set, Replace and Remove take effect for
+sessions started from then on, without restarting the hub; sessions already
+running keep what they started with. The field a key is typed into is a
+password field that is emptied as it is sent, and no answer from the server
+carries a value. The Anthropic row says when Claude Code is signed in with a
+subscription and so does not use the key, and the OpenAI row that the key is
+never passed to Codex. When an extension limits the Harness row, only keys
+an offered harness can use are listed.
+
 **Signing in to an engine.** The setup tab also lists the engines that run on
 an account their own program signs in to (Claude Code for `engine:
 claude_agent`, Codex for `engine: codex`), each as signed in, not signed in or
