@@ -45,6 +45,8 @@ this file as its notes.
 - `/api/files/raw` sends a file a piece at a time, and the hub's proxy passes request and response bodies through in pieces, so a large file is no longer held whole by the session server and again by the hub.
 - The hub's presets are the `.yaml` files directly in the presets directory; files in folders below it are no longer listed or startable.
 - The session page reads its API from the path it is served under (`/api/...` for `hylo web <config>`, `/s/<session>/api/...` under a hub), and shows a link back to the hub there. `hylo web <config>`, `--detach`, `--attach` and `--replay` are unchanged.
+### Fixed
+- `hylo export` left out the working files of an agent whose `sandbox_dir` is outside the store (a root that works in its project's own directory). It looked only in the store's `sandboxes/`, so the record of such a run held the conversation and no files. It now also takes the directory the journal records for each agent, when it is still there: copied once when several agents share it (the manifest's `shared_sandboxes` says who shares whose), never a directory that holds the store or the export, a filesystem root or a home directory, and without hylo's own `.hylo/` bookkeeping.
 
 ## [0.3.5] — 2026-11-24
 
