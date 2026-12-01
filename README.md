@@ -134,7 +134,9 @@ open a running session, replay a finished one or a record, start a new session
 and stop a running one. The hub lists, forwards to and stops only sessions
 journaled in its own store; another project's sessions are not its business.
 
-**Presets.** A preset is a hylo config. Its name and one-line description on
+**Presets.** A preset is a hylo config, one of the `.yaml` files directly in
+the presets directory (files in folders below it are not presets, so parts
+that presets are composed from can live there). Its name and one-line description on
 the form come from two comment lines at the top of the file, and from nothing
 else:
 
@@ -184,7 +186,36 @@ started later finds it again. Replays are served by the hub itself.
 `--doctor` names a command that prints JSON rows
 `{"name", "ok", "detail", "required"}` (an array, or one object per line;
 `required` defaults to true). The hub runs it and shows the rows as a
-checklist on a **setup** tab. Without `--doctor` there is no such tab.
+checklist on a **setup** tab.
+
+**Signing in to an engine.** The setup tab also lists the engines that run on
+an account their own program signs in to (Claude Code for `engine:
+claude_agent`, Codex for `engine: codex`), each as signed in, not signed in or
+not installed, with a Sign in or Sign out button. This works where the hub has
+no terminal and no browser of its own, such as in a container: the hub runs
+the engine's own login command (`claude auth login`, `codex login`), the page
+shows the link that command printed and, for a device-code sign-in, the code
+to type there, and a code the provider hands back is pasted into the page and
+passed to the command. Codex can also be given an API key this way. The tab
+is shown when there is a doctor command or at least one engine program on
+`PATH`; an engine whose program is missing is listed without controls.
+
+What that involves, plainly. The login is stored by the engine's own program
+wherever it keeps it (a file under the home directory in a container, the
+system keychain on a Mac), with the hub's privileges; the hub never reads or
+stores the credential. The command lines are fixed in hylo
+(`hylo/web/logins.py`): a request names an engine and a way to sign in by id
+and supplies nothing else but the pasted code or key, which is checked (plain
+characters, no spaces), written once to the login command's input, and not
+logged, returned or kept. The page is told only what the hub extracts from
+the command's output: a link, which must be `https`, on that engine's list of
+sign-in hosts (`claude.ai`, `platform.claude.com`; `auth.openai.com`) and
+free of credentials, and the device code. The output itself is not relayed or
+written anywhere. One sign-in at a time per engine; it is stopped, with
+everything it started, when it completes, is cancelled, takes more than five
+minutes, or the hub closes. Agents on provider API keys (`engine: orchestral`)
+are not part of this: they use the keys in hylo's `.env`
+(`hylo config set`).
 
 The security rules are the single-session server's, with one token for the
 hub: loopback by default, the token in a header on every API call (proxied
