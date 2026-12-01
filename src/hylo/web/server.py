@@ -76,6 +76,9 @@ class WebServer:
     """Serves one session. ``provider(at)`` returns the view to read:
     the live session (``at`` ignored) or a replay at that instant."""
 
+    # The request handler; the hub (``hylo.web.hub``) serves its own.
+    handler_class: type[BaseHTTPRequestHandler]
+
     def __init__(
         self,
         provider: ViewProvider,
@@ -88,7 +91,7 @@ class WebServer:
         self.provider = provider
         self.token = token or secrets.token_urlsafe(24)
         self.live = live
-        self._httpd = _bind(host, port, self)
+        self._httpd = _bind(host, port, self, self.handler_class)
         self.host, self.port = self._httpd.server_address[:2]
         self._thread: threading.Thread | None = None
 
@@ -116,11 +119,13 @@ class WebServer:
         self._httpd.server_close()
 
 
-def _bind(host: str, port: int, app: WebServer) -> ThreadingHTTPServer:
+def _bind(
+    host: str, port: int, app: WebServer, handler_class: type[BaseHTTPRequestHandler]
+) -> ThreadingHTTPServer:
     """Bind ``port``, or the next free one (up to +20) — a second
     session shouldn't fail just because the first holds the default.
     ``port=0`` asks the OS."""
-    handler = type("Handler", (_Handler,), {"app": app})
+    handler = type("Handler", (handler_class,), {"app": app})
     last_err: OSError | None = None
     candidates = [0] if port == 0 else range(port, port + 21)
     for p in candidates:
@@ -142,10 +147,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ----- plumbing -----
 
-    def _send(self, status: int, body: bytes, ctype: str, *, cache: bool = False) -> None:
+    def _send(
+        self, status: int, body: bytes, ctype: str, *, cache: bool = False,
+        extra: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "max-age=60" if cache else "no-store")
         for k, v in _SECURITY_HEADERS.items():
             self.send_header(k, v)
@@ -192,25 +202,24 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
         q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        return self._api_get(self.app.provider, url.path, q)
+
+    def _api_get(self, provider: ViewProvider, path: str, q: dict[str, str]) -> None:
+        """Answer one session's ``GET /api/...`` from ``provider``. The
+        caller has checked the Host header and the token."""
         try:
             at = float(q["at"]) if q.get("at") else None
-            view = self.app.provider(at)
-            if url.path == "/api/files/raw":
+            view = provider(at)
+            if path == "/api/files/raw":
                 data, ctype = view.files_raw(q.get("addr", ""), q.get("path"))
                 return self._send(HTTPStatus.OK, data, ctype)
-            if url.path == "/api/export":
+            if path == "/api/export":
                 filename, data = view.export_archive()
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "application/gzip")
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-                self.send_header("Cache-Control", "no-store")
-                for k, v in _SECURITY_HEADERS.items():
-                    self.send_header(k, v)
-                self.end_headers()
-                self.wfile.write(data)
-                return None
-            return self._json(self._get(view, url.path, q))
+                return self._send(
+                    HTTPStatus.OK, data, "application/gzip",
+                    extra={"Content-Disposition": f'attachment; filename="{filename}"'},
+                )
+            return self._json(self._get(view, path, q))
         except ValueError as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:  # surface, don't kill the UI
@@ -264,19 +273,37 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header")
         if not self._authed():
             return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
-        if not self.app.live:
-            return self._error(HTTPStatus.FORBIDDEN, "replayed sessions are read-only")
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > _MAX_BODY:
-            return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
+        return self._api_post(self.app.provider, self.app.live, urlparse(self.path).path)
+
+    def _read_json(self) -> dict[str, Any] | None:
+        """The request's JSON object, or ``None`` after answering with
+        the error."""
         try:
-            data = json.loads(self.rfile.read(length) or b"{}")
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._error(HTTPStatus.BAD_REQUEST, "bad Content-Length")
+            return None
+        if length > _MAX_BODY:
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
+            return None
+        try:
+            data = json.loads(self.rfile.read(max(0, length)) or b"{}")
             if not isinstance(data, dict):
                 raise ValueError("body must be a JSON object")
         except ValueError as exc:
-            return self._error(HTTPStatus.BAD_REQUEST, f"bad JSON: {exc}")
-        view = self.app.provider(None)
-        path = urlparse(self.path).path
+            self._error(HTTPStatus.BAD_REQUEST, f"bad JSON: {exc}")
+            return None
+        return data
+
+    def _api_post(self, provider: ViewProvider, live: bool, path: str) -> None:
+        """Answer one session's ``POST /api/...``. The caller has
+        checked the Host header and the token."""
+        if not live:
+            return self._error(HTTPStatus.FORBIDDEN, "replayed sessions are read-only")
+        data = self._read_json()
+        if data is None:
+            return None
+        view = provider(None)
         try:
             if path == "/api/send":
                 body = data.get("body")
@@ -313,3 +340,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         ctype = _CONTENT_TYPES.get(target.suffix, "application/octet-stream")
         self._send(HTTPStatus.OK, target.read_bytes(), ctype)
+
+
+WebServer.handler_class = _Handler
