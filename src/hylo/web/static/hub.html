@@ -54,8 +54,10 @@
         <details id="advanced" class="more adv">
           <summary>Advanced</summary>
           <div class="adv-grid">
-            <label for="adv-model">Root model</label>
+            <div class="adv-head">Model</div>
+            <label for="adv-model">Root agent</label>
             <input id="adv-model" type="text" data-adv="model" spellcheck="false" autocomplete="off">
+            <div class="adv-head">hylo</div>
             <label for="adv-workers">Workers at once</label>
             <input id="adv-workers" type="number" min="0" max="64" step="1" data-adv="max_workers">
             <label for="adv-depth">Delegation depth</label>
