@@ -66,6 +66,7 @@
     const solid = { fill: "currentColor" };
     const paths = {
       mail: [["rect", { x: 1.75, y: 3.25, width: 12.5, height: 9.5, rx: 1.6 }], ["path", { d: "M2.5 4.5 8 8.75 13.5 4.5" }]],
+      clip: [["path", { d: "M12.6 7.4 7.7 12.3a3 3 0 0 1-4.2-4.2l5.3-5.3a2 2 0 0 1 2.8 2.8L6.4 10.8a1 1 0 0 1-1.4-1.4l4.5-4.5" }]],
       play: [["path", { d: "M4.9 3.2v9.6L12.1 8z", ...solid }]],
       pause: [["rect", { x: 4, y: 3, width: 2.6, height: 10, rx: 0.7, ...solid, stroke: "none" }], ["rect", { x: 9.4, y: 3, width: 2.6, height: 10, rx: 0.7, ...solid, stroke: "none" }]],
       start: [["path", { d: "M3.75 3.5v9" }], ["path", { d: "M12.5 3.7v8.6L6.2 8z", ...solid }]],
@@ -507,6 +508,18 @@
     }
     return res.blob();
   }
+  /** One file to the agent's inbox/: the body is the file itself. */
+  async function upload(addr, file) {
+    const q = new URLSearchParams({ addr, name: file.name });
+    const res = await fetch(`${BASE}/api/attach?${q}`, {
+      method: "POST",
+      headers: { "X-Hylo-Token": S.token, "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
+    if (!res.ok || data.ok === false) throw new Error(`${file.name}: ${data.error || res.statusText}`);
+    return data;
+  }
   async function post(path, body) {
     const res = await fetch(`${BASE}/api/${path}`, {
       method: "POST",
@@ -634,12 +647,117 @@
     const paths = [...all];
     return paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(q + "/"))).sort((a, b) => b.length - a.length);
   }
-  /** Open a path from a message (relative to the root's workspace) in the files view. */
+  /** Open a path from a message (relative to the root's workspace) in
+   *  the document panel, beside the chat. */
   function openPath(path) {
     if (!S.snap?.tree) return;
-    S.filePath = path;
-    S.fileWs = S.snap.tree.addr;
-    setView("files");
+    Viewer.open(S.snap.tree.addr, path);
+  }
+
+  // ---------- documents in the chat ----------
+  /** A file path in a reply, a tool call or a result becomes a link
+   *  that opens the file in the document panel. Paths are relative to
+   *  the agent's workspace; an absolute one counts when it lies inside
+   *  a workspace of this session, and no other does. */
+  const DOC_EXT = "pdf|png|jpe?g|gif|webp|svg|bmp|md|markdown|txt|log|csv|tsv|json|jsonl|ya?ml|toml|tex|bib|py|ipynb|html?|xml|sh|dat|out";
+  const DOC_BARE = /\.(pdf|png|jpe?g|gif|webp|svg|csv|ipynb)$/i;      // a bare name links only when it is plainly a document
+  const DOC_PATH = new RegExp(`^(?:[\\w.+@()-]+/)*[\\w.+@()-]+\\.(?:${DOC_EXT})$`, "i");
+  const DOC_IN_TEXT = new RegExp(`(?<![\\w/.~@$}-])((?:\\$\\{[A-Z_]+\\})?/?(?:[\\w.+@-]+/)+[\\w.+@-]+\\.(?:${DOC_EXT})|[\\w.+@-]+\\.pdf)(?![\\w/-])`, "gi");
+  function docPath(text) {
+    let t = String(text || "").trim().replace(/^["'`]|["'`]$/g, "");
+    if (!t || t.length > 300 || /\s/.test(t) || t.includes("://")) return null;
+    // hylo's own layout, <store>/sandboxes/<agent>/..., wherever the
+    // store was when the run was recorded (an export writes ${STORE}).
+    const boxed = /(?:^|\/)sandboxes\/([^/]+)\/(.+)$/.exec(t);
+    if (boxed && S.agents.has(boxed[1])) t = boxed[2];
+    else if (t.startsWith("/")) {
+      const root = (S.topRoots || []).find((r) => t.startsWith(r + "/"));
+      if (!root) return null;
+      t = t.slice(root.length + 1);
+    }
+    t = t.replace(/^(\.\/)+/, "");
+    if (t.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
+    if (!DOC_PATH.test(t)) return null;
+    return t.includes("/") || DOC_BARE.test(t) ? t : null;
+  }
+  function asDocLink(el, path) {
+    el.classList.add("doclink");
+    el.dataset.doc = path;
+    el.tabIndex = 0;
+    el.setAttribute("role", "link");
+    if (!el.title) el.title = `Open ${path}`;
+  }
+  function markDocs(root) {
+    if (!(root instanceof Element) || root.closest(".doclink, .katex, #doc")) return;
+    for (const el of root.querySelectorAll("code, .code-title, .md-rel")) {
+      if (el.classList.contains("doclink") || el.children.length || el.closest("pre, .doclink")) continue;
+      const path = docPath(el.classList.contains("md-rel") ? el.title : el.textContent);
+      if (path) asDocLink(el, path);
+    }
+    for (const box of root.matches(".resp, .prose") ? [root] : root.querySelectorAll(".resp, .prose")) {
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.parentElement.closest("code, pre, a, .doclink, .katex, .codeblock") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      const texts = [];
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.includes(".")) texts.push(walker.currentNode);
+      for (const node of texts) {
+        const text = node.nodeValue;
+        const parts = [];
+        let last = 0;
+        for (const m of text.matchAll(DOC_IN_TEXT)) {
+          const path = docPath(m[1]);
+          if (!path) continue;
+          if (m.index > last) parts.push(text.slice(last, m.index));
+          const span = h("span", { text: m[1] });
+          asDocLink(span, path);
+          parts.push(span);
+          last = m.index + m[1].length;
+        }
+        if (!parts.length) continue;
+        if (last < text.length) parts.push(text.slice(last));
+        node.replaceWith(...parts);
+      }
+    }
+  }
+  /** Mark links in everything a chat shows, as it is added. */
+  function watchDocs(el) {
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) if (n instanceof Element) markDocs(n);
+    }).observe(el, { childList: true, subtree: true });
+  }
+  function docFromEvent(e) {
+    const link = e.target instanceof Element ? e.target.closest(".doclink") : null;
+    if (!link) return false;
+    const chat = link.closest(".chat");
+    const col = chat && S.columns.find((c) => c.el === chat);
+    const addr = link.dataset.addr || col?.addr || S.snap?.tree?.addr;
+    if (!addr) return false;
+    e.preventDefault(); e.stopPropagation();
+    Viewer.open(addr, link.dataset.doc);
+    return true;
+  }
+  const HEADER = "Attached files, in your working directory:";
+  /** A user message and the files attached to it (the server writes
+   *  them as a list at the end of the text; see hylo/web/attach.py). */
+  function splitAttachments(text) {
+    const at = text.lastIndexOf(HEADER + "\n");
+    if (at < 0 || (at > 0 && text[at - 1] !== "\n")) return { text, files: [] };
+    const files = [];
+    for (const line of text.slice(at + HEADER.length + 1).split("\n")) {
+      const m = /^- (inbox\/[^/\n]+) \((\d+) bytes\)$/.exec(line);
+      if (!m) return { text, files: [] };
+      files.push({ path: m[1], size: Number(m[2]) });
+    }
+    return files.length ? { text: text.slice(0, at).trimEnd(), files } : { text, files: [] };
+  }
+  const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  function fileChip(path, size, { onRemove = null } = {}) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const chip = h("span", { class: "chip" }, icon("clip", 12), h("span", { class: "chip-name", text: name }),
+      size != null ? h("span", { class: "chip-size", text: bytes(size) }) : null);
+    if (onRemove) chip.append(h("button", { type: "button", class: "chip-x", text: "✕", title: `Remove ${name}`, "aria-label": `Remove ${name}`, onclick: onRemove }));
+    else asDocLink(chip, path);
+    return chip;
   }
 
   // ---------- activity feed ----------
@@ -833,9 +951,12 @@
           this.response(ev.text || "", [], ev.ts);
           return;
         case "tool": this.toolResult(ev); return;
-        case "user_input":
-          this.block(h("div", { class: "userblk", text: ev.text || "" }), ev.ts);
+        case "user_input": {
+          const msg = splitAttachments(ev.text || "");
+          this.block(h("div", { class: "userblk" }, msg.text,
+            msg.files.length ? h("div", { class: "chips" }, msg.files.map((f) => fileChip(f.path, f.size))) : null), ev.ts);
           return;
+        }
         case "system_prompt":
           this.block(h("details", { class: "sysprompt" },
             h("summary", { text: `system prompt${ev.label ? " · " + ev.label : ""}` }),
@@ -981,8 +1102,27 @@
       this.body = h("div", { class: "chat-body" });
       this.permBox = h("div");
       this.textarea = h("textarea", { rows: 1, placeholder: "message this agent…  (enter to send · shift+enter newline)" });
-      this.inputBox = h("div", { class: "chat-input pane" }, this.textarea,
-        h("div", { class: "hint" }, h("span", { text: "" }), h("span", { text: "esc to leave" })));
+      // Files to go with the next message: written to the agent's
+      // inbox/ when it is sent, and named in what the agent receives.
+      this.files = [];
+      this.fileInput = h("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
+      this.fileInput.addEventListener("change", () => { this.addFiles(this.fileInput.files); this.fileInput.value = ""; });
+      this.chips = h("div", { class: "chips pending", hidden: true });
+      this.attachBtn = h("button", { type: "button", class: "attach-btn", title: "Attach files (or drop them here)", "aria-label": "Attach files",
+        onclick: () => this.fileInput.click() }, icon("clip", 14));
+      this.inputBox = h("div", { class: "chat-input pane" }, this.chips,
+        h("div", { class: "chat-input-row" }, this.attachBtn, this.textarea), this.fileInput,
+        h("div", { class: "hint" }, h("span", { class: "send-status", text: "" }), h("span", { text: "esc to leave" })));
+      const dragging = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+      this.inputBox.addEventListener("dragover", (e) => { if (S.live && dragging(e)) { e.preventDefault(); this.inputBox.classList.add("drop"); } });
+      this.inputBox.addEventListener("dragleave", (e) => { if (!this.inputBox.contains(e.relatedTarget)) this.inputBox.classList.remove("drop"); });
+      this.inputBox.addEventListener("drop", (e) => {
+        this.inputBox.classList.remove("drop");
+        if (!S.live || !dragging(e)) return;
+        e.preventDefault();
+        this.addFiles(e.dataTransfer.files);
+      });
+      watchDocs(this.body);
       this.el.append(this.title, this.head, this.inspector, this.body, this.permBox, this.inputBox);
       this.el.addEventListener("mousedown", (e) => {
         const i = S.columns.indexOf(this);
@@ -1242,12 +1382,46 @@
             : h("pre", { text: JSON.stringify(r.args, null, 2) }))));
       if (this.nearBottom()) this.scrollEnd();
     }
+    addFiles(list) {
+      const limit = S.meta?.attach?.max_file;
+      for (const file of list || []) {
+        if (limit && file.size > limit) { toast(`${file.name} is larger than ${bytes(limit)}`, { err: true }); continue; }
+        this.files.push(file);
+      }
+      this.paintFiles();
+    }
+    paintFiles() {
+      this.chips.hidden = !this.files.length;
+      fill(this.chips, this.files.map((f) => fileChip(f.name, f.size, { onRemove: () => { this.files = this.files.filter((x) => x !== f); this.paintFiles(); } })));
+    }
     async send() {
+      if (this.sending) return;
       const text = this.textarea.value.trim();
-      if (!text) return;
-      this.textarea.value = "";
-      this.textarea.style.height = "auto";
-      try { await post("send", { addr: this.addr, body: text }); } catch { this.textarea.value = text; return; }
+      const files = this.files;
+      if (!text && !files.length) return;
+      const status = this.inputBox.querySelector(".send-status");
+      this.sending = true;
+      try {
+        // Each file goes up on its own, straight from disk; then the
+        // message names where they landed.
+        const paths = [];
+        for (const [i, file] of files.entries()) {
+          status.textContent = `uploading ${file.name} (${i + 1} of ${files.length})…`;
+          paths.push((await upload(this.addr, file)).path);
+        }
+        this.textarea.value = "";
+        this.textarea.style.height = "auto";
+        this.files = [];
+        this.paintFiles();
+        try { await post("send", paths.length ? { addr: this.addr, body: text, attachments: paths } : { addr: this.addr, body: text }); }
+        catch { this.textarea.value = text; return; }
+      } catch (e) {
+        toast(`attach: ${e.message || e}`, { err: true });
+        return;
+      } finally {
+        this.sending = false;
+        status.textContent = "";
+      }
       this.poll();
     }
     async terminate() {
@@ -1587,6 +1761,14 @@
   }
 
   // ---------- files (files.js) ----------
+  const Viewer = window.HyloViewer({
+    h, fill, api, apiBlob, renderMarkdown,
+    isLive: () => S.live,
+    openInFiles: (addr, path) => { S.filePath = path; S.fileWs = addr; setView("files"); },
+  });
+  document.addEventListener("click", (e) => { docFromEvent(e); }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.classList.contains("doclink")) docFromEvent(e); }, true);
+
   const Files = window.HyloFiles({
     h, fill, api, apiBlob, renderMarkdown,
     isLive: () => S.live,
@@ -2063,7 +2245,7 @@
         case "Enter": e.preventDefault(); openChat(S.selected, { focus: true }); break;
         case "s": splitColumn(); break;
         case "?": $("#help").hidden = !$("#help").hidden; break;
-        case "Escape": $("#help").hidden = true; $("#run").hidden = true; Player.closeSpeed?.(); break;
+        case "Escape": $("#help").hidden = true; $("#run").hidden = true; Player.closeSpeed?.(); Viewer.close(); break;
         case "r": $("#run").hidden ? RunRecord.open() : ($("#run").hidden = true); break;
       }
       if (!S.live) {

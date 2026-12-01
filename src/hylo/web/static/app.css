@@ -1068,3 +1068,46 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .hub-link:hover { color: var(--green); }
 .ext-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ext-body { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px; }
+
+/* ---------- the document panel, beside the chat ---------- */
+#main.with-doc > .view { width: calc(100% - var(--doc-w, min(54%, 980px)) - 12px); }
+#doc {
+  position: absolute; top: 14px; right: 10px; bottom: 10px; width: var(--doc-w, min(54%, 980px));
+  display: flex; flex-direction: column; z-index: 4; padding: 12px 10px 10px;
+}
+#doc-head { display: flex; align-items: center; gap: 10px; padding: 0 2px 8px; min-width: 0; }
+.doc-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.doc-name b, .doc-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-name span { font-size: 11px; }
+.doc-tools { display: flex; gap: 6px; flex: none; align-items: center; }
+#doc-reload.changed { border-color: var(--amber); color: var(--amber); }
+#doc-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.doc-pdf { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--faint); border-radius: 6px; background: #fff; }
+.doc-image { flex: 1; display: flex; align-items: flex-start; justify-content: center; }
+.doc-image img { max-width: 100%; height: auto; }
+.doc-text { padding: 2px 4px; }
+.doc-cut { padding: 8px 2px; }
+.doclink { cursor: pointer; color: var(--green-mid); text-decoration: underline dotted; text-underline-offset: 2px; }
+.doclink:hover, .doclink:focus-visible { color: var(--green); }
+@media (max-width: 900px) {
+  #main.with-doc > .view { width: 100%; }
+  #doc { left: 4px; width: auto; }
+}
+
+/* ---------- files attached to a message ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
+.chips.pending { margin: 0 0 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  border: 1px solid var(--faint); border-radius: 999px; padding: 1px 10px; font-size: 12px; background: var(--bg);
+}
+.chip.doclink { text-decoration: none; color: var(--fg); }
+.chip.doclink:hover, .chip.doclink:focus-visible { border-color: var(--green); color: var(--green); }
+.chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-size { color: var(--dim); flex: none; }
+.chip-x { border: none; padding: 0 2px; color: var(--dim); font-size: 11px; }
+.chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
+.chat-input-row textarea { flex: 1; min-width: 0; }
+.attach-btn { flex: none; border: none; padding: 2px 4px; color: var(--dim); display: inline-flex; }
+.attach-btn:hover { color: var(--green); }
+.chat-input.drop { border-color: var(--green); background: var(--green-soft); }
