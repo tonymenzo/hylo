@@ -61,7 +61,7 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .axis-desc { color: var(--dim); font-size: calc(12 * var(--u)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: calc(26 * var(--u)); height: calc(26 * var(--u)); }
 .curation-desc { display: flex; gap: calc(18 * var(--u)); align-items: center; }
 /* The words give way, never the toggle: a long description is cut with an ellipsis inside the box. */
-.curation-desc > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.curation-desc > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }   /* WebKit rounds the text's width down and would cut a line that fits */
 .curation-desc > #narrow-row { flex: none; }
 #new-wrap { margin-bottom: calc(22 * var(--u)); }
 #new-wrap .axis-foot { min-height: calc(18 * var(--u)); }
