@@ -116,5 +116,13 @@
       }
     ]
   },
+  "harness": {
+    "offer": [
+      "claude_agent",
+      "codex",
+      "orchestral"
+    ],
+    "default": "signed-in"
+  },
   "hook": "hook.py"
 }

@@ -31,6 +31,10 @@ An extension is a directory holding ``manifest.json``:
         ]
       },
       "toolkits": ["lab", "notes"],       the only toolkits the tool picker offers
+      "harness": {                        which engines the form offers
+        "offer": ["claude_agent", "codex"],   in this order; others are hidden
+        "default": "signed-in"            or an engine id
+      },
       "bundle_groups": {                  headings in the tool picker
         "<toolkit>": [{"label": "Lookup", "bundles": ["search", "fetch"]}]
       },
@@ -99,6 +103,7 @@ PANEL_PLACES = ("home", "session")
 
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+_ENGINE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")   # toolkit or bundle
 MAX_AXES = 4
 MAX_OPTIONS = 8
@@ -126,6 +131,8 @@ class Extension:
     preset_axes: dict[str, Any] | None = None
     bundle_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     toolkits: list[str] = field(default_factory=list)
+    # {"offer": [engine ids] | None, "default": engine id | "signed-in" | None}
+    harness: dict[str, Any] | None = None
     hook: Hook | None = None
 
     @property
@@ -274,7 +281,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -379,9 +386,38 @@ def load_extension(directory: Path | str) -> Extension:
         ):
             raise ExtensionError(f"{where}: toolkits must be a list of distinct toolkit names")
         ext.toolkits = list(kits)
+    if data.get("harness") is not None:
+        ext.harness = _harness(data["harness"], f"{where}: harness")
     if data.get("hook") is not None:
         ext.hook = _load_hook(root, ext_id, data["hook"], where)
     return ext
+
+
+SIGNED_IN = "signed-in"
+
+
+def _harness(raw: Any, where: str) -> dict[str, Any]:
+    """Which engines the form's Harness row offers, in what order, and
+    which one it starts on. Ids are plain names; whether hylo can run
+    each one here is known only when the hub runs (a CLI may not be
+    installed), so an id is not checked against a list at this point."""
+    data = _keys(raw, {"offer", "default"}, where)
+    offer = data.get("offer")
+    if offer is not None:
+        if (
+            not isinstance(offer, list) or not 1 <= len(offer) <= 16
+            or not all(isinstance(e, str) and _ENGINE.match(e) for e in offer) or len(set(offer)) != len(offer)
+        ):
+            raise ExtensionError(f"{where}: offer must be a list of distinct engine ids")
+    default = data.get("default")
+    if default is not None:
+        if not isinstance(default, str) or not (default == SIGNED_IN or _ENGINE.match(default)):
+            raise ExtensionError(f"{where}: default must be an engine id or \"{SIGNED_IN}\"")
+        if offer is not None and default != SIGNED_IN and default not in offer:
+            raise ExtensionError(f"{where}: default {default!r} is not among the engines offered")
+    if offer is None and default is None:
+        raise ExtensionError(f"{where}: give offer, default or both")
+    return {"offer": list(offer) if offer is not None else None, "default": default}
 
 
 def _preset_axes(raw: Any, where: str) -> dict[str, Any]:

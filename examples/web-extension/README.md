@@ -35,6 +35,7 @@ web-extension/
 | `fields[]` | `{name, label, type, options, default, required, help}`: `type` is `text`, `textarea`, `number`, `checkbox` or `select` |
 | `preset_axes` | `{axes, presets}`: choose a preset by a few named choices (below) |
 | `bundle_groups` | `{toolkit: [{label, bundles}]}`: headings for a toolkit's bundles in the tool picker (below) |
+| `harness` | `{offer, default}`: which engines the form's Harness row shows, and which it starts on (below) |
 | `hook` | a `.py` file in the extension directory defining `build_config` |
 
 Only `id` is required. An unknown key, a file outside the extension directory,
@@ -86,6 +87,34 @@ each with a switch for the whole group; bundles in no group come under
 does not have are ignored, so a manifest can describe a toolkit that is not
 installed everywhere. (`example-toolkit` is a stand-in: put a toolkit of yours
 there.)
+
+## Harness
+
+```json
+"harness": {
+  "offer": ["claude_agent", "codex", "orchestral"],
+  "default": "signed-in"
+}
+```
+
+Without this block the form's Harness row shows the engines with a sign-in
+that are installed plus the preset's own engine, and starts on the preset's.
+With it:
+
+- `offer` lists the engines to show, in that order; any other is hidden, the
+  preset's own included. The ids are hylo's engine names (`claude_agent`,
+  `codex`, `orchestral`).
+- `default` is the engine the row starts on: an id from `offer`, or
+  `"signed-in"` for the first offered engine the user is signed in to (the
+  first offered one when none is). It is also what a session gets when a
+  request names no engine.
+
+This is for presets that all say one engine (`engine: orchestral`, say) in a
+product where people usually sign in to another: the form then starts where
+they are signed in. An id hylo cannot run on the machine (its program is not
+installed, or the name is not an engine) is left out with a note in the hub's
+log; it is not an error, since the same manifest serves machines with and
+without each program. Only one extension may declare the block.
 
 ## Panels
 

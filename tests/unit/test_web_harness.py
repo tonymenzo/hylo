@@ -134,7 +134,7 @@ def test_the_presets_own_engine_is_offered_when_it_is_another(env):
     assert api["label"] == "API keys" and api["login"] is False and api["signed_in"] is None
     assert [m["id"] for m in api["models"]] == ["default/api-model-small", "strong/api-model-large"]
     out = _req(env.web, "GET", "/hub/api/models?preset=custom.yaml")[1]
-    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": []}
+    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": [], "more": False}
     assert out["default"] == "scripted-none"
 
 
@@ -353,3 +353,180 @@ def test_preset_values_are_reported_for_placeholders(env):
         "engine": "codex", "model": None, "workers_default": "codex/gx-mini", "workers_allow": ["codex/gx-mini", "codex/gx-main"],
         "child_model": "gx-mini", "reasoning_effort": "low", "web_search": "cached",
     }
+
+
+# ---------- an extension says which harnesses to offer ----------
+
+
+def _policy_env(tmp_path, policy, **kw):
+    ext = load_extension(_make_ext(tmp_path / "ext", {"id": "brand", "harness": policy}))
+    (tmp_path / "e").mkdir()
+    return Env(tmp_path / "e", extensions=[ext], **kw)
+
+
+def test_harness_block_manifest_validation(tmp_path):
+    from hylo.web.ext import ExtensionError
+
+    def load(i, harness):
+        return load_extension(_make_ext(tmp_path / f"h{i}", {"id": "brand", "harness": harness}))
+
+    assert load(0, {"offer": ["claude_agent", "codex"], "default": "signed-in"}).harness == {"offer": ["claude_agent", "codex"], "default": "signed-in"}
+    assert load(1, {"default": "codex"}).harness == {"offer": None, "default": "codex"}
+    assert load(2, {"offer": ["orchestral", "not-installed-here"]}).harness == {"offer": ["orchestral", "not-installed-here"], "default": None}
+    assert load_extension(_make_ext(tmp_path / "h3", {"id": "plain"})).harness is None
+    bad = [
+        {}, [], "codex", {"offer": []}, {"offer": "codex"}, {"offer": ["codex", "codex"]}, {"offer": ["Codex"]}, {"offer": ["../codex"]},
+        {"offer": ["codex; id"]}, {"offer": [7]}, {"offer": ["a"] * 17}, {"offer": ["codex"], "default": "claude_agent"},     # not among those offered
+        {"default": "Signed In"}, {"default": 7}, {"default": ""}, {"default": "/bin/sh"},
+        {"offer": ["codex"], "program": "/bin/sh"}, {"offer": ["codex"], "labels": {"codex": "X"}},
+    ]
+    for i, harness in enumerate(bad, start=10):
+        with pytest.raises(ExtensionError):
+            load(i, harness)
+
+
+def test_an_extension_orders_and_limits_the_engines_offered(tmp_path):
+    env = _policy_env(tmp_path, {"offer": ["codex", "orchestral", "claude_agent"]})
+    try:
+        out = _req(env.web, "GET", "/hub/api/models?preset=claude.yaml")[1]
+        assert [e["id"] for e in out["engines"]] == ["codex", "orchestral", "claude_agent"]      # its order; API keys though the preset is Claude
+        assert out["default"] == "claude_agent"                                                # no default given: the preset's, as before
+        assert env.start("claude", harness={"engine": "orchestral", "model": "default/api-model-small"})[0] == 200
+    finally:
+        env.close()
+
+
+def test_engines_not_offered_are_hidden_and_refused(tmp_path):
+    env = _policy_env(tmp_path, {"offer": ["claude_agent", "codex"], "default": "signed-in"})
+    try:
+        out = _req(env.web, "GET", "/hub/api/models?preset=api.yaml")[1]
+        assert [e["id"] for e in out["engines"]] == ["claude_agent", "codex"]      # the preset's own orchestral is not shown
+        status, err = env.start("api", harness={"engine": "orchestral"})
+        assert status == 400 and err["error"].startswith("harness:")
+    finally:
+        env.close()
+
+
+def test_default_signed_in_picks_the_first_offered_engine_that_is(tmp_path):
+    """The case it is for: presets say orchestral, and the form should
+    start on an engine the user is signed in to."""
+    env = _policy_env(tmp_path, {"offer": ["claude_agent", "codex", "orchestral"], "default": "signed-in"})
+    try:
+        default = lambda: _req(env.web, "GET", "/hub/api/models?preset=api.yaml")[1]["default"]  # noqa: E731
+        assert default() == "claude_agent"                 # nobody signed in: the first offered
+        env.sign_in("codex")
+        assert default() == "codex"
+        env.sign_in("claude")
+        assert default() == "claude_agent"
+        # The server applies the same rule to a request that names no engine.
+        for harness in (None, {}, {"workers": {"default": "claude/haiku"}}):
+            status, cfg = env.start("api", harness=harness)
+            assert status == 200 and cfg["root"]["engine"] == "claude_agent", harness
+        # The preset's model was for its own engine and does not follow.
+        status, cfg = env.start("claude", harness=None)
+        assert cfg["root"]["engine"] == "claude_agent" and cfg["root"]["model"] == "sonnet"      # same engine: kept
+        (env.tmp / "state" / "claude.in").unlink()
+        env.hub.logins._status.clear()
+        status, cfg = env.start("claude", harness=None)
+        assert cfg["root"]["engine"] == "codex" and cfg["root"]["model"] is None
+        # A named engine still wins over the default.
+        assert env.start("api", harness={"engine": "orchestral"})[1]["root"]["engine"] == "orchestral"
+    finally:
+        env.close()
+
+
+def test_a_named_default_and_ids_hylo_cannot_run_here(tmp_path, caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="hylo.web.hub")
+    env = _policy_env(tmp_path, {"offer": ["warp-drive", "codex", "claude_agent"], "default": "codex"}, engines=("claude",))
+    try:
+        out = _req(env.web, "GET", "/hub/api/models?preset=api.yaml")[1]
+        # Codex's program is not installed and "warp-drive" is nothing hylo knows: both left out, with a note.
+        assert [e["id"] for e in out["engines"]] == ["claude_agent"]
+        assert out["default"] == "claude_agent"             # the named default cannot run: first signed-in, else first
+        notes = [r.getMessage() for r in caplog.records]
+        assert any("'warp-drive'" in n and "left out" in n for n in notes) and any("'codex'" in n for n in notes)
+        assert any("default 'codex' cannot run here" in n for n in notes)
+        before = len(caplog.records)
+        _req(env.web, "GET", "/hub/api/models?preset=api.yaml")
+        assert len(caplog.records) == before                # said once, not on every form load
+        assert env.start("api", harness=None)[1]["root"]["engine"] == "claude_agent"
+    finally:
+        env.close()
+
+
+def test_only_one_extension_decides_the_harnesses(tmp_path):
+    from hylo.web.ext import ExtensionError
+
+    a = load_extension(_make_ext(tmp_path / "a", {"id": "a", "harness": {"default": "signed-in"}}))
+    b = load_extension(_make_ext(tmp_path / "b", {"id": "b", "harness": {"default": "codex"}}))
+    with pytest.raises(ExtensionError, match="only one"):
+        Hub(store_dir=tmp_path, sessions=FakeSessions(), work_dir=tmp_path / "w", extensions=[a, b],
+            logins=EngineLogins(path=str(tmp_path / "none")))
+
+
+def test_a_hooks_own_setting_wins_over_the_forms(tmp_path):
+    """The form's Advanced sets Codex's web search; an extension's hook
+    may set it too (for every engine it knows). The hook runs last."""
+    hook = (
+        "def build_config(config, fields, context):\n"
+        "    config.setdefault('codex', {})['web_search'] = 'live'\n"
+        "    config['codex'].setdefault('reasoning_effort', 'low')\n"
+        "    return config\n"
+    )
+    ext = load_extension(_make_ext(tmp_path / "ext", {"id": "ws", "hook": "hook.py"}, hook=hook))
+    (tmp_path / "e").mkdir()
+    env = Env(tmp_path / "e", extensions=[ext])
+    try:
+        status, cfg = env.start("codex", harness={"engine": "codex", "codex": {"web_search": "disabled", "reasoning_effort": "high"}})
+        assert status == 200 and cfg["codex"]["web_search"] == "live"            # the hook's
+        assert cfg["codex"]["reasoning_effort"] == "high"                        # the form's, where the hook leaves it
+        status, cfg = env.start("codex")                                         # the hook alone
+        assert status == 200 and cfg["codex"]["web_search"] == "live" and cfg["codex"]["reasoning_effort"] == "low"
+        status, cfg = env.start("claude", harness={"engine": "claude_agent"})    # another engine: still a valid config
+        assert status == 200 and cfg["codex"]["web_search"] == "live"
+    finally:
+        env.close()
+
+
+# ---------- a gateway is asked only when its engine is the one chosen ----------
+
+
+def test_a_gateways_model_list_is_fetched_only_for_its_engine(tmp_path):
+    asked = []
+
+    def source(engine, llms):
+        if engine == "orchestral":
+            discovering = any(cfg.get("discover") for cfg in llms.values())
+            asked.append(discovering)
+            found = [_entry("gw/found-by-discovery", "orchestral")] if discovering else []
+            return [_entry(f"{n}/{c['model']}", "orchestral") for n, c in llms.items() if c.get("model")] + found
+        return catalogue(engine, llms)
+
+    logins = EngineLogins(path=str(tmp_path / "none"))
+    harness = Harness(logins, model_source=source, policy={"offer": ["orchestral", "scripted-none"], "default": "scripted-none"})
+    config = {
+        "llms": {"gw": {"provider": "openai_compatible", "base_url": "http://gateway.invalid/v1", "model": "gw-main", "discover": True}},
+        "root": {"role_prompt": "r", "engine": "scripted-none"},
+    }
+    out = harness.options(config)                                    # the form loads on another engine
+    api = next(e for e in out["engines"] if e["id"] == "orchestral")
+    assert asked == [False] and api["more"] is True and [m["id"] for m in api["models"]] == ["gw/gw-main"]
+    out = harness.options(config, "orchestral")                      # the Harness row is switched to it
+    api = next(e for e in out["engines"] if e["id"] == "orchestral")
+    assert asked == [False, True] and api["more"] is False and [m["id"] for m in api["models"]] == ["gw/gw-main", "gw/found-by-discovery"]
+    assert harness.options(config, "../nope")["default"] == "scripted-none"          # an unknown engine is just the default
+    # Applying: asked when the root runs on it, or a choice names one of its models; not otherwise.
+    del asked[:]
+    harness._cache.clear()
+    harness.apply({**config, "root": dict(config["root"])}, {"engine": "scripted-none"})
+    assert asked == [False]
+    harness._cache.clear()
+    cfg = {**config, "root": dict(config["root"])}
+    harness.apply(cfg, {"engine": "orchestral", "model": "gw/found-by-discovery"})
+    assert asked[-1] is True and cfg["root"]["model"] == "gw/found-by-discovery" and cfg["root"]["llm"] == "gw"
+    harness._cache.clear()
+    cfg = {**config, "root": dict(config["root"])}
+    harness.apply(cfg, {"engine": "scripted-none", "workers": {"allow": ["gw/found-by-discovery"]}})
+    assert asked[-1] is True and cfg["models"]["allow"] == ["gw/found-by-discovery"]
