@@ -256,6 +256,7 @@ class EngineLogins:
         self._lock = threading.Lock()
         self._attempts: dict[str, _Attempt] = {}
         self._status: dict[str, tuple[float, tuple[bool, str]]] = {}
+        self._checking: set[str] = set()
         self._closed = False
         _OPEN.add(self)
 
@@ -270,12 +271,8 @@ class EngineLogins:
             raise LoginError("No such engine.")
         return adapter
 
-    def _signed_in(self, adapter: Adapter, program: str, *, fresh: bool = False) -> tuple[bool, str]:
-        now = time.monotonic()
-        with self._lock:
-            hit = self._status.get(adapter.engine)
-        if hit and not fresh and now - hit[0] < STATUS_CACHE_S:
-            return hit[1]
+    def _check(self, adapter: Adapter, program: str) -> tuple[bool, str]:
+        """Run the engine's status command and record what it says."""
         try:
             done = subprocess.run(
                 [program, *adapter.status_args], stdin=subprocess.DEVNULL, capture_output=True,
@@ -289,10 +286,61 @@ class EngineLogins:
         except (OSError, subprocess.SubprocessError):
             result = (False, "")
         with self._lock:
-            self._status[adapter.engine] = (now, result)
+            self._status[adapter.engine] = (time.monotonic(), result)
         return result
 
-    def engine(self, engine: Any, *, fresh: bool = False) -> dict[str, Any]:
+    def _signed_in(self, adapter: Adapter, program: str, *, fresh: bool = False) -> tuple[bool, str]:
+        """The state, waiting for the status command when it is not
+        known or no longer fresh."""
+        with self._lock:
+            hit = self._status.get(adapter.engine)
+        if hit and not fresh and time.monotonic() - hit[0] < STATUS_CACHE_S:
+            return hit[1]
+        return self._check(adapter, program)
+
+    def _known(self, adapter: Adapter, program: str) -> tuple[bool, str] | None:
+        """The state as last seen, without waiting; ``None`` when it has
+        not been seen yet. A check is started in the background when
+        there is none or it is no longer fresh, one at a time per engine."""
+        with self._lock:
+            hit = self._status.get(adapter.engine)
+            fresh = hit is not None and time.monotonic() - hit[0] < STATUS_CACHE_S
+            start = not fresh and adapter.engine not in self._checking and not self._closed
+            if start:
+                self._checking.add(adapter.engine)
+        if start:
+            def work() -> None:
+                try:
+                    self._check(adapter, program)
+                finally:
+                    with self._lock:
+                        self._checking.discard(adapter.engine)
+            threading.Thread(target=work, name=f"hylo-status-{adapter.engine}", daemon=True).start()
+        return hit[1] if hit else None
+
+    def recent(self, engine: Any, *, max_age_s: float) -> dict[str, Any]:
+        """One engine's row for a caller that needs an answer: the state
+        as last seen when that was within ``max_age_s`` (a fresher one is
+        fetched in the background), else the status command is waited
+        for. A sign-in or sign-out made through the hub forgets the old
+        state, so the next answer is always the new one."""
+        adapter = self._adapter(engine)
+        with self._lock:
+            hit = self._status.get(adapter.engine)
+        if hit is not None and time.monotonic() - hit[0] <= max_age_s:
+            return self.engine(engine, wait=False)
+        return self.engine(engine, fresh=True)
+
+    def warm(self) -> None:
+        """Start a status check for every installed engine."""
+        for adapter in self._adapters.values():
+            program = self._program(adapter)
+            if program is not None:
+                self._known(adapter, program)
+
+    def engine(self, engine: Any, *, fresh: bool = False, wait: bool = True) -> dict[str, Any]:
+        """One engine's row. With ``wait`` false nothing is waited for:
+        a state not seen yet is reported as ``checking``."""
         adapter = self._adapter(engine)
         program = self._program(adapter)
         row: dict[str, Any] = {
@@ -301,6 +349,7 @@ class EngineLogins:
             "installed": program is not None,
             "signed_in": False,
             "how": "",
+            "checking": False,
             "methods": [{"id": m.id, "label": m.label} for m in adapter.methods],
             "attempt": None,
         }
@@ -311,14 +360,22 @@ class EngineLogins:
         if attempt is not None:
             row["attempt"] = attempt.public()
         if attempt is None or attempt.state in TERMINAL:
-            row["signed_in"], row["how"] = self._signed_in(adapter, program, fresh=fresh)
+            if wait:
+                row["signed_in"], row["how"] = self._signed_in(adapter, program, fresh=fresh)
+            else:
+                known = self._known(adapter, program)
+                if known is None:
+                    row["checking"] = True
+                else:
+                    row["signed_in"], row["how"] = known
         return row
 
     def any_installed(self) -> bool:
         return any(self._program(a) is not None for a in self._adapters.values())
 
-    def listing(self) -> dict[str, Any]:
-        rows = [self.engine(name) for name in self._adapters]
+    def listing(self, *, wait: bool = False) -> dict[str, Any]:
+        """Every engine's row, at once: what is known now."""
+        rows = [self.engine(name, wait=wait) for name in self._adapters]
         return {"ok": True, "engines": rows, "any_installed": any(r["installed"] for r in rows)}
 
     # ----- an attempt -----
