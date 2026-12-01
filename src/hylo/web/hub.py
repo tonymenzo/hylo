@@ -30,6 +30,14 @@ under a prefix on the hub's port:
   POST /hub/api/engines/logout     {engine}
   POST /hub/api/sessions           {preset, task, fields, harness, advanced, curation} -> start one
   POST /hub/api/sessions/stop      {name}
+  GET  /hub/api/sessions/removal?name=   what deleting it takes and leaves
+  POST /hub/api/sessions/rename    {name, to}     a stopped session
+  POST /hub/api/sessions/delete    {name}         a stopped session, to the trash
+  POST /hub/api/records/rename     {id, to}
+  POST /hub/api/records/delete     {id}           to the records' trash
+  GET  /hub/api/trash              what was deleted and can be put back
+  POST /hub/api/trash/restore      {where, id}
+  POST /hub/api/trash/purge        {where, id} | {all: true}   for good
 
 How sessions are hosted. A live session is a detached ``hylo web``
 daemon (the one ``hylo web <config> --detach`` starts) bound to
@@ -86,6 +94,7 @@ from hylo.daemon import (
     pid_path_for,
     stop_daemon,
 )
+from hylo import housekeeping
 from hylo.persistence import JOURNAL_FILENAME
 from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
@@ -947,6 +956,102 @@ class Hub:
             self.sessions.start(name, config_path)
         return {"ok": True, "name": name, "url": f"/s/{name}/", "curation": curated}
 
+    # ----- renaming and removing (hylo.housekeeping) -----
+
+    def _stopped(self, name: Any) -> str:
+        """``name``, a stored session of this hub that is not running."""
+        if not isinstance(name, str) or not SESSION_NAME.match(name):
+            raise HubError("bad session name")
+        if name in self._running() or name in self.sessions.running():
+            raise HubError(f"{name} is running; stop it first")
+        housekeeping.session_dir(self.store_dir, name)
+        return name
+
+    def _forget(self, name: str) -> None:
+        """Drop what the hub keeps about a session's folder."""
+        from hylo.web import trace
+
+        sdir = self.store_dir / "sessions" / name
+        with self._lock:
+            self._replays.pop(name, None)
+            self._live_cache.pop(name, None)
+            for key in [k for k in self._journal_cache if Path(k).name == name]:
+                self._journal_cache.pop(key, None)
+            for key in [k for k in self._owned if k[0] == name]:
+                self._owned.pop(key, None)
+        for path in {sdir, sdir.resolve() if sdir.exists() else sdir}:
+            trace.forget(path)
+
+    def session_removal(self, name: Any) -> dict[str, Any]:
+        """What deleting ``name`` would take and leave, for the page to
+        say before the user confirms."""
+        if not isinstance(name, str) or not SESSION_NAME.match(name):
+            raise HubError("bad session name")
+        plan = housekeeping.session_files(self.store_dir, name)
+        running = name in self._running() or name in self.sessions.running()
+        return {"ok": True, **plan, "running": running}
+
+    def rename_session(self, name: Any, to: Any) -> dict[str, Any]:
+        with self._start_lock:
+            name = self._stopped(name)
+            if isinstance(to, str) and to in self.sessions.running():
+                raise HubError(f"there is a session named {to} already")
+            housekeeping.rename_session(self.store_dir, name, to)
+            self._forget(name)
+            self._forget(to)
+        return {"ok": True, "name": to, "url": f"/s/{to}/"}
+
+    def delete_session(self, name: Any) -> dict[str, Any]:
+        with self._start_lock:
+            name = self._stopped(name)
+            row = housekeeping.trash_session(self.store_dir, name)
+            self._forget(name)
+        return {"ok": True, "name": name, "trash": row}
+
+    def _record_rel(self, record_id: Any) -> str:
+        if self.records_dir is None or not isinstance(record_id, str) or not RECORD_ID.match(record_id):
+            raise HubError("no such record")
+        row = next((r for r in self._record_rows() if r["id"] == record_id), None)
+        if row is None:
+            raise HubError("no such record")
+        return row["path"]
+
+    def _forget_record(self, record_id: str) -> None:
+        with self._record_lock:
+            self._records.pop(record_id, None)
+            shutil.rmtree(self.work_dir / "records" / record_id, ignore_errors=True)
+
+    def rename_record(self, record_id: Any, to: Any) -> dict[str, Any]:
+        rel = self._record_rel(record_id)
+        new_rel = housekeeping.rename_record(self.records_dir, rel, to)
+        self._forget_record(record_id)
+        new_id = hashlib.sha256(new_rel.encode()).hexdigest()[:16]
+        return {"ok": True, "id": new_id, "path": new_rel, "url": f"/r/{new_id}/"}
+
+    def delete_record(self, record_id: Any) -> dict[str, Any]:
+        rel = self._record_rel(record_id)
+        row = housekeeping.trash_record(self.records_dir, rel)
+        self._forget_record(record_id)
+        return {"ok": True, "path": rel, "trash": row}
+
+    def trash(self) -> dict[str, Any]:
+        return {"ok": True, "entries": housekeeping.list_trash(self.store_dir, self.records_dir)}
+
+    def restore(self, where: Any, entry_id: Any) -> dict[str, Any]:
+        with self._start_lock:
+            row = next((r for r in housekeeping.list_trash(self.store_dir, self.records_dir)
+                        if r["id"] == entry_id and r["where"] == where), None)
+            if row and row["kind"] == "session" and row["name"] in self.sessions.running():
+                raise HubError(f"a session named {row['name']} is running now")
+            out = housekeeping.restore(self.store_dir, self.records_dir, where, entry_id)
+        return {"ok": True, **out}
+
+    def purge(self, where: Any, entry_id: Any, everything: bool = False) -> dict[str, Any]:
+        if everything:
+            return {"ok": True, "removed": housekeeping.empty_trash(self.store_dir, self.records_dir)}
+        housekeeping.purge(self.store_dir, self.records_dir, where, entry_id)
+        return {"ok": True, "removed": 1}
+
     def stop_session(self, name: Any) -> dict[str, Any]:
         if not isinstance(name, str) or not SESSION_NAME.match(name):
             raise HubError("bad session name")
@@ -996,6 +1101,9 @@ class Hub:
             rows.append({
                 "id": hashlib.sha256(rel.encode()).hexdigest()[:16],
                 "path": rel,
+                # What a rename edits: the file's own name, less an archive's suffix.
+                "name": next((path.name[: -len(s)] for s in ARCHIVE_SUFFIXES if path.name.endswith(s)), path.name)
+                if not is_dir else path.name,
                 "kind": "folder" if is_dir else "archive",
                 "modified": st.st_mtime,
                 "size": None if is_dir else st.st_size,
@@ -1357,6 +1465,10 @@ class _HubHandler(_Handler):
                 return self._json(hub.info())
             if route == "sessions":
                 return self._json(hub.list_sessions())
+            if route == "sessions/removal":
+                return self._json(hub.session_removal(q.get("name", "")))
+            if route == "trash":
+                return self._json(hub.trash())
             if route == "presets":
                 return self._json(hub.list_presets())
             if route == "records":
@@ -1368,7 +1480,7 @@ class _HubHandler(_Handler):
             if route == "models":
                 return self._json(hub.models(q.get("preset", ""), q.get("engine")))
             return self._error(HTTPStatus.NOT_FOUND, "not found")
-        except (HubError, CurationError) as exc:
+        except (HubError, CurationError, housekeeping.HousekeepingError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
@@ -1416,13 +1528,25 @@ class _HubHandler(_Handler):
                     return self._json({"ok": False, "exists": True, "error": str(exc)}, HTTPStatus.CONFLICT)
             if route == "sessions/stop":
                 return self._json(hub.stop_session(data.get("name")))
+            if route == "sessions/rename":
+                return self._json(hub.rename_session(data.get("name"), data.get("to")))
+            if route == "sessions/delete":
+                return self._json(hub.delete_session(data.get("name")))
+            if route == "records/rename":
+                return self._json(hub.rename_record(data.get("id"), data.get("to")))
+            if route == "records/delete":
+                return self._json(hub.delete_record(data.get("id")))
+            if route == "trash/restore":
+                return self._json(hub.restore(data.get("where"), data.get("id")))
+            if route == "trash/purge":
+                return self._json(hub.purge(data.get("where"), data.get("id"), data.get("all") is True))
             if route == "doctor":
                 # The body is read and dropped: the command is the hub's.
                 return self._json(hub.doctor_result(refresh=True))
             if route.startswith("engines/"):
                 return self._engines_post(route[len("engines/"):], data)
             return self._error(HTTPStatus.NOT_FOUND, "not found")
-        except (HubError, CurationError) as exc:
+        except (HubError, CurationError, housekeeping.HousekeepingError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")

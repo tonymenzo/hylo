@@ -30,7 +30,7 @@
     }
     return el;
   }
-  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter((k) => k != null && k !== false));
 
   // ---------- API ----------
   /** JSON from /hub/api/<path>; throws on an error status. With
@@ -93,6 +93,235 @@
     return items.length > 4 ? `${items.slice(0, 4).join(", ")} and ${items.length - 4} more` : items.join(", ");
   }
 
+  // ---------- a row's own actions: rename, delete ----------
+  /** Each row of the sessions and records lists ends in one small
+   *  button that is always there; it opens a menu with Rename and
+   *  Delete. Nothing in the list appears, disappears or moves: the
+   *  menu and a rename's message float over the page, the name is
+   *  edited in its own cell, and a delete is confirmed in a dialog.
+   *  While any of these is open the lists are not redrawn. */
+  const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  const NAME_RULE = "1 to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit";
+  const Rows = { hold: 0, menu: null };
+  function closeMenu(refocus = true) {
+    const m = Rows.menu;
+    if (!m) return;
+    Rows.menu = null; Rows.hold--;
+    m.el.remove(); m.btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("mousedown", m.away, true);
+    window.removeEventListener("resize", m.close); window.removeEventListener("scroll", m.close, true);
+    if (refocus) m.btn.focus();
+  }
+  /** items: [{text, run, off}] where off is why it cannot be chosen now. */
+  function openMenu(btn, items) {
+    if (Rows.menu) { const same = Rows.menu.btn === btn; closeMenu(same); if (same) return; }
+    const why = [...new Set(items.map((i) => i.off).filter(Boolean))];
+    const el = h("div", { class: "row-menu", role: "menu", "aria-label": btn.getAttribute("aria-label") },
+      items.map((i) => {
+        const b = h("button", { type: "button", role: "menuitem", text: i.text, class: i.danger ? "danger" : null, "aria-disabled": i.off ? "true" : null });
+        b.addEventListener("click", () => { if (i.off) return; closeMenu(false); i.run(); });
+        return b;
+      }),
+      why.length ? h("p", { class: "row-menu-note", text: why.join(" ") }) : null);
+    document.body.append(el);
+    const r = btn.getBoundingClientRect(), box = el.getBoundingClientRect();
+    const top = r.bottom + 4 + box.height > window.innerHeight ? Math.max(4, r.top - 4 - box.height) : r.bottom + 4;
+    el.style.top = `${top}px`;
+    el.style.left = `${Math.max(4, Math.min(r.right - box.width, window.innerWidth - box.width - 4))}px`;
+    const buttons = [...el.querySelectorAll("button")];
+    el.addEventListener("keydown", (e) => {
+      const i = buttons.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); buttons[(i + 1) % buttons.length].focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); buttons[(i - 1 + buttons.length) % buttons.length].focus(); }
+      else if (e.key === "Home") { e.preventDefault(); buttons[0].focus(); }
+      else if (e.key === "End") { e.preventDefault(); buttons[buttons.length - 1].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); }
+      else if (e.key === "Tab") { closeMenu(); }
+    });
+    const m = { el, btn, away: (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMenu(false); }, close: () => closeMenu(false) };
+    document.addEventListener("mousedown", m.away, true);
+    window.addEventListener("resize", m.close); window.addEventListener("scroll", m.close, true);
+    Rows.menu = m; Rows.hold++;
+    btn.setAttribute("aria-expanded", "true");
+    buttons[0].focus();
+  }
+  function moreButton(what, key, items) {
+    const btn = h("button", { class: "more-btn", type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-label": `Rename or delete ${what}`, title: "Rename or delete" }, h("span", { class: "more-dots", "aria-hidden": "true" }));
+    btn.dataset.key = key;
+    btn.addEventListener("click", () => openMenu(btn, items()));
+    btn.addEventListener("keydown", (e) => { if (e.key === "ArrowDown" && !Rows.menu) { e.preventDefault(); openMenu(btn, items()); } });
+    return btn;
+  }
+  /** Edit a name where it stands: an input laid over the cell (the
+   *  cell keeps its size), Enter to save, Escape or leaving to give up.
+   *  save(name) rejects with what to tell the user, shown under the input. */
+  function renameInline(cell, current, what, save, after) {
+    if (cell.querySelector(".rename-input")) return;
+    const input = h("input", { class: "rename-input", type: "text", value: current, spellcheck: "false", autocomplete: "off",
+      maxlength: "64", "aria-label": `New name for ${what}`, title: `Enter saves, Escape cancels. ${NAME_RULE}.` });
+    const note = h("div", { class: "rename-note", role: "alert", hidden: true });
+    cell.classList.add("renaming");
+    cell.append(input);
+    document.body.append(note);     // over the page, so a list that scrolls sideways does not cut it off
+    Rows.hold++;
+    let done = false, saving = false;
+    const finish = (refocus) => {
+      if (done) return;
+      done = true; Rows.hold--;
+      input.remove(); note.remove(); cell.classList.remove("renaming");
+      after(refocus);
+    };
+    const say = (text) => {
+      note.textContent = text; note.hidden = false; input.setAttribute("aria-invalid", "true");
+      const r = input.getBoundingClientRect();
+      note.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - note.offsetWidth - 4))}px`;
+      note.style.top = `${r.bottom + 4}px`;
+    };
+    input.addEventListener("input", () => { note.hidden = true; input.removeAttribute("aria-invalid"); });
+    input.addEventListener("keydown", async (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") { e.preventDefault(); finish(true); return; }
+      if (e.key !== "Enter" || saving) return;
+      e.preventDefault();
+      const name = input.value.trim();
+      if (name === current) { finish(true); return; }
+      if (!NAME_RE.test(name)) { say(`A name is ${NAME_RULE}.`); return; }
+      saving = true; input.readOnly = true;
+      try { await save(name); finish(true); }
+      catch (err) { saving = false; input.readOnly = false; say(String(err.message || err)); input.focus(); }
+    });
+    input.addEventListener("blur", () => { if (!saving) setTimeout(() => { if (document.activeElement !== input) finish(false); }, 0); });
+    input.focus(); input.select();
+  }
+  /** A dialog over the page. render(close) returns its content; Escape
+   *  and a click outside close it; the focus stays inside and goes back
+   *  to where it was. */
+  const Dialog = {
+    last: null,
+    open(render) {
+      const box = $("#dialog");
+      if (box.hidden) { this.last = document.activeElement; Rows.hold++; }
+      const card = h("div", { class: "overlay-card pane dialog-card", role: "dialog", "aria-modal": "true" });
+      fill(card, render(() => this.close()));
+      const title = card.querySelector(".pane-title");
+      if (title) { title.id = "dialog-title"; card.setAttribute("aria-labelledby", "dialog-title"); }
+      fill(box, card);
+      box.hidden = false;
+      (card.querySelector("[data-first]") || card.querySelector("button"))?.focus();
+    },
+    close() {
+      const box = $("#dialog");
+      if (box.hidden) return;
+      box.hidden = true; fill(box); Rows.hold--;
+      const last = this.last;
+      this.last = null;
+      // The lists were held still while it was open: draw them as they are now.
+      const key = last?.dataset?.key;
+      Promise.all([refreshSessions(), S.view === "records" ? loadRecords() : null]).then(() => {
+        if (last && last.isConnected) last.focus();
+        else if (key) focusKey($("#hub-main"), key);
+      });
+    },
+    wire() {
+      const box = $("#dialog");
+      box.addEventListener("mousedown", (e) => { if (e.target === box) this.close(); });
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); this.close(); return; }
+        if (e.key !== "Tab") return;
+        const f = [...box.querySelectorAll("button:not([disabled]), a[href], input")];
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
+    },
+  };
+  /** Ask before something that cannot be taken back by the same click. */
+  function confirmDialog({ title, lines, action, onYes, back = null }) {
+    Dialog.open((close) => {
+      const yes = h("button", { type: "button", class: "danger", text: action });
+      yes.addEventListener("click", async () => {
+        yes.disabled = true;
+        try { await onYes(); (back || close)(); }
+        catch (e) { yes.disabled = false; toast(String(e.message || e), true); }
+      });
+      const no = h("button", { type: "button", text: "Cancel", "data-first": true, onclick: () => (back || close)() });
+      return [h("h2", { class: "pane-title", text: title }), lines.map((l) => (l instanceof Node ? l : h("p", { text: l }))),
+        h("div", { class: "dialog-acts" }, no, yes)];
+    });
+  }
+  const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+  function focusKey(box, key) {
+    for (const el of box.querySelectorAll("[data-key]")) if (el.dataset.key === key) { el.focus(); return; }
+  }
+
+  async function deleteSession(name) {
+    let plan;
+    try { plan = await call(`sessions/removal?name=${encodeURIComponent(name)}`); }
+    catch (e) { toast(`delete ${name}: ${e.message || e}`, true); return; }
+    const lines = [
+      `The conversation: its journal and its agents' logs${plan.sandboxes.length ? `, and the working files of ${plural(plan.sandboxes.length, "agent")} kept in the store` : ""} (${plural(plan.files, "file")}, ${size(plan.bytes)}).`,
+    ];
+    if (plan.outside.length) {
+      lines.push(h("p", null, "Left where they are, since they are outside the store: the agents' working files in ",
+        plan.outside.slice(0, 4).flatMap((p, i) => [i ? ", " : "", h("code", { text: p })]),
+        plan.outside.length > 4 ? ` and ${plan.outside.length - 4} more folders` : "", "."));
+    }
+    lines.push("It goes to the trash, and can be put back from there until the trash is emptied.");
+    confirmDialog({
+      title: `Delete ${name}?`, lines, action: "Delete",
+      onYes: async () => { await call("sessions/delete", { method: "POST", body: { name } }); toast(`${name} is in the trash.`); Trash.count(); },
+    });
+  }
+
+  // ---------- the trash ----------
+  const Trash = {
+    async count() {
+      let data;
+      try { data = await call("trash"); } catch { return null; }
+      for (const el of document.querySelectorAll(".trash-count")) el.textContent = String(data.entries.length);
+      return data.entries;
+    },
+    async open() {
+      const entries = (await this.count()) || [];
+      const again = () => this.open();
+      Dialog.open((close) => {
+        const row = (e) => {
+          const what = e.kind === "record" ? (e.path || e.name) : e.name;
+          const put = h("button", { type: "button", class: "small-btn", text: "put back", "aria-label": `Put ${what} back`, onclick: async () => {
+            try { await call("trash/restore", { method: "POST", body: { where: e.where, id: e.id } }); toast(`${what} is back.`); refreshSessions(); if (S.info.records) loadRecords(); }
+            catch (err) { toast(String(err.message || err), true); }
+            again();
+          } });
+          put.disabled = !e.kind;
+          const gone = h("button", { type: "button", class: "small-btn stop", text: "delete for good", "aria-label": `Delete ${what} for good`, onclick: () => confirmDialog({
+            title: `Delete ${what} for good?`, lines: [`${e.kind === "record" ? "This record" : "This session"} (${plural(e.files ?? 0, "file")}, ${size(e.bytes)}) is removed from the disk. This cannot be undone.`],
+            action: "Delete for good", back: again,
+            onYes: () => call("trash/purge", { method: "POST", body: { where: e.where, id: e.id } }),
+          }) });
+          return h("tr", null,
+            h("td", { class: "wide", text: e.kind || "?" }), h("td", { class: "name", text: what }),
+            h("td", { class: "wide when", text: when(e.deleted_at) }), h("td", { class: "num", text: size(e.bytes) }),
+            h("td", { class: "acts" }, put, gone));
+        };
+        const empty = h("button", { type: "button", class: "stop", text: "Empty the trash…", onclick: () => confirmDialog({
+          title: "Empty the trash?", lines: [`${plural(entries.length, "item")} ${entries.length === 1 ? "is" : "are"} removed from the disk. This cannot be undone.`],
+          action: "Empty the trash", back: again,
+          onYes: () => call("trash/purge", { method: "POST", body: { all: true } }),
+        }) });
+        empty.disabled = !entries.length;
+        return [h("h2", { class: "pane-title", text: "trash" }),
+          entries.length
+            ? h("div", { class: "trash-list" }, h("table", { class: "hub-table" },
+                h("thead", null, h("tr", null, h("th", { class: "wide", text: "kind" }), h("th", { text: "name" }), h("th", { class: "wide", text: "deleted" }), h("th", { class: "num", text: "size" }), h("th"))),
+                h("tbody", null, entries.map(row))))
+            : h("div", { class: "empty", text: "The trash is empty." }),
+          h("div", { class: "dialog-acts" }, empty, h("button", { type: "button", text: "Close", "data-first": true, onclick: close }))];
+      });
+    },
+  };
+
   // ---------- sessions ----------
   const stopping = new Set();   // sessions whose stop button was pressed once
   async function refreshSessions() {
@@ -100,6 +329,7 @@
     try { data = await call("sessions"); } catch { return; }
     S.sessions = data.sessions;
     paintConn();
+    if (Rows.hold > 0) return;     // a menu, a rename or a dialog is open: the list stays as it is
     const box = $("#sessions");
     if (!data.sessions.length) {
       return fill(box, h("div", { class: "empty", text: S.info.presets ? "No sessions yet. Start one from “new session”." : "No sessions yet." }));
@@ -113,15 +343,26 @@
         onclick: (e) => stopSession(s.name, e.currentTarget),
       }) : null;
       if (stop) stop.dataset.key = `stop:${s.name}`;
+      const nameCell = h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : h("span", { text: s.name }));
+      // A running session's folder and address are in use: it is stopped first.
+      const off = s.state === "running" ? "Stop the session first: a running one cannot be renamed or deleted."
+        : !s.stored ? "This session has no record in the store." : null;
+      const more = moreButton(`session ${s.name}`, `more:${s.name}`, () => [
+        { text: "Rename", off, run: () => renameInline(nameCell, s.name, `session ${s.name}`,
+            (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }),
+            async (refocus) => { const key = more.dataset.key; await refreshSessions(); if (refocus) focusKey($("#sessions"), key); }) },
+        { text: "Delete…", off, danger: true, run: () => deleteSession(s.name) },
+      ]);
       return h("tr", null,
         h("td", null, h("span", { class: "state" }, h("span", { class: `dot ${s.state}` }), s.state)),
-        h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : s.name),
+        nameCell,
         h("td", { class: "wide when", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
         h("td", { class: "num", text: s.agents ?? "—" }),
         h("td", { class: "num", text: money(s.cost) }),
         h("td", { class: "wide tools-cell", text: itemsText(s.toolkits, "—"), title: (s.toolkits || []).join(", ") }),
         h("td", { class: "acts" }, stop,
-          s.url ? h("a", { class: "open", href: s.url, text: s.live ? "open" : "replay" }) : h("span", { class: "dim small", text: "no web view" })));
+          s.url ? h("a", { class: "open", href: s.url, text: s.live ? "open" : "replay" }) : h("span", { class: "dim small", text: "no web view" }),
+          more));
     };
     fill(box, h("table", { class: "hub-table" },
       h("thead", null, h("tr", null,
@@ -522,17 +763,34 @@
   async function loadRecords() {
     let data;
     try { data = await call("records"); } catch { return; }
+    if (Rows.hold > 0) return;
     const box = $("#records");
     if (!data.records.length) return fill(box, h("div", { class: "empty", text: "The records directory holds no export." }));
-    fill(box, h("table", { class: "hub-table" },
-      h("thead", null, h("tr", null, h("th", { text: "record" }), h("th", { class: "wide", text: "kind" }),
-        h("th", { class: "wide", text: "modified" }), h("th", { class: "num", text: "size" }), h("th"))),
-      h("tbody", null, data.records.map((r) => h("tr", null,
-        h("td", { class: "name" }, h("a", { class: "hub-link", href: r.url, text: r.path })),
+    const row = (r) => {
+      const nameCell = h("td", { class: "name" }, h("a", { class: "hub-link", href: r.url, text: r.path }));
+      const more = moreButton(`record ${r.path}`, `more:${r.id}`, () => [
+        { text: "Rename", run: () => renameInline(nameCell, r.name, `record ${r.path}`,
+            (to) => call("records/rename", { method: "POST", body: { id: r.id, to } }).then((out) => { more.dataset.key = `more:${out.id}`; }),
+            async (refocus) => { const key = more.dataset.key; await loadRecords(); if (refocus) focusKey($("#records"), key); }) },
+        { text: "Delete…", danger: true, run: () => {
+            confirmDialog({
+              title: `Delete ${r.path}?`, action: "Delete",
+              lines: [`The record ${r.kind === "folder" ? "folder" : "archive"}${r.size != null ? ` (${size(r.size)})` : ""}. The session it was exported from is not touched.`,
+                "It goes to the trash, and can be put back from there until the trash is emptied."],
+              onYes: async () => { await call("records/delete", { method: "POST", body: { id: r.id } }); toast(`${r.path} is in the trash.`); Trash.count(); },
+            });
+          } },
+      ]);
+      return h("tr", null, nameCell,
         h("td", { class: "wide", text: r.kind }),
         h("td", { class: "wide when", text: when(r.modified) }),
         h("td", { class: "num", text: size(r.size) }),
-        h("td", { class: "acts" }, h("a", { class: "open", href: r.url, text: "replay" })))))));
+        h("td", { class: "acts" }, h("a", { class: "open", href: r.url, text: "replay" }), more));
+    };
+    fill(box, h("table", { class: "hub-table" },
+      h("thead", null, h("tr", null, h("th", { text: "record" }), h("th", { class: "wide", text: "kind" }),
+        h("th", { class: "wide", text: "modified" }), h("th", { class: "num", text: "size" }), h("th"))),
+      h("tbody", null, data.records.map(row))));
   }
 
   // ---------- setup ----------
@@ -761,6 +1019,9 @@
     for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
       for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
     });
+    Dialog.wire();
+    for (const b of document.querySelectorAll(".trash-open")) b.addEventListener("click", () => Trash.open());
+    Trash.count();
     $("#doctor-run").addEventListener("click", () => loadDoctor(true));
     if (S.info.doctor) loadDoctor();
     if (S.info.presets) loadCatalog();

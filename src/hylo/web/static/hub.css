@@ -258,3 +258,43 @@ dl.kv dd, #hub-version { font-size: 11px; }
 
 /* A table wider than a narrow screen scrolls in its own pane, not the page. */
 #sessions, #records { overflow-x: auto; }
+
+/* ---------- a row's own actions: rename, delete; the trash ---------- */
+/* One small button ends each row and is always there; what it opens floats
+   over the page, so nothing in a list appears, disappears or moves. */
+.more-btn { width: calc(26 * var(--u)); height: calc(20 * var(--u)); padding: 0; vertical-align: middle; border-color: transparent; display: inline-flex; align-items: center; justify-content: center; }
+.hub-table tr:hover .more-btn, .more-btn:focus-visible, .more-btn[aria-expanded="true"] { border-color: var(--faint); }
+.more-btn:hover { border-color: var(--green); }
+.more-dots { width: 3px; height: 3px; border-radius: 50%; background: currentColor; box-shadow: -6px 0 0 currentColor, 6px 0 0 currentColor; }
+.row-menu {
+  position: fixed; z-index: 30; min-width: calc(150 * var(--u)); max-width: calc(280 * var(--u)); padding: calc(4 * var(--u));
+  background: var(--bg-2); border: 1px solid var(--border-quiet); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+  display: flex; flex-direction: column; gap: calc(2 * var(--u)); font: var(--fs-ui)/1.45 var(--ui);
+}
+.row-menu button { border: none; text-align: left; padding: calc(4 * var(--u)) calc(10 * var(--u)); border-radius: 5px; }
+.row-menu button:hover, .row-menu button:focus-visible { background: var(--bg-3); color: var(--fg); outline: none; }
+.row-menu button.danger:hover, .row-menu button.danger:focus-visible { color: var(--red); }
+.row-menu button[aria-disabled="true"] { color: var(--dim); cursor: default; }
+.row-menu button[aria-disabled="true"]:hover, .row-menu button[aria-disabled="true"]:focus-visible { color: var(--dim); background: none; outline: 1px dotted var(--faint); }
+.row-menu-note { margin: calc(2 * var(--u)) 0 0; padding: calc(6 * var(--u)) calc(10 * var(--u)) calc(4 * var(--u)); border-top: 1px solid var(--faint); color: var(--dim); font-size: calc(11 * var(--u)); }
+/* The name is edited where it stands: the input lies over the cell, which keeps its size. */
+.hub-table td.name { position: relative; }
+.hub-table td.renaming > :not(.rename-input) { visibility: hidden; }
+.rename-input {
+  position: absolute; left: calc(4 * var(--u)); right: calc(4 * var(--u)); top: 50%; transform: translateY(-50%);
+  height: calc(100% - 6 * var(--u)); min-width: calc(160 * var(--u)); padding: 0 calc(5 * var(--u));
+  background: var(--bg); border: 1px solid var(--green); border-radius: 5px; font: 700 var(--fs)/1 var(--mono);
+}
+.rename-input[aria-invalid="true"] { border-color: var(--red); }
+.rename-note {
+  position: fixed; z-index: 30; width: max-content; max-width: min(calc(360 * var(--u)), calc(100vw - 8px));
+  padding: calc(4 * var(--u)) calc(8 * var(--u)); background: var(--bg-2); border: 1px solid var(--red); border-radius: 5px;
+  color: var(--red); font: 400 calc(11 * var(--u))/1.4 var(--ui); white-space: normal; word-break: normal;
+}
+.pane-foot { display: flex; justify-content: flex-end; margin-top: calc(8 * var(--u)); }
+.trash-count { color: var(--dim); font-variant-numeric: tabular-nums; }
+.dialog-card { width: min(calc(640 * var(--u)), 100%); max-width: none; }
+.dialog-card p { margin: calc(8 * var(--u)) 0 0; overflow-wrap: anywhere; }
+.dialog-acts { display: flex; justify-content: flex-end; gap: calc(8 * var(--u)); margin-top: calc(16 * var(--u)); }
+.dialog-acts button.danger, button.danger:hover { border-color: var(--red); color: var(--red); }
+.trash-list { max-height: 50vh; overflow: auto; margin-top: calc(6 * var(--u)); }

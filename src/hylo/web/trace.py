@@ -168,6 +168,14 @@ def _recorded(session_dir: Path) -> bytes | None:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def forget(session_dir: Path) -> None:
+    """Drop what is kept for a session folder (it was renamed or removed)."""
+    prefix = f"{Path(session_dir)}|"
+    with _lock:
+        for key in [k for k in _caches if k.startswith(prefix)]:
+            _caches.pop(key, None)
+
+
 def build(
     session_dir: Path, *, sandbox: Path | None, live: bool, files: bool = True, rev: str | None = None
 ) -> bytes:
