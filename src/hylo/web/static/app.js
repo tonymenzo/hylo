@@ -1377,7 +1377,7 @@
       );
       this.textarea.disabled = !S.live || node?.status === "terminated";
       const model = (node || d).model;
-      this.inputBox.querySelector(".hint span").textContent = node?.status === "terminated"
+      this.inputBox.querySelector(".hint .send-status").textContent = node?.status === "terminated"
         ? "agent terminated"
         : `to ${label} · ${model ? shortModel(model) : "CLI default model"}`;
     }
