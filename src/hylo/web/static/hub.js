@@ -521,9 +521,9 @@
     else if (S.narrow) hint = `Starts with ${starts}. Can add tools from the selection: ${Picker.summary()}.`;
     else hint = `Starts with ${starts}. Can add tools from ${ceiling}.`;
     $("#curation-desc").textContent = manual
-      ? "Agents get exactly the tools selected below."
-      : S.narrow ? "Agents add tools as the work needs them, from the selection below."
-      : "Agents add tools as the work needs them.";
+      ? "Agents are limited to the tools selected below."
+      : S.narrow ? "Agents acquire tools as the work requires, from the selection below."
+      : "Agents acquire tools as the work requires.";
     $("#curation-desc").title = hint;
     $("#narrow-row").style.visibility = manual ? "hidden" : "visible";
     $("#picker").hidden = !(manual || S.narrow);

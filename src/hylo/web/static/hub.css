@@ -3,6 +3,9 @@
 /* The page scrolls as a document (the session page is a fixed frame). */
 html:has(> body.hub) { height: auto; }
 body.hub { height: auto; min-height: 100vh; overflow: visible; }
+/* The page's scrollbar keeps its space when there is nothing to scroll, so a section that
+   opens (Advanced, the tool picker) and makes the page taller does not move it sideways. */
+html:has(body.hub) { scrollbar-gutter: stable; }
 #hub { min-height: 100vh; display: flex; flex-direction: column; }
 #hub #topbar { height: var(--bar-h); flex: none; position: sticky; top: 0; z-index: 5; }
 #hub-main { flex: 1; width: 100%; max-width: calc(1100 * var(--u)); margin: 0 auto; padding: calc(22 * var(--u)) calc(14 * var(--u)) calc(30 * var(--u)); }
