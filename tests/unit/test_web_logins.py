@@ -138,9 +138,18 @@ class Env:
         status, out = self.req("POST", f"/hub/api/engines/{action}", body=body)
         return status, out.get("engine") if status == 200 else out
 
+    def engines(self):
+        """The listing once nothing in it is still being checked (the
+        route itself never waits)."""
+        for _ in range(400):
+            out = self.req("GET", "/hub/api/engines")[1]
+            if not any(r["checking"] for r in out["engines"]):
+                return out
+            time.sleep(0.02)
+        raise AssertionError("an engine's state never arrived")
+
     def engine(self, name):
-        rows = self.req("GET", "/hub/api/engines")[1]["engines"]
-        return next(r for r in rows if r["id"] == name)
+        return next(r for r in self.engines()["engines"] if r["id"] == name)
 
     def mode(self, mode):
         (self.state / "mode").write_text(mode)
@@ -211,17 +220,17 @@ def test_a_get_cannot_start_a_sign_in(env):
 
 
 def test_engines_are_listed_with_their_state(env):
-    status, out = env.req("GET", "/hub/api/engines")
-    assert status == 200 and out["any_installed"] is True
+    out = env.engines()
+    assert out["any_installed"] is True
     claude, codex = out["engines"]
     assert claude == {
-        "id": "claude_agent", "label": "Claude Code", "installed": True, "signed_in": False, "how": "",
+        "id": "claude_agent", "label": "Claude Code", "installed": True, "signed_in": False, "how": "", "checking": False,
         "methods": [{"id": "subscription", "label": "Claude subscription"}, {"id": "console", "label": "Anthropic Console (API billing)"}],
         "attempt": None,
     }
     assert codex["id"] == "codex" and codex["installed"] and not codex["signed_in"]
     assert env.hub.info()["engines"] is True
-    assert env.argv() == [["claude", "auth", "status", "--json"], ["codex", "login", "status"]]
+    assert sorted(env.argv()) == [["claude", "auth", "status", "--json"], ["codex", "login", "status"]]
     # What a status command prints beyond the state is not passed on.
     assert "someone@example.org" not in json.dumps(out)
 
@@ -490,7 +499,7 @@ def test_sign_out(env):
 def test_an_engine_whose_cli_is_not_installed_has_no_controls(tmp_path):
     env = Env(tmp_path, engines=("claude",))
     try:
-        rows = {r["id"]: r for r in env.req("GET", "/hub/api/engines")[1]["engines"]}
+        rows = {r["id"]: r for r in env.engines()["engines"]}
         assert rows["claude_agent"]["installed"] and not rows["codex"]["installed"]
         assert rows["codex"]["signed_in"] is False and rows["codex"]["attempt"] is None
         for action in ("login", "logout"):
@@ -516,7 +525,49 @@ def test_a_status_command_that_misbehaves_reads_as_signed_out(tmp_path):
     try:
         _install(tmp_path / "bin", "claude", "print('not json'); raise SystemExit(0)")
         _install(tmp_path / "bin", "codex", "import sys; print('Not logged in'); sys.exit(0)")
-        rows = env.req("GET", "/hub/api/engines")[1]["engines"]
+        rows = env.engines()["engines"]
         assert [r["signed_in"] for r in rows] == [False, False] and all(r["installed"] for r in rows)
+    finally:
+        env.close()
+
+
+# ---------- states are checked in the background ----------
+
+
+SLOW_STATUS = r'''
+import json, sys, time
+from pathlib import Path
+D = Path(__file__).resolve().parent.parent / "state"
+with (D / "argv.log").open("a") as fh:
+    fh.write(json.dumps(["claude", *sys.argv[1:]]) + "\n")
+time.sleep(0.8)
+print(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+'''
+
+
+def test_the_listing_never_waits_for_a_status_command(tmp_path):
+    env = Env(tmp_path, engines=())
+    try:
+        _install(tmp_path / "bin", "claude", SLOW_STATUS)
+        t0 = time.monotonic()
+        rows = [env.req("GET", "/hub/api/engines")[1]["engines"][0] for _ in range(5)]
+        assert time.monotonic() - t0 < 0.6, "the route waited for the status command"
+        assert all(r["checking"] and r["installed"] and not r["signed_in"] for r in rows)
+        row = env.engine("claude_agent")                     # once it is in
+        assert row["signed_in"] is True and row["checking"] is False and row["how"] == "subscription"
+        assert len(env.argv()) == 1, "one check at a time: five requests, one status command"
+    finally:
+        env.close()
+
+
+def test_warm_checks_the_engines_before_anyone_asks(tmp_path):
+    env = Env(tmp_path)
+    try:
+        assert env.argv() == []
+        env.hub.warm()
+        assert _wait(lambda: len(env.argv()) == 2)
+        assert _wait(lambda: len(env.logins._status) == 2)
+        out = env.req("GET", "/hub/api/engines")[1]          # known at the first request
+        assert not any(r["checking"] for r in out["engines"]) and len(env.argv()) == 2
     finally:
         env.close()

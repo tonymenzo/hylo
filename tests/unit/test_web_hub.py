@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -651,10 +652,23 @@ def test_an_oversized_archive_is_refused(hubenv, monkeypatch):
 # ---------- doctor ----------
 
 
+def _doctor(web, method="GET", route="/hub/api/doctor", body=None):
+    """The checks once the run under way has finished (the route itself
+    never waits)."""
+    status, out = _req(web, method, route, body=body)
+    assert status == 200
+    for _ in range(400):
+        if not out["running"]:
+            return out
+        time.sleep(0.02)
+        out = _req(web, "GET", "/hub/api/doctor")[1]
+    raise AssertionError("the doctor never finished")
+
+
 def test_doctor_rows_and_checklist(hubenv):
     web = hubenv["web"]
-    status, out = _req(web, "GET", "/hub/api/doctor")
-    assert status == 200 and out["configured"] and out["ok"] is True  # the failing row is optional
+    out = _doctor(web)
+    assert out["configured"] and out["ok"] is True  # the failing row is optional
     assert out["rows"] == [
         {"name": "engine", "ok": True, "detail": "found", "required": True},
         {"name": "extras", "ok": False, "detail": "missing", "required": False},
@@ -664,7 +678,7 @@ def test_doctor_rows_and_checklist(hubenv):
 def test_doctor_command_takes_nothing_from_the_request(hubenv):
     web, log = hubenv["web"], hubenv["doctor_log"]
     fixed = {"argv": ["--fixed"], "stdin": ""}
-    _req(web, "GET", "/hub/api/doctor")
+    _doctor(web)
     assert json.loads(log.read_text()) == fixed
     attempts = [
         ("GET", "/hub/api/doctor?argv=--evil&cmd=rm&command=id&refresh=1", None),
@@ -673,9 +687,9 @@ def test_doctor_command_takes_nothing_from_the_request(hubenv):
     ]
     for method, route, body in attempts:
         log.unlink(missing_ok=True)
-        status, out = _req(web, method, route, body=body)
-        assert status == 200 and [r["name"] for r in out["rows"]] == ["engine", "extras"]
-        if method == "POST":  # a POST runs it again; a GET inside the cache window does not
+        out = _doctor(web, method, route, body)
+        assert [r["name"] for r in out["rows"]] == ["engine", "extras"]
+        if method == "POST":  # a POST runs it again; a GET of a known result does not
             assert json.loads(log.read_text()) == fixed
         else:
             assert not log.exists()
@@ -683,6 +697,60 @@ def test_doctor_command_takes_nothing_from_the_request(hubenv):
     # No route sets or replaces the command.
     for route in ("/hub/api/doctor/argv", "/hub/api/doctor/set", "/hub/api/config"):
         assert _req(web, "POST", route, body={"argv": ["id"]})[0] == 404
+
+
+def _slow_doctor(tmp_path, seconds=0.6):
+    """A doctor that takes a while and counts its runs."""
+    script, count = tmp_path / "slow-doctor.py", tmp_path / "doctor-runs"
+    script.write_text(
+        "import json, sys, time\n"
+        f"open({str(count)!r}, 'a').write('x')\n"
+        f"time.sleep({seconds})\n"
+        "print(json.dumps([{'name': 'engine', 'ok': True, 'detail': 'found'}, {'name': 'extras', 'ok': False, 'detail': 'missing', 'required': False}]))\n"
+    )
+    return [sys.executable, str(script)], count
+
+
+def test_the_doctor_runs_in_the_background_and_routes_answer_at_once(tmp_path):
+    argv, count = _slow_doctor(tmp_path)
+    hub = Hub(store_dir=tmp_path, doctor=argv, sessions=FakeSessions(), work_dir=tmp_path / "w",
+              logins=EngineLogins(path=str(tmp_path / "none")))
+    web = HubServer(hub, port=0).start()
+    try:
+        # The hub starts the checks itself, before any page asks.
+        hub.warm()
+        t0 = time.monotonic()
+        first = _req(web, "GET", "/hub/api/doctor")[1]
+        assert time.monotonic() - t0 < 0.4, "the route waited for the doctor"
+        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None}
+        done = _doctor(web)
+        assert done["ok"] is True and done["running"] is False and [r["name"] for r in done["rows"]] == ["engine", "extras"]
+        assert count.read_text() == "x"                                  # warm plus the requests: one run
+        # "Check again" answers at once, with what was known and running: true...
+        t0 = time.monotonic()
+        again = [_req(web, "POST", "/hub/api/doctor", body={})[1] for _ in range(6)]
+        assert time.monotonic() - t0 < 0.4
+        assert all(a["running"] is True and a["rows"] == done["rows"] and a["ok"] is True for a in again)
+        # ...and six presses while one run is under way are one run, never two at once.
+        _doctor(web)
+        assert count.read_text() == "xx" and hub.doctor.runs == 2
+        # A GET of a known result starts nothing.
+        assert _req(web, "GET", "/hub/api/doctor")[1]["running"] is False and count.read_text() == "xx"
+    finally:
+        web.stop()
+        hub.close()
+
+
+def test_doctor_runs_never_overlap(tmp_path):
+    from hylo.web.hub import Doctor
+
+    argv, count = _slow_doctor(tmp_path, seconds=0.3)
+    doctor = Doctor(argv)
+    assert doctor.snapshot() == {"ok": None, "configured": True, "running": False, "ran_at": None, "rows": [], "error": None}
+    started = [doctor.start() for _ in range(10)]
+    assert started == [True] + [False] * 9
+    assert doctor.result()["ok"] is True and count.read_text() == "x"
+    assert doctor.start() is True and doctor.result()["running"] is False and count.read_text() == "xx"
 
 
 def test_doctor_failures_are_reported(tmp_path):

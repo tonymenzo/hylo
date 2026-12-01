@@ -197,6 +197,8 @@ button.primary { padding: 5px 16px; }
 .checks .req { color: var(--dim); font-size: 11px; }
 .doctor-head { padding: 4px 8px 10px; }
 .doctor-head.ok { color: var(--green); }
+.doctor-head { min-height: 1.45em; }
+.checks .pending .mark, .checks .pending .detail { color: var(--dim); }
 .doctor-head.bad { color: var(--red); }
 
 .hub-ext { min-height: 240px; }

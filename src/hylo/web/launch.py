@@ -358,6 +358,7 @@ def cmd_web_hub(
         hub.close()
         _ui.print_error(console, f"hub failed to start: {exc}")
         return 2
+    hub.warm()        # the setup checks, ready by the time the tab is opened
     url_path = hub_url_path()
     url_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(url_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

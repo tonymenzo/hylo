@@ -366,9 +366,23 @@
     if (S.preset !== id) return;
     H.data = data;
     if (!data.engines.some((e) => e.id === H.engine)) H.engine = data.default;
+    loadMore(id);
     const known = new Set(allModels().map((m) => m.id));
     if (!known.has(H.wDefault)) H.wDefault = "";
     for (const m of [...H.wAllow]) if (!known.has(m)) H.wAllow.delete(m);
+    paintHarness();
+  }
+  /** A gateway's own model list is asked for only when the Harness is
+   *  the engine that uses it: the hub says "more" until then. */
+  async function loadMore(id) {
+    const row = engineRow();
+    if (!row || !row.more) return;
+    let data;
+    try { data = await call(`models?preset=${encodeURIComponent(id)}&engine=${encodeURIComponent(row.id)}`); } catch { return; }
+    if (S.preset !== id || !H.data) return;
+    const fresh = data.engines.find((e) => e.id === row.id);
+    if (!fresh) return;
+    row.models = fresh.models; row.more = false;
     paintHarness();
   }
   function options(select, rows, value) {
@@ -385,7 +399,7 @@
       const on = e.id === H.engine;
       const btn = h("button", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", class: on ? "active" : null,
         title: e.login ? (e.signed_in ? "Signed in" : "Not signed in") : null,
-        onclick: () => { H.engine = e.id; paintHarness(); $(`#harness-engine [data-key="${e.id}"]`)?.focus(); } },
+        onclick: () => { H.engine = e.id; paintHarness(); loadMore(S.preset); $(`#harness-engine [data-key="${e.id}"]`)?.focus(); } },
         e.label, e.login && !e.signed_in ? h("span", { class: "quiet-flag", "aria-label": "not signed in", text: "○" }) : null);
       btn.dataset.key = e.id;
       return btn;
@@ -513,25 +527,32 @@
   }
 
   // ---------- setup ----------
+  /** The hub runs the checks in the background (from its start, and
+   *  on "Check again") and answers at once with what it knows. Until
+   *  the rows are known there is one quiet line; once they are, they
+   *  keep their place while a new run fills them in. */
+  let doctorTimer = null;
   function paintDoctor(d) {
-    $("#setup-flag").hidden = d.ok !== false;
+    $("#setup-flag").hidden = !(d.ok === false && !d.running);
     const box = $("#doctor");
-    const head = d.error
-      ? h("div", { class: "doctor-head bad", text: d.error })
-      : h("div", { class: `doctor-head ${d.ok ? "ok" : "bad"}`, text: d.ok ? "Everything required is in place." : "Something required is missing." });
-    const rows = d.rows.map((r) => h("li", { class: `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
-      h("span", { class: "mark", text: r.ok ? "✓" : "✗", "aria-label": r.ok ? "ok" : "not ok" }),
+    const known = d.rows.length > 0;
+    let head;
+    if (d.running || d.ok == null) head = h("div", { class: "doctor-head dim", role: "status", text: "Checking…" });
+    else if (d.error) head = h("div", { class: "doctor-head bad", text: d.error });
+    else head = h("div", { class: `doctor-head ${d.ok ? "ok" : "bad"}`, text: d.ok ? "Everything required is in place." : "Something required is missing." });
+    const rows = d.rows.map((r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
+      h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : "✗", "aria-label": d.running ? "checking" : r.ok ? "ok" : "not ok" }),
       h("span", { text: r.name }),
-      h("span", { class: "detail", text: r.detail }),
+      h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
       h("span", { class: "req", text: r.required ? "required" : "optional" })));
-    fill(box, head, h("ul", { class: "checks" }, rows));
+    fill(box, head, known ? h("ul", { class: "checks" }, rows) : null);
+    $("#doctor-run").disabled = !!d.running;
+    clearTimeout(doctorTimer);
+    if (d.running || d.ok == null) doctorTimer = setTimeout(() => loadDoctor(), 700);
   }
   async function loadDoctor(again = false) {
-    const btn = $("#doctor-run");
-    btn.disabled = true;
     try { paintDoctor(await call("doctor", again ? { method: "POST", body: {} } : {})); }
-    catch (e) { fill($("#doctor"), h("div", { class: "empty err", text: String(e.message || e) })); }
-    btn.disabled = false;
+    catch (e) { fill($("#doctor"), h("div", { class: "empty err", text: String(e.message || e) })); $("#doctor-run").disabled = false; }
   }
 
   // ---------- setup: signing in to an engine ----------
@@ -563,7 +584,9 @@
         if (el) el.replaceWith(fresh); else box.append(fresh);
       }
       clearTimeout(this.timer);
+      // Keep asking while a sign-in is under way, or a state is still being checked.
       if (rows.some((r) => this.live(r.attempt))) this.timer = setTimeout(() => this.load(), 1500);
+      else if (rows.some((r) => r.checking)) this.timer = setTimeout(() => this.load(), 500);
     },
     replace(row) { this.paint(this.rows.map((r) => (r.id === row.id ? row : r))); },
     async act(id, action, body = {}) {
@@ -584,11 +607,12 @@
       el.dataset.engine = r.id;
       let state;
       if (!r.installed) state = h("span", { class: "engine-state dim", text: "not installed" });
+      else if (r.checking && !live) state = h("span", { class: "engine-state dim", role: "status", text: "checking…" });
       else if (r.signed_in) state = h("span", { class: "engine-state ok", text: r.how ? `signed in · ${r.how}` : "signed in" });
       else if (live) state = h("span", { class: "engine-state wait", text: "signing in…" });
       else state = h("span", { class: "engine-state dim", text: "not signed in" });
       const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: r.label }), state);
-      if (r.installed && !live) {
+      if (r.installed && !live && !r.checking) {
         if (r.signed_in) {
           const sure = this.sure.has(r.id);
           head.append(h("button", { type: "button", class: `small-btn stop${sure ? " sure" : ""}`, disabled: busy, text: busy ? "signing out…" : sure ? "Really sign out?" : "Sign out",
@@ -658,7 +682,11 @@
     for (const b of document.querySelectorAll("#views button")) b.classList.toggle("active", b.dataset.view === view);
     for (const v of document.querySelectorAll(".hub-view")) v.classList.toggle("active", v.id === `view-${view}`);
     if (location.hash !== `#${view}`) history.replaceState(null, "", `${location.pathname}#${view}`);
-    if (view === "sessions") refreshSessions();
+    if (view === "sessions") {
+      refreshSessions();
+      // Coming back (from signing in on the setup tab, say): ask again who is signed in.
+      if (H.data && S.preset) { H.cache.clear(); loadHarness(); }
+    }
     if (view === "records") loadRecords();
     if (view === "setup" && S.info.engines) Engines.load();
     ExtViews.get(view)?.show();

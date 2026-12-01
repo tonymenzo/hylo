@@ -22,7 +22,7 @@ under a prefix on the hub's port:
   GET  /hub/api/loadouts           named loadouts of the toolbase project
   GET  /hub/api/loadout?name=      one loadout, as a selection
   POST /hub/api/loadouts           {name, selection, overwrite} -> save one
-  GET  /hub/api/models?preset=     engines a preset can run on, and their models
+  GET  /hub/api/models?preset=&engine=   engines a preset can run on, and their models
   GET  /hub/api/engines            engines with a sign-in, and their state
   POST /hub/api/engines/login      {engine, method} -> run its login command
   POST /hub/api/engines/code       {engine, code} -> the pasted code, to its stdin
@@ -109,7 +109,6 @@ MAX_RECORD_BYTES = 4 * 1024**3         # an archive's unpacked size
 MAX_RECORD_MEMBERS = 200_000
 LINK_SCAN_LIMIT = 200_000              # entries checked in a record folder
 DOCTOR_TIMEOUT_S = 60.0
-DOCTOR_CACHE_S = 30.0
 DOCTOR_MAX_OUTPUT = 1024 * 1024
 DOCTOR_MAX_ROWS = 200
 PROXY_TIMEOUT_S = 120.0
@@ -476,7 +475,10 @@ class ConfinedReplay(ReplayCache):
 
 class Doctor:
     """Runs the operator's check command and reads its rows. The argv
-    is fixed at construction; ``run`` takes nothing from a request."""
+    is fixed at construction; nothing here takes anything from a
+    request. A run happens on a thread of its own, one at a time:
+    ``start`` begins one (or does nothing while one is under way) and
+    ``snapshot`` says at once what is known."""
 
     def __init__(self, argv: list[str] | tuple[str, ...], *, timeout_s: float = DOCTOR_TIMEOUT_S) -> None:
         if not argv or not all(isinstance(a, str) and a for a in argv):
@@ -485,14 +487,49 @@ class Doctor:
         self._timeout_s = timeout_s
         self._lock = threading.Lock()
         self._last: dict[str, Any] | None = None
+        self._running = False
+        self._idle = threading.Event()
+        self._idle.set()
+        self.runs = 0
+
+    def start(self) -> bool:
+        """Begin a run in the background. ``False``: one is under way."""
+        with self._lock:
+            if self._running:
+                return False
+            self._running = True
+            self._idle.clear()
+            self.runs += 1
+        threading.Thread(target=self._work, name="hylo-doctor", daemon=True).start()
+        return True
+
+    def _work(self) -> None:
+        try:
+            result = self._run()
+        except Exception as exc:  # never leave "running" set
+            result = {"ok": False, "configured": True, "ran_at": time.time(), "rows": [], "error": f"the check failed: {type(exc).__name__}"}
+        with self._lock:
+            self._last = result
+            self._running = False
+            self._idle.set()
+
+    def snapshot(self) -> dict[str, Any]:
+        """What is known now: the last result (its rows stay while a
+        new run is under way) and whether a run is under way. Before
+        the first result ``ok`` is ``None`` and there are no rows."""
+        with self._lock:
+            last, running = self._last, self._running
+        if last is None:
+            return {"ok": None, "configured": True, "running": running, "ran_at": None, "rows": [], "error": None}
+        return {**last, "running": running}
 
     def result(self, *, refresh: bool = False) -> dict[str, Any]:
-        with self._lock:
-            last = self._last
-            if not refresh and last is not None and time.time() - last["ran_at"] < DOCTOR_CACHE_S:
-                return last
-            self._last = self._run()
-            return self._last
+        """The result, waiting for it: a run is started when there is
+        none yet (or ``refresh``)."""
+        if refresh or self.snapshot()["ran_at"] is None:
+            self.start()
+        self._idle.wait(self._timeout_s + 10)
+        return self.snapshot()
 
     def _run(self) -> dict[str, Any]:
         out: dict[str, Any] = {"ok": False, "configured": True, "ran_at": time.time(), "rows": [], "error": None}
@@ -577,7 +614,12 @@ class Hub:
         offered = {k for ext in self.extensions for k in ext.toolkits}
         self.curation = curation or Curation(project_root, only=offered or None)
         self.logins = logins or EngineLogins()
+        policies = [e for e in self.extensions if e.harness]
+        if len(policies) > 1:
+            raise ExtensionError("only one extension may declare harness")
         self.harness = harness or Harness(self.logins)
+        if policies:
+            self.harness.policy = dict(policies[0].harness)
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -822,9 +864,10 @@ class Hub:
             raise HubError("preset is not a config mapping")
         return config
 
-    def models(self, preset: Any) -> dict[str, Any]:
-        """The engines ``preset`` can run on here, and their models."""
-        return self.harness.options(self._preset_config(preset))
+    def models(self, preset: Any, engine: Any = None) -> dict[str, Any]:
+        """The engines ``preset`` can run on here, and their models
+        (``engine``: the one the form is on)."""
+        return self.harness.options(self._preset_config(preset), engine)
 
     def start_session(
         self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
@@ -1011,9 +1054,22 @@ class Hub:
     # ----- doctor -----
 
     def doctor_result(self, *, refresh: bool = False) -> dict[str, Any]:
+        """The setup checks as known now, without waiting. A run is
+        started in the background when none has been made yet, or on
+        ``refresh`` ("Check again")."""
         if self.doctor is None:
             return {"ok": True, "configured": False, "rows": []}
-        return self.doctor.result(refresh=refresh)
+        if refresh or self.doctor.snapshot()["ran_at"] is None:
+            self.doctor.start()
+        return self.doctor.snapshot()
+
+    def warm(self) -> None:
+        """Start, in the background, what the setup tab will ask for:
+        the doctor command and the engines' sign-in states. Called when
+        the hub starts, so they are there when the tab is opened."""
+        if self.doctor is not None:
+            self.doctor.start()
+        self.logins.warm()
 
 
 def _mtime(path: Path) -> float | None:
@@ -1233,7 +1289,7 @@ class _HubHandler(_Handler):
                 conn.putheader("Host", f"127.0.0.1:{endpoint.port}")
                 conn.putheader("X-Hylo-Token", endpoint.token)
                 if length is not None:
-                    binary = path.startswith("/api/attach")
+                    binary = path.split("?", 1)[0] == "/api/attach"
                     conn.putheader("Content-Type", "application/octet-stream" if binary else "application/json")
                     conn.putheader("Content-Length", str(length))
                 conn.endheaders()
@@ -1308,7 +1364,7 @@ class _HubHandler(_Handler):
             if route == "engines":
                 return self._json(hub.logins.listing())
             if route == "models":
-                return self._json(hub.models(q.get("preset", "")))
+                return self._json(hub.models(q.get("preset", ""), q.get("engine")))
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
