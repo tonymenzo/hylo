@@ -101,7 +101,24 @@ views tmux can't show:
 - side-by-side chats;
 - a **graph** of spawn, message and introduction edges;
 - a **timeline** of each agent's turns, tool calls and incoming messages;
-- a sandbox **file browser**.
+- a sandbox **file browser**;
+- **documents beside the chat**: a file path in a reply, a tool call or a
+  result is a link that opens the file in a panel next to the conversation
+  (a PDF in the browser's own viewer, paged and scrollable; an image; text),
+  with reload, download and a jump to the file browser;
+- **attachments**: files dropped on the composer, or picked with its paperclip,
+  go with the message.
+
+An attached file is written to `inbox/` in the agent's sandbox, and the
+message the agent receives ends with the paths, so it reads them with its own
+tools; a replay shows them as part of the message. The name is reduced to a
+plain file name (a second `report.pdf` becomes `report-2.pdf`), nothing is
+run or unpacked on the way, and a replay takes no upload. Limits: 50 MB a
+file and 200 MB a message (`WebServer(max_attachment_bytes=...,
+max_message_attachment_bytes=...)`), and files up to 64 MB open in the page.
+Files are sent a piece at a time in both directions, so a large PDF is held
+once, by the browser. A document an agent rewrites is the new one the next
+time it is opened, and an open one offers a reload.
 
 `--replay` reopens any journaled session with a player, so you can watch
 it unfold again: play it at any speed from ¼× to 2000×, skip the idle
@@ -151,6 +168,34 @@ read from the config (engine, model, starting toolkits) sit behind a "details"
 disclosure. Sessions started from the hub are journaled in the hub's store, and
 relative paths in a preset are relative to the directory the hub was started
 in.
+
+**Harness and model.** The form's *Harness* row chooses the engine the root
+runs on: the engines with a sign-in whose program is installed (Claude Code,
+Codex), plus the preset's own engine when it is another, such as `orchestral`
+on provider API keys. The preset's engine is the default; when the preset
+leaves it open, the first signed-in one. An engine that is not signed in is
+marked and can still be chosen. *Model* lists that engine's models as hylo
+knows them (`hylo.models`: the Claude aliases, Codex's own list, the API models
+of the preset's `llms:`), with the preset's or the engine's default first;
+where hylo lists none it is a plain text field. The hub checks the engine
+against its own table and each model against the catalogue it built, then
+writes `root.engine` and `root.model` before any extension hook runs.
+
+**Advanced.** Behind a disclosure, for one session, with the preset's value
+shown where a field is empty:
+
+| group | settings |
+| --- | --- |
+| Workers | default model and models allowed (`models.default`, `models.allow`), Codex worker model (`codex.child_model`), workers at once (`max_workers`), delegation depth (`max_depth`) |
+| Limits | tool rounds per turn (`max_tool_iterations`), time limit (`wall_clock_s`), longest wait (`max_wait_s`), tool output handed to a model (`tool_output_max_chars`) |
+| Codex | reasoning effort, web search (when the root runs on Codex) |
+| Approvals | whether tools that ask first run without asking (`auto_approve`) |
+
+Each value is range-checked by the hub and anything else is refused. Not
+offered, on purpose: paths and commands (`store_dir`, `sandbox_dir`, Codex's
+`bin`, `sandbox` and `permissions`, toolbase's `project_root`, `config` and
+`trace_dir`), provider settings and keys (`llms:`), and the role prompt,
+which is what a preset is.
 
 **Tools.** When hylo's toolbase support is installed and the project has
 toolkits, the form asks who decides what the agents may use:

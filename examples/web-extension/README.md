@@ -127,7 +127,12 @@ parsed (with `mode` and `initial_task` set when a task was typed, and the tool
 selection, if one was made, already in `root.toolkits` and
 `toolbase.authority`); `fields`
 holds this extension's field values, already checked against the manifest;
-`context` has `preset`, `task`, `session` and `store_dir`. Return the config to
+`context` has `preset`, `task`, `session`, `store_dir` and `engine`. The
+form's own choices are already in `config` when the hook runs: the engine in
+`config["root"]["engine"]` (so a hook that sets up engine-specific blocks
+reads it there rather than declaring an engine field of its own), the model in
+`config["root"]["model"]`, the worker models in `config["models"]`, and the
+Advanced limits in `config["runtime"]`. Return the config to
 run, or raise to refuse the start (the message is shown in the browser). The
 hub then points `runtime.store_dir` at its own store and validates the result
 as it would any config file.
