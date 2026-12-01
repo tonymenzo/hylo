@@ -8,6 +8,15 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- `hylo web --hub`: a home page for every session, on one port. It lists running sessions and the finished ones in the store (start time, agent count, cost), opens a running session, replays a finished one or a record from `--records DIR` (export folders and `.tar.gz`), starts a new session from a preset in `--presets DIR` (a config file; its leading comment lines are its title and description) with an optional first task, and stops a running one. A session's page and API are under `/s/<session>/` and a record's under `/r/<id>/`. A live session is the detached daemon `hylo web <config> --detach` starts, on a loopback port of its own, and the hub forwards its API calls; it outlives the hub and `hylo quit` still stops it. Replays are served by the hub. The hub has its own token, required on every hub and proxied call; the Host check, response headers and read-only replays are the single-session server's, and the browser never holds a session daemon's token. Presets and records are named by a path inside the configured directory, and `..`, absolute paths and symlinks out of it are refused. The hub's URL is also written, owner-only, to `~/.hylo/hub.url`.
+- `hylo web --hub --doctor COMMAND`: a setup tab showing the rows `{name, ok, detail, required}` the command prints as JSON, as a checklist. The command is fixed when the hub starts; no request changes it.
+- Web extensions, `hylo web --hub --ext DIR` (repeatable): a directory with a `manifest.json` that sets a display name and theme, serves static files under `/ext/<id>/` (a fixed list of types, nothing outside its `static/` folder), adds panels to the home page and to sessions (ES modules given a container, the session's details and a `fetch` carrying the token), and adds fields to the new-session form whose values go to a Python hook, `build_config(config, fields, context)`, that returns the config to run. Extensions work inside the existing Content-Security-Policy, and hooks are loaded only from the directories named on the command line. `examples/web-extension` is a working one.
+- A record opened through the hub cannot show files outside itself: a sandbox path its journal names that is not inside the record is shown as missing, a record folder holding a symlink out of itself is refused, and an archive that would unpack past a size limit is refused.
+
+### Changed
+- The session page reads its API from the path it is served under (`/api/...` for `hylo web <config>`, `/s/<session>/api/...` under a hub), and shows a link back to the hub there. `hylo web <config>`, `--detach`, `--attach` and `--replay` are unchanged.
+
 ## [0.3.5] — 2026-11-24
 
 ### Fixed

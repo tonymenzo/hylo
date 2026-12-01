@@ -91,6 +91,7 @@ hylo web agent.yaml                        # opens http://127.0.0.1:8765/?token=
 hylo web agent.yaml --detach               # as a daemon; `hylo web --attach` reprints the URL
 hylo web --replay <session>                # read-only replay of a journaled session
 hylo run agent.yaml --web                  # tmux cockpit and web UI on one session
+hylo web --hub --presets configs/          # every session on one port (see below)
 ```
 
 The web UI has the cockpit's layout: an agent tree, an activity feed, and
@@ -108,6 +109,67 @@ stretches, step from event to event, or drag to any moment. It ends on
 the same read-only view you started from. The server binds to loopback, and every API call
 needs the session token printed in the URL. On a remote host, use
 `ssh -L 8765:localhost:8765`.
+
+#### The hub: every session on one port
+
+`hylo web <config>` serves one session. `hylo web --hub` serves a home page
+for all of them, so nothing after the first command needs a terminal:
+
+```bash
+hylo web --hub --presets configs/ --records exports/
+```
+
+| flag | |
+| --- | --- |
+| `--presets DIR` | configs (`*.yaml`) a session can be started from |
+| `--records DIR` | export folders and `.tar.gz` archives offered for replay |
+| `--store DIR` | where sessions are journaled and listed (default `./.hylo/store`) |
+| `--doctor COMMAND` | a setup checklist (below) |
+| `--ext DIR` | an extension: branding, panels, form fields (below); repeatable |
+
+The home page lists running sessions and the finished ones in the store
+with their start time, agent count and cost. From it you open a running session, replay a finished one or a record,
+start a new session from a preset with an optional first task, and stop a
+running one. A preset is a hylo config; its leading `#` comment lines are its
+title and description. Sessions started from the hub are journaled in the
+hub's store, and relative paths in a preset are relative to the directory the
+hub was started in.
+
+Everything is reached through the hub's one port: a session's page is at
+`/s/<session>/` and a record's at `/r/<id>/`. A live session is the same
+detached daemon `hylo web <config> --detach` starts, listening on loopback on
+a port of its own; the hub forwards that session's API calls to it. So a
+session outlives the hub, `hylo quit <session>` still stops it, and a hub
+started later finds it again. Replays are served by the hub itself.
+
+`--doctor` names a command that prints JSON rows
+`{"name", "ok", "detail", "required"}` (an array, or one object per line;
+`required` defaults to true). The hub runs it and shows the rows as a
+checklist on a **setup** tab. Without `--doctor` there is no such tab.
+
+The security rules are the single-session server's, with one token for the
+hub: loopback by default, the token in a header on every API call (proxied
+ones included), the `Host` check, the same Content-Security-Policy, and
+replays that refuse every write. The browser never holds a session daemon's
+own token. The page can name a preset or record only by a path inside the
+directory you configured; `..`, absolute paths and symlinks out of it are
+refused. The doctor command and the extensions are fixed on the command line.
+Records are treated as untrusted: archives are unpacked with tarfile's `data`
+filter under a size limit, nothing in one is imported or run, and a record's
+file view cannot leave the record. The hub's URL is printed and written,
+owner-only, to `~/.hylo/hub.url`.
+
+An **extension** (`--ext DIR`) brands and extends the hub without forking
+hylo. It is a directory with a `manifest.json` that can set a display name
+and theme, serve static files under `/ext/<id>/`, add panels to the home page
+and to every session (each an ES module handed a container, the session's
+details and a `fetch` that carries the token), and add fields to the
+new-session form whose values go to a Python hook that turns the preset into
+the config to run. Extensions work inside the page's Content-Security-Policy:
+same-origin scripts only. The hook runs with the hub's privileges, which is
+why an extension is only ever named on the command line.
+[`examples/web-extension`](examples/web-extension) is a working one, with the
+manifest and panel API written out.
 
 In tmux mode the session is daemonized: window 0 is your prompt to the
 root agent, every spawned agent gets its own live window, and `Ctrl+B M`
