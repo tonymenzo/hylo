@@ -60,8 +60,9 @@ dl.kv dd { margin: 0; word-break: break-word; }
 /* One line, never wrapping: changing an option changes the words, not the layout. */
 .axis-desc { color: var(--dim); font-size: calc(12 * var(--u)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: calc(26 * var(--u)); height: calc(26 * var(--u)); }
 .curation-desc { display: flex; gap: calc(18 * var(--u)); align-items: center; }
-.curation-desc > span { flex: none; }
-.curation-desc { overflow: visible; }
+/* The words give way, never the toggle: a long description is cut with an ellipsis inside the box. */
+.curation-desc > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.curation-desc > #narrow-row { flex: none; }
 #new-wrap { margin-bottom: calc(22 * var(--u)); }
 #new-wrap .axis-foot { min-height: calc(18 * var(--u)); }
 .seg.big { justify-self: start; }

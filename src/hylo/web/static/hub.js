@@ -521,7 +521,6 @@
     else hint = `Starts with ${starts}. Can add tools from ${ceiling}.`;
     $("#curation-desc").textContent = manual
       ? "Agents are limited to the tools selected below."
-      : S.narrow ? "Tools are assigned dynamically by the root agent, from the selection below."
       : "Tools are assigned dynamically by the root agent.";
     $("#curation-desc").title = hint;
     $("#narrow-row").style.visibility = manual ? "hidden" : "visible";
