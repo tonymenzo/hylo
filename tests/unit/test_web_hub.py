@@ -1754,3 +1754,78 @@ def test_a_session_started_with_no_request_waits_and_one_with_a_request_has_it(h
     asked = _start(web, task="Measure the width.\nThen check it twice.")
     assert not backend.configs[idle].get("initial_task")
     assert backend.configs[asked]["initial_task"] == "Measure the width.\nThen check it twice."
+
+
+# ---------- the skin is in the page as it is served ----------
+
+
+def test_a_page_is_served_with_the_extensions_look_already_in_it(hubenv):
+    """Both pages carry the skin in their HTML, so the first paint is the
+    skin's and not hylo's own look: the stylesheet after hylo's, the
+    variables on the root, the name and the title. No script is added,
+    and the page is never kept by the browser."""
+    web = hubenv["web"]
+    for path, own in (("/", "/static/hub.css"), ("/s/s1/", "/static/app.css")):
+        res = _headers(web, path, token=False)
+        assert res.status == 200 and res.getheader("Cache-Control") == "no-store"
+        assert "default-src 'self'" in res.getheader("Content-Security-Policy")
+        html = _req(web, "GET", path, token=False)[1].decode()
+        head = html.split("</head>", 1)[0]
+        assert head.index(f'<link rel="stylesheet" href="{own}">') < head.index('<link rel="stylesheet" href="/ext/demo/theme.css">')
+        assert head.count("/ext/demo/theme.css") == 1
+        assert '<html lang="en" style="--green: #7aa2f7;">' in html
+        assert "<title>Demo Bench</title>" in head and "<span data-brand>Demo Bench</span>" in html
+        assert '<span class="dot pulse-green"></span>' in html                      # no mark: hylo's dot stays
+        assert '<script src="/static/prefs.js"></script>' in head                   # the theme, before the first paint
+        assert "<script>" not in html and " onload=" not in html
+    rid = _record_id(web, "run1.tar.gz")
+    assert "/ext/demo/theme.css" in _req(web, "GET", f"/r/{rid}/", token=False)[1].decode()
+
+
+def test_what_a_manifest_says_is_escaped_in_the_page(tmp_path):
+    from hylo.web import skin
+
+    root = _make_ext(tmp_path / "x", {
+        "id": "x", "name": '<img src=x onerror="alert(1)"> & Co',
+        "theme": {"css": "it's \"odd\" <name>.css", "variables": {"--header": "'a\"b'", "--green": "#123456"},
+                  "mark": "a b'(1).svg"},
+    })
+    (root / "static" / "it's \"odd\" <name>.css").write_text(":root{}")
+    (root / "static" / "a b'(1).svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    ext = load_extension(root)
+    static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
+    for name in ("hub.html", "index.html"):
+        page = (static / name).read_text()
+        out = skin.apply(page, [ext], ext.name)
+        assert "<img" not in out                                                    # the name is text, never a tag
+        assert "<span data-brand>&lt;img src=x onerror=\"alert(1)\"&gt; &amp; Co</span>" in out
+        assert "<title>&lt;img src=x onerror=\"alert(1)\"&gt; &amp; Co</title>" in out
+        assert 'href="/ext/x/it&#x27;s &quot;odd&quot; &lt;name&gt;.css"' in out
+        # the root's style is one attribute: quotes in a value cannot end it
+        style = out.split('<html lang="en" style="', 1)[1].split('">', 1)[0]
+        assert '"' not in style and "<" not in style
+        assert "--brand-mark: url(&quot;/ext/x/a%20b&#x27;(1).svg&quot;);" in style and "--header: &#x27;a&quot;b&#x27;;" in style
+        assert '<span class="dot mark"></span>' in out and "pulse-green" not in out.split("<body", 1)[1].split("</header>", 1)[0]
+        assert out.count("<script") == page.count("<script")
+        assert skin.apply(page, [], "hylo") == page                                 # no extension: the file as it is
+
+
+def test_a_mark_in_its_own_colours_is_the_tabs_icon_and_a_hub_without_extensions_serves_the_files(tmp_path):
+    from hylo.web import skin
+
+    root = _make_ext(tmp_path / "x", {"id": "x", "theme": {"mark": {"file": "logo.png", "as": "image"}}})
+    (root / "static" / "logo.png").write_bytes(b"\x89PNG")
+    static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
+    out = skin.apply((static / "index.html").read_text(), [load_extension(root)], "hylo")
+    assert '<link rel="icon" href="/ext/x/logo.png">' in out and '<span class="dot mark as-image"></span>' in out
+    assert "<title>hylo</title>" in out and "<span data-brand>hylo</span>" in out
+    hub = Hub(store_dir=tmp_path / "store", work_dir=tmp_path / "work", logins=EngineLogins(path=str(tmp_path / "none")))
+    web = HubServer(hub, port=0).start()
+    try:
+        assert _req(web, "GET", "/", token=False)[1] == (static / "hub.html").read_bytes()
+    finally:
+        web.stop()
+        hub.close()
+    js = (static / "ext.js").read_text()
+    assert "some((l) => l.href === href)" in js                                      # no second link, no second flash
+    assert '<script src="/static/prefs.js"></script>' in (static / "index.html").read_text().split("</head>")[0]

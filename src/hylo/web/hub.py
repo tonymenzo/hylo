@@ -1346,7 +1346,7 @@ class _HubHandler(_Handler):
         url = urlparse(self.path)
         path = url.path
         if path in ("/", "/index.html"):
-            return self._static("hub.html")
+            return self._page("hub.html")
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
         if path.startswith("/ext/"):
@@ -1365,7 +1365,7 @@ class _HubHandler(_Handler):
         if rest is None:
             return self._redirect(f"/{kind}/{name}/")
         if rest in ("/", "/index.html"):
-            return self._static("index.html")  # static: holds no session data
+            return self._page("index.html")  # holds no session data
         if not rest.startswith("/api/"):
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         if not self._authed():
@@ -1496,6 +1496,24 @@ class _HubHandler(_Handler):
                 pass    # either side went away mid-way; the length tells the browser
         finally:
             conn.close()
+
+    def _page(self, name: str) -> None:
+        """One of hylo's two pages, with the extensions' look written in
+        (``hylo.web.skin``) so its first paint is the skin's. Never kept
+        by the browser, so a changed extension is not shown stale; with
+        no extension it is the file as it is."""
+        from hylo.web import skin
+        from hylo.web.server import STATIC_DIR
+
+        hub = self.app.hub
+        if not hub.extensions:
+            return self._static(name)
+        try:
+            page = (STATIC_DIR / name).read_text(encoding="utf-8")
+        except OSError:
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        body = skin.apply(page, hub.extensions, hub.name).encode("utf-8")
+        return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8")
 
     def _ext_static(self, rest: str) -> None:
         ext_id, _, rel = rest.partition("/")

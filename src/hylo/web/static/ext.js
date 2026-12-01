@@ -63,7 +63,10 @@
             dot.classList.toggle("as-image", theme.mark.as === "image");
           }
         }
-        if (theme.css) {
+        // A hub writes all of this into the page as it serves it (web/skin.py), so
+        // the first paint is the skin's; then nothing here adds or changes anything.
+        const href = theme.css && new URL(theme.css, location.href).href;
+        if (href && ![...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href === href)) {
           const link = document.createElement("link");
           link.rel = "stylesheet";
           link.href = theme.css;
@@ -73,7 +76,7 @@
           document.documentElement.style.setProperty(name, value);
         }
       }
-      for (const el of document.querySelectorAll("[data-brand]")) el.textContent = info.name;
+      for (const el of document.querySelectorAll("[data-brand]")) if (el.textContent !== info.name) el.textContent = info.name;
     },
 
     /** The panels declared for "home" or "session", in extension order. */
