@@ -323,7 +323,43 @@
   };
 
   // ---------- sessions ----------
-  const stopping = new Set();   // sessions whose stop button was pressed once
+  /** The column of sessions: two lines each, the whole entry a link.
+   *  Line 1 the name after a dot (hollow when stopped, steady when
+   *  running, pulsing while an agent in it is in a turn: the top bar's
+   *  signal), line 2 when it started and what it cost. The entry is
+   *  redrawn only when what it shows changes, so the 4 s refresh leaves
+   *  the scroll position, the focus and the pointer where they were. */
+  function stopSession(name) {
+    confirmDialog({
+      title: `Stop ${name}?`, action: "Stop",
+      lines: ["Its agents end now. The record stays, for replay."],
+      onYes: async () => { await call("sessions/stop", { method: "POST", body: { name } }); },
+    });
+  }
+  function sessionEntry(s) {
+    const running = s.state === "running", working = running && s.working > 0;
+    const state = working ? "working" : running ? "running" : "stopped";
+    const facts = [state === "stopped" ? "finished" : state, s.agents != null ? plural(s.agents, "agent") : null,
+      s.toolkits && s.toolkits.length ? `toolkits: ${s.toolkits.join(", ")}` : null,
+      s.started ? `started ${new Date(s.started * 1000).toLocaleString()}` : null].filter(Boolean).join(" · ");
+    const lines = [
+      h("span", { class: "sess-line" }, h("span", { class: `sess-dot ${state}`, "aria-hidden": "true" }), h("span", { class: "sess-name", text: s.name }),
+        h("span", { class: "sr-only", text: `, ${state}` })),
+      h("span", { class: "sess-meta", text: `${when(s.started)} · ${money(s.cost)}${s.url ? "" : " · no web view"}` })];
+    const link = s.url ? h("a", { class: "sess-link", href: s.url, title: `${s.name} · ${facts}` }, lines) : h("div", { class: "sess-link", title: `${s.name} · ${facts}` }, lines);
+    const el = h("div", { class: "sess", role: "listitem" }, link);
+    // A running session's folder and address are in use: it is stopped first.
+    const off = running ? "A running session is stopped before it is renamed or deleted." : !s.stored ? "This session has no record in the store." : null;
+    const more = moreButton(`session ${s.name}`, `more:${s.name}`, () => [
+      running ? { text: "Stop…", run: () => stopSession(s.name) } : null,
+      { text: "Rename", off, run: () => renameInline(el, s.name, `session ${s.name}`,
+          (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }),
+          async (refocus) => { const key = more.dataset.key; await refreshSessions(); if (refocus) focusKey($("#sessions"), key); }) },
+      { text: "Delete…", off, danger: true, run: () => deleteSession(s.name) },
+    ].filter(Boolean));
+    el.append(more);
+    return el;
+  }
   async function refreshSessions() {
     let data;
     try { data = await call("sessions"); } catch { return; }
@@ -331,61 +367,52 @@
     paintConn();
     if (Rows.hold > 0) return;     // a menu, a rename or a dialog is open: the list stays as it is
     const box = $("#sessions");
+    let list = box.querySelector(".sess-list");
     if (!data.sessions.length) {
-      return fill(box, h("div", { class: "empty", text: S.info.presets ? "No sessions yet. Start one from “new session”." : "No sessions yet." }));
-    }
-    const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-    const row = (s) => {
-      const stop = s.state === "running" ? h("button", {
-        class: `small-btn stop${stopping.has(s.name) ? " sure" : ""}`, type: "button",
-        text: stopping.has(s.name) ? "really stop?" : "stop",
-        title: "Its agents end; the record stays for replay.",
-        onclick: (e) => stopSession(s.name, e.currentTarget),
-      }) : null;
-      if (stop) stop.dataset.key = `stop:${s.name}`;
-      const nameCell = h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : h("span", { text: s.name }));
-      // A running session's folder and address are in use: it is stopped first.
-      const off = s.state === "running" ? "Stop the session first: a running one cannot be renamed or deleted."
-        : !s.stored ? "This session has no record in the store." : null;
-      const more = moreButton(`session ${s.name}`, `more:${s.name}`, () => [
-        { text: "Rename", off, run: () => renameInline(nameCell, s.name, `session ${s.name}`,
-            (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }),
-            async (refocus) => { const key = more.dataset.key; await refreshSessions(); if (refocus) focusKey($("#sessions"), key); }) },
-        { text: "Delete…", off, danger: true, run: () => deleteSession(s.name) },
-      ]);
-      return h("tr", null,
-        h("td", null, h("span", { class: "state" }, h("span", { class: `dot ${s.state}` }), s.state)),
-        nameCell,
-        h("td", { class: "wide when", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
-        h("td", { class: "num", text: s.agents ?? "—" }),
-        h("td", { class: "num", text: money(s.cost) }),
-        h("td", { class: "wide tools-cell", text: itemsText(s.toolkits, "—"), title: (s.toolkits || []).join(", ") }),
-        h("td", { class: "acts" }, stop,
-          s.url ? h("a", { class: "open", href: s.url, text: s.live ? "open" : "replay" }) : h("span", { class: "dim small", text: "no web view" }),
-          more));
-    };
-    fill(box, h("table", { class: "hub-table" },
-      h("thead", null, h("tr", null,
-        h("th", { text: "state" }), h("th", { text: "session" }), h("th", { class: "wide", text: "started" }),
-        h("th", { class: "num", text: "agents" }), h("th", { class: "num", text: "cost" }),
-        h("th", { class: "wide", text: "starting toolkits" }), h("th"))),
-      h("tbody", null, data.sessions.map(row))),
-      data.truncated ? h("p", { class: "dim small", text: "Older sessions are not listed." }) : null);
-    if (focused) for (const el of box.querySelectorAll("[data-key]")) if (el.dataset.key === focused) { el.focus(); break; }
-  }
-  /** Two presses: the first arms the button, the second stops. */
-  async function stopSession(name, btn) {
-    if (!stopping.has(name)) {
-      stopping.add(name);
-      btn.textContent = "really stop?"; btn.classList.add("sure");
-      setTimeout(() => { if (stopping.delete(name)) refreshSessions(); }, 5000);
+      if (!box.querySelector(".empty.none")) fill(box, h("div", { class: "empty none", text: "No sessions yet." }));
       return;
     }
-    stopping.delete(name);
-    btn.disabled = true; btn.textContent = "stopping…";
-    try { await call("sessions/stop", { method: "POST", body: { name } }); }
-    catch (e) { toast(`stop ${name}: ${e.message || e}`, true); }
-    refreshSessions();
+    if (!list) { list = h("div", { class: "sess-list", role: "list" }); fill(box, list); }
+    const focused = document.activeElement && box.contains(document.activeElement) ? [document.activeElement.dataset.key, document.activeElement.getAttribute("href")] : null;
+    const top = box.scrollTop;
+    const have = new Map([...list.children].map((el) => [el.dataset.name, el]));
+    for (const [i, s] of data.sessions.entries()) {
+      const shape = JSON.stringify([s.name, s.state, s.working > 0, s.url, s.started, s.cost, s.agents, s.toolkits, s.stored]);
+      let el = have.get(s.name);
+      have.delete(s.name);
+      if (!el || el.dataset.shape !== shape) {
+        const fresh = sessionEntry(s);
+        fresh.dataset.name = s.name; fresh.dataset.shape = shape;
+        if (el) el.replaceWith(fresh);
+        el = fresh;
+      }
+      if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+    }
+    for (const gone of have.values()) gone.remove();
+    let note = box.querySelector(".sess-older");
+    if (data.truncated && !note) box.append(h("p", { class: "dim small sess-older", text: "Older sessions are not listed." }));
+    if (!data.truncated && note) note.remove();
+    if (box.scrollTop !== top) box.scrollTop = top;
+    if (focused && !box.contains(document.activeElement)) {
+      const el = [...box.querySelectorAll("[data-key], a")].find((e) => (focused[0] && e.dataset.key === focused[0]) || (focused[1] && e.getAttribute("href") === focused[1]));
+      el?.focus({ preventScroll: true });
+    }
+  }
+  /** The column folds away to a rail and comes back; the choice is kept
+   *  (static/prefs.js applies it before the page is first drawn). */
+  function paintSide() {
+    const closed = document.documentElement.dataset.side === "closed";
+    const btn = $("#side-toggle");
+    btn.setAttribute("aria-expanded", closed ? "false" : "true");
+    btn.title = closed ? "Show the list of sessions" : "Hide the list of sessions";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  function toggleSide() {
+    const root = document.documentElement;
+    const closed = root.dataset.side !== "closed";
+    if (closed) root.dataset.side = "closed"; else delete root.dataset.side;
+    try { localStorage.setItem("hylo-hub-side", closed ? "closed" : "open"); } catch { /* private mode */ }
+    paintSide();
   }
 
   // ---------- new session: the preset ----------
@@ -458,7 +485,7 @@
   function presetChanged() {
     paintAdvanced();
     loadHarness();
-    $("#start").disabled = !S.preset;
+    Composer.paint();
     paintCuration();
   }
 
@@ -739,27 +766,66 @@
     }
     return out;
   }
-  async function start(ev) {
-    ev.preventDefault();
-    if (!S.preset) return;
-    const btn = $("#start"), status = $("#start-status");
-    btn.disabled = true; status.textContent = "starting…";
-    try {
-      const body = { preset: S.preset, task: $("#task").value, fields: readFields() };
-      const adv = readAdvanced();
-      if (adv) body.advanced = adv;
-      const harness = readHarness();
-      if (harness) body.harness = harness;
-      const c = curation();
-      if (c) body.curation = c;
-      const out = await call("sessions", { method: "POST", body });
-      location.assign(out.url);
-    } catch (e) {
-      status.textContent = "";
-      toast(`could not start: ${e.message || e}`, true);
-      btn.disabled = false;
-    }
-  }
+  /** The composer at the foot of the form: the first request, typed
+   *  as in a chat. Enter starts the session with it and goes there;
+   *  Shift+Enter is a new line. With the box empty Enter does nothing,
+   *  and the button, which then reads Start, starts a session that
+   *  waits for its first request. While it starts nothing can be sent
+   *  twice, and the text stays until the session's page takes over. */
+  const Composer = {
+    starting: false,
+    text: () => $("#task").value.trim(),
+    paint() {
+      const btn = $("#start"), has = !!this.text();
+      const label = has ? "Send" : "Start";
+      if (btn.textContent !== label) btn.textContent = label;
+      btn.title = has ? "Start the session with this request (Enter)" : "Start the session with no request; it waits for one";
+      btn.disabled = this.starting || !S.preset;
+      $("#task").readOnly = this.starting;
+      $("#composer").classList.toggle("busy", this.starting);
+    },
+    say(text, bad = false) {
+      const el = $("#start-status");
+      el.textContent = text; el.title = text;
+      el.classList.toggle("bad", bad);
+    },
+    grow() { const t = $("#task"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; },
+    async start() {
+      if (this.starting || !S.preset) return;
+      this.starting = true;
+      this.paint(); this.say("starting…");
+      try {
+        const body = { preset: S.preset, task: this.text(), fields: readFields() };
+        const adv = readAdvanced();
+        if (adv) body.advanced = adv;
+        const harness = readHarness();
+        if (harness) body.harness = harness;
+        const c = curation();
+        if (c) body.curation = c;
+        const out = await call("sessions", { method: "POST", body });
+        this.say("opening the session…");
+        location.assign(out.url);           // the box stays as it is until the page is left
+      } catch (e) {
+        this.starting = false;
+        this.paint(); this.say(`Could not start: ${e.message || e}`, true);
+        $("#task").focus();
+      }
+    },
+    wire() {
+      const t = $("#task");
+      t.addEventListener("input", () => { this.grow(); this.paint(); if (!this.starting) this.say(""); });
+      t.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (this.text()) this.start(); }
+        if (e.key === "Escape") t.blur();
+      });
+      $("#start").addEventListener("click", () => this.start());
+      // Enter in any other field of the form changes that field; it never starts a session.
+      $("#new-form").addEventListener("submit", (e) => e.preventDefault());
+      // A page restored from the browser's history (Back from the session) is usable again.
+      window.addEventListener("pageshow", () => { this.starting = false; this.paint(); this.say(""); });
+      this.paint();
+    },
+  };
 
   // ---------- records ----------
   async function loadRecords() {
@@ -1024,6 +1090,8 @@
     if (location.hash !== `#${view}`) history.replaceState(null, "", `${location.pathname}#${view}`);
     if (view === "sessions") {
       refreshSessions();
+      // As in a chat, the box to type in has the focus (not on a phone, where that raises the keyboard).
+      if (S.info.presets && window.matchMedia("(min-width: 801px)").matches) $("#task").focus({ preventScroll: true });
       // Coming back (from signing in on the setup tab, say): ask again who is signed in.
       if (H.data && S.preset) { H.cache.clear(); loadHarness(); }
     }
@@ -1078,6 +1146,7 @@
     document.title = S.info.name;
     $("#hub-version").textContent = `hylo ${S.info.version}`;
     $("#new-wrap").hidden = !S.info.presets;
+    $("#view-sessions").classList.toggle("no-form", !S.info.presets);
     if (S.info.presets) loadPresets();
     $('#views [data-view="records"]').hidden = !S.info.records;
     $('#views [data-view="setup"]').hidden = !(S.info.doctor || S.info.engines || S.info.keys);
@@ -1088,12 +1157,14 @@
     addPanels();
     buildFields();
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
-    $("#new-form").addEventListener("submit", start);
+    Composer.wire();
     wireHarness();
     for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
       for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
     });
     Dialog.wire();
+    $("#side-toggle").addEventListener("click", toggleSide);
+    paintSide();
     for (const b of document.querySelectorAll(".trash-open")) b.addEventListener("click", () => Trash.open());
     Trash.count();
     $("#doctor-run").addEventListener("click", () => loadDoctor(true));

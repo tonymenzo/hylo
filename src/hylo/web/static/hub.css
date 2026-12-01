@@ -187,7 +187,6 @@ details.adv > summary { font-size: calc(12 * var(--u)); }
 .field.check > label { display: inline-flex; align-items: center; gap: calc(8 * var(--u)); margin: 0; }
 .field .help { color: var(--dim); font-size: calc(12 * var(--u)); margin-top: calc(3 * var(--u)); }
 .ext-group { margin-top: calc(16 * var(--u)); border-top: 1px solid var(--bg-3); padding-top: calc(4 * var(--u)); }
-.form-foot { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-top: calc(18 * var(--u)); }
 button.primary { padding: calc(5 * var(--u)) calc(16 * var(--u)); }
 
 .checks { list-style: none; margin: 0; padding: 0; }
@@ -315,3 +314,82 @@ dl.kv dd, #hub-version { font-size: 11px; }
 .dialog-acts { display: flex; justify-content: flex-end; gap: calc(8 * var(--u)); margin-top: calc(16 * var(--u)); }
 .dialog-acts button.danger, button.danger:hover { border-color: var(--red); color: var(--red); }
 .trash-list { max-height: 50vh; overflow: auto; margin-top: calc(6 * var(--u)); }
+
+/* ---------- the sessions tab: a column of sessions, the form, its composer ---------- */
+/* As in a chat: the sessions at the left, in a column that scrolls on its own
+   and folds away to a rail; the form at the right, its settings scrolling
+   above a composer that stays at the bottom. The tab is as tall as the
+   window, so the page itself does not scroll here. */
+#view-sessions.active {
+  display: grid; grid-template-columns: var(--side-w, calc(280 * var(--u))) minmax(0, 1fr); gap: calc(18 * var(--u));
+  height: calc(100vh - var(--bar-h) - 52 * var(--u)); min-height: calc(420 * var(--u));
+}
+html[data-side="closed"] #view-sessions.active { --side-w: calc(30 * var(--u)); }
+#view-sessions.no-form.active { grid-template-columns: minmax(0, 1fr); }
+#side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: calc(6 * var(--u)); padding-right: calc(6 * var(--u)); }
+#sessions { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+#side .pane-foot { flex: none; padding: 0 calc(4 * var(--u)); }
+#side .pane-tools { right: calc(8 * var(--u)); padding: 0 calc(2 * var(--u)); }
+.side-toggle { border: none; width: calc(20 * var(--u)); height: calc(18 * var(--u)); padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--dim); vertical-align: middle; }
+.side-toggle:hover { color: var(--green); }
+.side-toggle .chev { width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateX(1px) rotate(45deg); }
+/* Folded: a rail with the control alone. */
+html[data-side="closed"] #side { border-color: transparent; padding: 0; }
+html[data-side="closed"] #side > :not(.pane-tools) { display: none; }
+html[data-side="closed"] #side .pane-tools { position: static; padding: 0; background: none; text-align: center; }
+html[data-side="closed"] .side-toggle { border: 1px solid var(--faint); border-radius: 6px; width: calc(26 * var(--u)); height: calc(24 * var(--u)); }
+html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate(225deg); }
+#view-sessions.no-form .pane-tools { display: none; }
+
+.sess { position: relative; border-radius: 6px; }
+.sess:hover, .sess:focus-within { background: var(--bg-2); }
+.sess-link { display: block; padding: calc(6 * var(--u)) calc(34 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u)); color: inherit; text-decoration: none; border-radius: 6px; }
+.sess-link:focus-visible { outline: 1px solid var(--fg); outline-offset: -1px; }
+.sess-line { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; }
+.sess-name { font: 700 var(--fs)/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sess-meta { display: block; margin-left: calc(16 * var(--u)); color: var(--dim); font-size: calc(11 * var(--u)); line-height: 1.45; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The state, as the top bar's dot shows it: hollow when stopped, steady when
+   running, pulsing while an agent is in a turn (a ring with reduced motion). */
+.sess-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--dim); }
+.sess-dot.running, .sess-dot.working { background: var(--green); border-color: var(--green); }
+.sess-dot.working { animation: pulse 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sess-dot.working { outline: 1px solid var(--green); outline-offset: 2px; } }
+.sess > .more-btn { position: absolute; right: calc(4 * var(--u)); top: calc(7 * var(--u)); }
+.sess:hover > .more-btn { border-color: var(--faint); }
+.sess.renaming .sess-name { visibility: hidden; }
+.sess > .rename-input { left: calc(22 * var(--u)); right: calc(32 * var(--u)); top: calc(4 * var(--u)); transform: none; height: calc(23 * var(--u)); min-width: 0; }
+#sessions > .empty { padding: calc(14 * var(--u)) calc(8 * var(--u)); text-align: left; }
+.sess-older { margin: calc(6 * var(--u)) calc(8 * var(--u)); }
+
+/* The form: its settings scroll, its composer stays. The scrollbar's track is
+   always there, so a section that opens does not move the form sideways. */
+#new-wrap { margin: 0; min-width: 0; min-height: 0; }
+#new-form { height: 100%; display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(10 * var(--u)); }
+#form-body { flex: 1; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; padding: 0 calc(8 * var(--u)) calc(14 * var(--u)) calc(2 * var(--u)); }
+#form-body .pk-summary { top: 0; }
+#composer { flex: none; margin: calc(8 * var(--u)) 0 0; }
+#new-form #composer textarea { display: block; width: 100%; border: none; border-radius: 0; background: transparent; outline: none; resize: none; padding: 0; min-height: calc(22 * var(--u)); max-height: 200px; font: var(--fs)/1.45 var(--chat); }
+#composer:focus-within { border-color: var(--fg); }
+#composer.busy { opacity: .7; }
+#composer .hint { justify-content: flex-end; min-height: calc(22 * var(--u)); }
+#composer .send-status.bad { color: var(--red); }
+.start-btn { flex: none; min-width: 8ch; padding: calc(1 * var(--u)) calc(12 * var(--u)); border-color: var(--green); color: var(--green); font-size: calc(12 * var(--u)); line-height: 1.5; }
+.start-btn:hover:not(:disabled) { background: var(--green); color: var(--bg); }
+.start-btn:disabled { opacity: .45; cursor: default; }
+
+/* A narrow window: the sessions above the form, the page scrolling as a document. */
+@media (max-width: 800px) {
+  #view-sessions.active, html[data-side="closed"] #view-sessions.active { display: block; height: auto; min-height: 0; }
+  #side { margin-bottom: calc(18 * var(--u)); }
+  #sessions { max-height: 34vh; }
+  html[data-side="closed"] #side { border-color: var(--border); padding: calc(12 * var(--u)) calc(6 * var(--u)) calc(2 * var(--u)); }
+  html[data-side="closed"] #side > .pane-title { display: block; }
+  html[data-side="closed"] #side .pane-tools { position: absolute; background: var(--bg); padding: 0 calc(2 * var(--u)); }
+  html[data-side="closed"] .side-toggle { border: none; width: calc(20 * var(--u)); height: calc(18 * var(--u)); }
+  .side-toggle .chev { transform: translateY(1px) rotate(135deg); }
+  html[data-side="closed"] .side-toggle .chev { transform: translateY(-2px) rotate(-45deg); }
+  #new-form { height: auto; display: block; }
+  #form-body { overflow: visible; padding: 0; }
+  #form-body .pk-summary { top: var(--bar-h); }
+  #composer .hint-end { display: none; }
+}

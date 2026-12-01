@@ -1708,3 +1708,49 @@ def test_a_running_session_says_how_many_agents_are_in_a_turn(hubenv):
     hub._live_cache.clear()
     rows = {r["name"]: r for r in _req(web, "GET", "/hub/api/sessions")[1]["sessions"]}
     assert rows["hylo-busy01"]["working"] == 1
+
+
+# ---------- the sessions tab: a column of sessions, a composer ----------
+
+
+def test_the_sessions_tab_is_a_column_and_a_form_that_ends_in_a_composer(hubenv):
+    """The page's own parts: what the reader chose is applied by a script
+    in the head (same origin, before the body is drawn); the list is an
+    aside beside the form; the form ends in the chat's composer, and no
+    field of it submits anything."""
+    web = hubenv["web"]
+    status, page = _req(web, "GET", "/", token=False)
+    html = page.decode()
+    head, body = html.split("</head>", 1)
+    assert '<script src="/static/prefs.js"></script>' in head and "<script>" not in html
+    res = _headers(web, "/static/prefs.js", token=False)
+    assert res.status == 200 and res.getheader("Content-Type").startswith("text/javascript")
+    prefs = _req(web, "GET", "/static/prefs.js", token=False)[1].decode()
+    assert 'getItem("hylo-hub-side")' in prefs and 'root.dataset.side = "closed"' in prefs and "eval" not in prefs
+    side = body.split('<aside id="side"', 1)[1].split("</aside>", 1)[0]
+    assert 'id="sessions"' in side and "trash-open" in side and 'id="side-toggle"' in side and 'aria-expanded="true"' in side
+    assert body.index('<aside id="side"') < body.index('<form id="new-form"')
+    form = body.split('<form id="new-form"', 1)[1].split("</form>", 1)[0]
+    assert form.index('id="form-body"') < form.index('id="advanced"') < form.index('id="composer" class="chat-input pane"')
+    assert 'type="submit"' not in form and '<button id="start" type="button"' in form
+    assert '<textarea id="task" rows="1"' in form and "Initial request" not in html and "Start session" not in html
+    assert "attach" not in form.split('id="composer"', 1)[1]            # a first request carries no files
+    static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
+    js = (static / "hub.js").read_text()
+    composer = js.split("const Composer = {", 1)[1].split("// ---------- records", 1)[0]
+    assert "if (this.starting || !S.preset) return;" in composer                              # a second Enter starts nothing
+    assert 'e.preventDefault(); if (this.text()) this.start();' in composer                    # nor does Enter in an empty box
+    assert '$("#new-form").addEventListener("submit", (e) => e.preventDefault());' in composer
+    assert "toast(" not in composer                                                             # a failed start is said in the composer
+    assert "really stop?" not in js.split("// ---------- sessions", 1)[1].split("// ---------- new session", 1)[0]
+    css = (static / "hub.css").read_text()
+    assert "grid-template-columns: var(--side-w, calc(280 * var(--u))) minmax(0, 1fr);" in css
+    assert "@media (max-width: 800px)" in css and "#form-body { flex: 1; min-height: 0; overflow-y: scroll;" in css
+
+
+def test_a_session_started_with_no_request_waits_and_one_with_a_request_has_it(hubenv):
+    web, backend = hubenv["web"], hubenv["backend"]
+    idle = _start(web, task="")
+    asked = _start(web, task="Measure the width.\nThen check it twice.")
+    assert not backend.configs[idle].get("initial_task")
+    assert backend.configs[asked]["initial_task"] == "Measure the width.\nThen check it twice."

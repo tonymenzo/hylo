@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300FF41'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/hub.css">
+<script src="/static/prefs.js"></script>
 </head>
 <body class="hub">
 <div id="hub">
@@ -25,9 +26,16 @@
 
   <main id="hub-main">
     <section id="view-sessions" class="hub-view active">
+      <aside id="side" class="pane" aria-label="Sessions">
+        <h2 class="pane-title">sessions</h2>
+        <div class="pane-tools"><button type="button" id="side-toggle" class="side-toggle" aria-controls="sessions" aria-expanded="true" title="Hide the list of sessions" aria-label="Hide the list of sessions"><span class="chev" aria-hidden="true"></span></button></div>
+        <div id="sessions"><div class="empty">loading…</div></div>
+        <div class="pane-foot"><button type="button" class="small-btn trash-open" title="Deleted sessions and records: put one back, or delete it for good">trash <span class="trash-count">0</span></button></div>
+      </aside>
       <div id="new-wrap" hidden>
       <form id="new-form" class="pane" autocomplete="off">
         <h2 class="pane-title">new session</h2>
+        <div id="form-body">
 
         <h3 id="preset-title">Configuration</h3>
         <div id="axes" hidden></div>
@@ -63,9 +71,6 @@
           </div>
           <div id="picker" hidden></div>
         </div>
-
-        <h3><label for="task">Initial request</label></h3>
-        <textarea id="task" rows="2" placeholder="Optional. The session starts idle when this is left empty."></textarea>
 
         <details id="advanced" class="more adv">
           <summary>Advanced</summary>
@@ -110,16 +115,16 @@
             </div>
           </div>
         </details>
-        <div class="form-foot">
-          <button id="start" type="submit" class="primary">Start session</button>
-          <span id="start-status" class="dim" aria-live="polite"></span>
+        </div>
+        <div id="composer" class="chat-input pane">
+          <div class="chat-input-row"><textarea id="task" rows="1" placeholder="the first request…" aria-label="The session's first request"></textarea></div>
+          <div class="hint">
+            <span id="start-status" class="send-status" role="status"></span>
+            <span class="hint-end">enter to start · shift+enter newline</span>
+            <button id="start" type="button" class="start-btn" title="Start the session with no request; it waits for one">Start</button>
+          </div>
         </div>
       </form>
-      </div>
-      <div class="pane">
-        <h2 class="pane-title">sessions</h2>
-        <div id="sessions"><div class="empty">loading…</div></div>
-        <div class="pane-foot"><button type="button" class="small-btn trash-open" title="Deleted sessions and records: put one back, or delete it for good">trash <span class="trash-count">0</span></button></div>
       </div>
     </section>
 
