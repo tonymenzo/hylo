@@ -193,6 +193,34 @@ open a running session, replay a finished one or a record, start a new session
 and stop a running one. The hub lists, forwards to and stops only sessions
 journaled in its own store; another project's sessions are not its business.
 
+**Renaming and deleting.** Each row of the sessions list and of the records
+list ends in a small button that opens a menu with Rename and Delete. A
+session must be stopped first: a running one's folder and address are in use,
+and its menu says so. Rename edits the name where it stands; a name is 1 to 64
+letters, digits, dots, dashes or underscores, and a name in use is refused.
+The session's folder in the store is its name, so its page, its replay, its
+export and its trace are under the new name at once, and the old address no
+longer answers; the manifest keeps the earlier names under `previous_names`.
+Delete asks first, naming the session and what goes: the conversation (journal
+and logs) and the agents' working files that are in the store. Working files
+in a folder of the agents' own (a `sandbox_dir` outside the store) are never
+touched, and the dialog lists them as left where they are. What is deleted is
+moved to a trash folder, `<store>/trash` for sessions and `<records>/.trash`
+for records, and the "trash" button under each list puts an entry back or
+deletes it for good; only that last step removes anything from the disk.
+Nothing outside the store or the records directory is moved or deleted, and a
+session or record that is a symbolic link is left alone. The same from a
+terminal:
+
+```sh
+hylo sessions ls                 # the store's sessions (--store DIR before the subcommand)
+hylo sessions mv old-name new-name
+hylo sessions rm name            # to the trash
+hylo sessions trash              # what is in it
+hylo sessions restore name       # or its trash id
+hylo sessions empty-trash        # for good; asks first (--yes to skip)
+```
+
 **Presets.** A preset is a hylo config, one of the `.yaml` files directly in
 the presets directory (files in folders below it are not presets, so parts
 that presets are composed from can live there). Its name and one-line description on
