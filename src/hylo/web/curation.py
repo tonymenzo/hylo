@@ -150,7 +150,11 @@ class Curation:
         catalog_loader: Callable[[], Catalog] | None = None,
         loadout_names: Callable[[], dict[str, str]] | None = None,
         loadout_resolver: Callable[[str], Toolset] | None = None,
+        only: set[str] | None = None,
     ) -> None:
+        # ``only``: the toolkits this hub offers at all. Others installed on
+        # the machine are neither shown nor accepted in a selection.
+        self.only = set(only) if only else None
         self._injected = catalog_loader is not None
         # One hub for the project, used only to read: the catalog (with
         # the project's config layers) and named loadouts.
@@ -182,8 +186,11 @@ class Curation:
             except Exception as exc:
                 self._catalog, self._error = None, f"the toolkit catalog could not be read: {exc}"
                 return None
+            if self.only is not None:
+                catalog = Catalog(toolkits={k: v for k, v in catalog.toolkits.items() if k in self.only})
             if not catalog.toolkits:
-                self._catalog, self._error = None, "no toolkits are installed"
+                self._catalog, self._error = None, (
+                    "none of the toolkits this hub offers is installed" if self.only else "no toolkits are installed")
                 return None
             self._catalog, self._loaded_at, self._error = catalog, time.monotonic(), None
             return catalog

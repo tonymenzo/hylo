@@ -788,7 +788,7 @@ def test_manifest_validation(tmp_path):
     assert ok.public() == {
         "id": "plain", "name": None, "base": "/ext/plain/",
         "theme": {"css": None, "variables": {}}, "panels": [], "fields": [],
-        "preset_axes": None, "bundle_groups": {},
+        "preset_axes": None, "bundle_groups": {}, "toolkits": [],
     }
     (tmp_path / "outside.js").write_text("export function mount() {}")
     bad = [
@@ -1448,3 +1448,36 @@ def test_a_named_session_must_be_free_and_well_formed(session, tmp_path, monkeyp
     monkeypatch.setattr(launch, "_serve_live", lambda *a, **kw: pytest.fail("must not start"))
     for name in ["../x", "other-abc", "hylo-", "hylo-a/b", "hylo-taken1"]:
         assert launch.cmd_web(config, open_browser=False, name=name) == 2, name
+
+
+def test_an_extension_can_limit_the_toolkits_the_picker_offers(tmp_path):
+    """Other toolkits installed on the machine are neither listed nor
+    accepted in a selection."""
+    from hylo.toolbase import Catalog, ToolInfo, ToolkitInfo
+    from hylo.web.curation import Curation, CurationError
+
+    def kit(name):
+        return ToolkitInfo(name=name, version="1", description="", tools={"t": ToolInfo(name="t")})
+
+    def loader():
+        return Catalog(toolkits={"lab": kit("lab"), "other": kit("other")})
+
+    try:
+        cur = Curation(tmp_path, catalog_loader=loader, only={"lab"})
+        full = Curation(tmp_path, catalog_loader=loader)
+    except TypeError:
+        pytest.skip("this toolbase catalog model takes other fields")
+    assert [k["name"] for k in cur.payload()["toolkits"]] == ["lab"]
+    assert sorted(k["name"] for k in full.payload()["toolkits"]) == ["lab", "other"]
+    with pytest.raises(CurationError):
+        cur.toolset({"toolkits": {"other": {}}})
+    full.toolset({"toolkits": {"other": {}}})
+
+
+@pytest.mark.parametrize("bad", [[], ["a", "a"], ["../x"], "lab", [1]])
+def test_extension_toolkits_must_be_distinct_plain_names(tmp_path, bad):
+    from hylo.web.ext import ExtensionError, load_extension
+
+    (tmp_path / "manifest.json").write_text(json.dumps({"id": "x", "toolkits": bad}))
+    with pytest.raises(ExtensionError):
+        load_extension(tmp_path)

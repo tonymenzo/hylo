@@ -30,6 +30,7 @@ An extension is a directory holding ``manifest.json``:
           {"when": {"pace": "quick"}, "unavailable": "Not offered yet."}
         ]
       },
+      "toolkits": ["lab", "notes"],       the only toolkits the tool picker offers
       "bundle_groups": {                  headings in the tool picker
         "<toolkit>": [{"label": "Lookup", "bundles": ["search", "fetch"]}]
       },
@@ -124,6 +125,7 @@ class Extension:
     fields: list[dict[str, Any]] = field(default_factory=list)
     preset_axes: dict[str, Any] | None = None
     bundle_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    toolkits: list[str] = field(default_factory=list)
     hook: Hook | None = None
 
     @property
@@ -147,6 +149,7 @@ class Extension:
             "fields": [dict(f) for f in self.fields],
             "preset_axes": self.preset_axes,
             "bundle_groups": self.bundle_groups,
+            "toolkits": list(self.toolkits),
         }
 
     def static_file(self, rel: str) -> tuple[bytes, str] | None:
@@ -271,7 +274,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -360,6 +363,14 @@ def load_extension(directory: Path | str) -> Extension:
         ext.preset_axes = _preset_axes(data["preset_axes"], f"{where}: preset_axes")
     if data.get("bundle_groups") is not None:
         ext.bundle_groups = _bundle_groups(data["bundle_groups"], f"{where}: bundle_groups")
+    if data.get("toolkits") is not None:
+        kits = data["toolkits"]
+        if (
+            not isinstance(kits, list) or not 1 <= len(kits) <= 50 or len(set(map(str, kits))) != len(kits)
+            or not all(isinstance(k, str) and _TOOL_NAME.match(k) for k in kits)
+        ):
+            raise ExtensionError(f"{where}: toolkits must be a list of distinct toolkit names")
+        ext.toolkits = list(kits)
     if data.get("hook") is not None:
         ext.hook = _load_hook(root, ext_id, data["hook"], where)
     return ext

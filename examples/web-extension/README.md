@@ -134,3 +134,5 @@ as it would any config file.
 
 The hook runs inside the hub, with its privileges. That is why extensions are
 named on the command line and nowhere else.
+
+`toolkits` (a list of toolkit names) limits the tool picker to those toolkits. Without it every installed toolkit is offered.

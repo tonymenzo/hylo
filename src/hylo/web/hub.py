@@ -512,7 +512,8 @@ class Hub:
         self.doctor = Doctor(doctor) if doctor else None
         self.extensions = list(extensions or [])
         self.sessions: SessionBackend = sessions or DaemonSessions()
-        self.curation = curation or Curation(project_root)
+        offered = {k for ext in self.extensions for k in ext.toolkits}
+        self.curation = curation or Curation(project_root, only=offered or None)
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
