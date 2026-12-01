@@ -1,6 +1,10 @@
 /* Example extension: restyle within the page's own variables and
    classes. Loaded after hylo's stylesheet, on the hub page and on
    every session page. */
+/* The brand name and the tabs in the system's own sans-serif, a little
+   larger; everything else keeps hylo's face. (A theme may ship .woff2
+   files in static/ and declare them with @font-face instead.) */
+:root { --font-bar: system-ui, -apple-system, "Segoe UI", sans-serif; --fs-bar: 15px; }
 .brand { letter-spacing: 1.5px; text-transform: uppercase; }
 .example-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; padding: 6px; }
 .example-card { border: 1px solid var(--faint); border-radius: 8px; padding: 10px 12px; }

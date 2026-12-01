@@ -1607,3 +1607,30 @@ def test_a_select_field_may_label_its_options(tmp_path):
     with pytest.raises(ExtensionError):
         load_extension(_make_ext(tmp_path / "c", {"id": "c", "fields": [
             {"name": "note", "type": "text", "option_labels": {"x": "X"}}]}))
+
+
+# ---------- fonts for a skin ----------
+
+
+def test_an_extension_may_ship_fonts_and_the_tokens_default_to_one_face(hubenv):
+    """A theme sets --ui / --chat / --mono, --fs-ui, --font-bar and
+    --fs-bar; left alone they are all hylo's one face and size. A font
+    file an extension ships is served as a font, and nothing is bundled."""
+    web, tmp = hubenv["web"], hubenv["tmp"]
+    fonts = tmp / "ext" / "static" / "fonts"
+    fonts.mkdir()
+    (fonts / "face.woff2").write_bytes(b"wOF2" + bytes(64))
+    (fonts / "face.ttf").write_bytes(bytes(64))
+    res = _headers(web, "/ext/demo/fonts/face.woff2", token=False)
+    assert res.status == 200 and res.getheader("Content-Type") == "font/woff2"
+    assert res.getheader("X-Content-Type-Options") == "nosniff"
+    assert _req(web, "GET", "/ext/demo/fonts/face.ttf", token=False)[0] == 404        # the list is as it was
+    css = _req(web, "GET", "/static/app.css", token=False)[1].decode()
+    for token, default in [("--ui", "var(--mono)"), ("--chat", "var(--mono)"), ("--fs-ui", "var(--fs)"),
+                           ("--font-bar", "var(--ui)"), ("--fs-bar", "var(--fs-ui)")]:
+        assert f"  {token}: {default};" in css, token
+    assert "@font-face" not in css and "url(" not in css.split("/* ---------- which font")[1]
+    hubcss = _req(web, "GET", "/static/hub.css", token=False)[1].decode()
+    assert "@font-face" not in hubcss
+    static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
+    assert not [p.name for p in static.iterdir() if p.suffix in (".woff", ".woff2", ".ttf", ".otf")]

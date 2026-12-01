@@ -41,6 +41,45 @@ web-extension/
 Only `id` is required. An unknown key, a file outside the extension directory,
 or a value of the wrong type stops the hub at start with the reason.
 
+## Theme: colours, fonts and sizes
+
+`theme.css` is loaded after hylo's own stylesheets on the hub page and on
+every session page, so it can set the tokens hylo's styles are written in.
+The colours are the `--bg`, `--fg`, `--green`, ... of hylo's `app.css`. The
+type is these, every one the same face and size unless a theme says otherwise:
+
+| token | what it is for | default |
+| --- | --- | --- |
+| `--mono` | code and data wherever they appear: code blocks and inline code, tool calls with their arguments and results, paths and file names, ids, versions, model names, times, counts and costs, the file browser and a file's contents | hylo's monospace stack |
+| `--chat` | the conversation and the agents: a chat's stream and its composer's text, the activity feed, the agent tree, the graph's agent cards, the timeline's lane labels, what the inspector says about an agent | `var(--mono)` |
+| `--ui` | the application's own chrome: bars, pane titles, labels, buttons and other controls, descriptions, hints, tooltips, toasts, empty states | `var(--mono)` |
+| `--font-bar` | the top bar's brand name and its tabs, on both pages, and nothing else in the bar | `var(--ui)` |
+| `--fs` | the size of conversation, agents, code and data | `13px` |
+| `--fs-ui` | the size of the chrome's text; its smaller steps, paddings, row heights and the form's label column are multiples of it | `var(--fs)` |
+| `--fs-bar` | the size of the brand name and the tabs; the bar's height and the tabs' padding follow it | `var(--fs-ui)` |
+
+So a theme that wants a proportional face only on the brand name and the tabs
+sets two tokens and leaves the rest of the page exactly as it is:
+
+```css
+:root { --font-bar: "My Sans", system-ui, sans-serif; --fs-bar: 15px; }
+```
+
+A theme may ship font files in its `static/` folder and declare them:
+
+```css
+@font-face {
+  font-family: "My Sans"; font-weight: 400;
+  src: url("/ext/<id>/fonts/my-sans-400.woff2") format("woff2");
+}
+```
+
+`.woff2` is among the types an extension's static files are served as (the
+list is under "Static files" below); the page's Content-Security-Policy allows
+fonts from the hub's own origin and no other, so a font must be shipped, not
+linked from elsewhere. hylo itself bundles no font. This example sets the bar
+to the system's own sans-serif, which needs no file.
+
 ## Preset axes
 
 With many presets that differ along a few lines, the form can ask for those
