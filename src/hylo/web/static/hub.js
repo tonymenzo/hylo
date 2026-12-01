@@ -206,6 +206,7 @@
     presetChanged();
   }
   function presetChanged() {
+    paintAdvanced();
     $("#start").disabled = !S.preset;
     paintCuration();
   }
@@ -281,13 +282,29 @@
   }
 
   // ---------- new session: extension fields, start ----------
+  // A select with a few options is a control like the preset's: a labelled
+  // row with one button per option.
+  function segmentField(ext, f, id) {
+    const hidden = h("input", { type: "hidden", id });
+    hidden.dataset.ext = ext.id; hidden.dataset.field = f.name; hidden.dataset.type = f.type;
+    hidden.value = f.default != null ? String(f.default) : f.options[0];
+    const labels = f.option_labels || {};
+    const buttons = f.options.map((o) => h("button", { type: "button", role: "radio", text: labels[o] || o, "data-value": o }));
+    const paint = () => { for (const b of buttons) { const on = b.dataset.value === hidden.value; b.classList.toggle("active", on); b.setAttribute("aria-checked", on ? "true" : "false"); } };
+    for (const b of buttons) b.addEventListener("click", () => { hidden.value = b.dataset.value; paint(); });
+    paint();
+    return h("div", { class: "axis" }, h("div", { class: "axis-label", id: `${id}-label`, text: f.label }),
+      h("div", { class: "seg big", role: "radiogroup", "aria-labelledby": `${id}-label` }, buttons, hidden),
+      h("div", { class: "axis-desc", text: f.help || "" }));
+  }
   function fieldInput(ext, f) {
     const id = `f-${ext.id}-${f.name}`;
+    if (f.type === "select" && f.options.length <= 5 && (f.required || f.default != null)) return segmentField(ext, f, id);
     let input;
     if (f.type === "textarea") input = h("textarea", { id, rows: 3 });
     else if (f.type === "select") {
       input = h("select", { id }, f.required ? null : h("option", { value: "", text: "—" }),
-        f.options.map((o) => h("option", { value: o, text: o })));
+        f.options.map((o) => h("option", { value: o, text: (f.option_labels || {})[o] || o })));
     } else input = h("input", { id, type: f.type === "checkbox" ? "checkbox" : f.type, step: f.type === "number" ? "any" : null });
     if (f.type === "checkbox") input.checked = f.default === true;
     else if (f.default != null) input.value = String(f.default);
@@ -303,7 +320,27 @@
       if (!ext.fields.length) continue;
       groups.push(h("div", { class: "ext-group" }, ext.fields.map((f) => fieldInput(ext, f))));
     }
-    fill($("#ext-fields"), groups.length ? [h("h3", { text: "Options" }), ...groups] : []);
+    fill($("#ext-fields"), groups);
+  }
+  // Advanced: hylo's own settings for this session. Empty means the preset's.
+  function readAdvanced() {
+    const out = {};
+    for (const el of document.querySelectorAll("#advanced input[data-adv]")) {
+      if (el.value === "") continue;
+      out[el.dataset.adv] = el.type === "number" ? Number(el.value) : el.value.trim();
+    }
+    const approve = $("#adv-approve .active")?.dataset.value;
+    if (approve) out.auto_approve = approve === "true";
+    return Object.keys(out).length ? out : null;
+  }
+  function paintAdvanced() {
+    const d = (presetById(S.preset) || {}).details || {};
+    const show = (v, none) => (v == null ? none : String(v));
+    $("#adv-model").placeholder = show(d.model, "the engine's default");
+    $("#adv-workers").placeholder = show(d.max_workers, "preset");
+    $("#adv-depth").placeholder = show(d.max_depth, "preset");
+    $("#adv-rounds").placeholder = show(d.max_tool_iterations, "preset");
+    $('#adv-approve [data-value=""]').textContent = d.auto_approve == null ? "Preset" : `Preset (${d.auto_approve ? "automatic" : "ask"})`;
   }
   function readFields() {
     const out = {};
@@ -324,6 +361,8 @@
     btn.disabled = true; status.textContent = "starting…";
     try {
       const body = { preset: S.preset, task: $("#task").value, fields: readFields() };
+      const adv = readAdvanced();
+      if (adv) body.advanced = adv;
       const c = curation();
       if (c) body.curation = c;
       const out = await call("sessions", { method: "POST", body });
@@ -560,6 +599,9 @@
     buildFields();
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     $("#new-form").addEventListener("submit", start);
+    for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
+      for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
+    });
     $("#doctor-run").addEventListener("click", () => loadDoctor(true));
     if (S.info.doctor) loadDoctor();
     if (S.info.presets) loadCatalog();

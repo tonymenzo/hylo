@@ -1497,3 +1497,45 @@ def test_extension_toolkits_must_be_distinct_plain_names(tmp_path, bad):
     (tmp_path / "manifest.json").write_text(json.dumps({"id": "x", "toolkits": bad}))
     with pytest.raises(ExtensionError):
         load_extension(tmp_path)
+
+
+def test_advanced_settings_are_checked_and_reach_the_config(session, tmp_path):  # noqa: F811
+    """The form's Advanced section changes hylo's own settings for one
+    session; every value is range-checked and nothing else is accepted."""
+    presets = tmp_path / "presets"
+    presets.mkdir()
+    (presets / "idle.yaml").write_text(PRESET)
+    backend = FakeSessions()
+    hub = Hub(store_dir=tmp_path, presets_dir=presets, sessions=backend, work_dir=tmp_path / "w")
+    try:
+        out = hub.start_session("idle.yaml", advanced={"max_workers": 3, "max_depth": 1, "max_tool_iterations": 40,
+                                                       "auto_approve": True, "model": "some-model-1"})
+        cfg = backend.configs[out["name"]]
+        assert (cfg["runtime"]["max_workers"], cfg["runtime"]["max_depth"]) == (3, 1)
+        assert cfg["runtime"]["max_tool_iterations"] == 40 and cfg["runtime"]["auto_approve"] is True
+        assert cfg["root"]["model"] == "some-model-1"
+        untouched = backend.configs[hub.start_session("idle.yaml")["name"]]
+        assert untouched["root"].get("model") != "some-model-1"
+        for bad in [
+            {"max_workers": 65}, {"max_workers": -1}, {"max_depth": 9}, {"max_depth": True}, {"max_depth": 1.5},
+            {"max_tool_iterations": 0}, {"auto_approve": "yes"}, {"model": "a b"}, {"model": "../x\n"}, {"model": ""},
+            {"store_dir": "/tmp/x"}, {"sandbox_dir": "/"}, "max_workers=3", ["max_workers"],
+        ]:
+            with pytest.raises(HubError, match="advanced"):
+                hub.start_session("idle.yaml", advanced=bad)
+    finally:
+        for name in list(backend.live):
+            backend.stop(name)
+
+
+def test_a_select_field_may_label_its_options(tmp_path):
+    ok = load_extension(_make_ext(tmp_path / "a", {"id": "a", "fields": [
+        {"name": "engine", "type": "select", "options": ["x", "y"], "option_labels": {"x": "The X one"}, "default": "x"}]}))
+    assert ok.public()["fields"][0]["option_labels"] == {"x": "The X one"}
+    for i, bad in enumerate([{"z": "not an option"}, {"x": ""}, {"x": 3}, ["x"]]):
+        with pytest.raises(ExtensionError):
+            load_extension(_make_ext(tmp_path / f"b{i}", {"id": "b", "fields": [
+                {"name": "engine", "type": "select", "options": ["x", "y"], "option_labels": bad}]}))
+    with pytest.raises(ExtensionError):
+        load_extension(_make_ext(tmp_path / "c", {"id": "c", "fields": [
+            {"name": "note", "type": "text", "option_labels": {"x": "X"}}]}))

@@ -33,6 +33,7 @@
         <div id="axes" hidden></div>
         <div id="presets" role="radiogroup" aria-labelledby="preset-title"></div>
 
+        <div id="ext-fields"></div>
         <p id="tools-note" class="dim small" hidden></p>
         <div id="tools" hidden>
           <div class="axis">
@@ -50,7 +51,25 @@
         <h3><label for="task">Initial request</label></h3>
         <textarea id="task" rows="2" placeholder="Optional. The session starts idle when this is left empty."></textarea>
 
-        <div id="ext-fields"></div>
+        <details id="advanced" class="more adv">
+          <summary>Advanced</summary>
+          <div class="adv-grid">
+            <label for="adv-model">Root model</label>
+            <input id="adv-model" type="text" data-adv="model" spellcheck="false" autocomplete="off">
+            <label for="adv-workers">Workers at once</label>
+            <input id="adv-workers" type="number" min="0" max="64" step="1" data-adv="max_workers">
+            <label for="adv-depth">Delegation depth</label>
+            <input id="adv-depth" type="number" min="0" max="8" step="1" data-adv="max_depth">
+            <label for="adv-rounds">Tool rounds per turn</label>
+            <input id="adv-rounds" type="number" min="1" max="5000" step="1" data-adv="max_tool_iterations">
+            <label for="adv-approve">Approvals</label>
+            <div id="adv-approve" class="seg big" role="radiogroup" aria-label="Approvals" data-adv="auto_approve">
+              <button type="button" role="radio" data-value="" aria-checked="true" class="active">Preset</button>
+              <button type="button" role="radio" data-value="false" aria-checked="false">Ask</button>
+              <button type="button" role="radio" data-value="true" aria-checked="false">Automatic</button>
+            </div>
+          </div>
+        </details>
         <div class="form-foot">
           <button id="start" type="submit" class="primary">Start session</button>
           <span id="start-status" class="dim" aria-live="polite"></span>

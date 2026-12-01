@@ -119,6 +119,40 @@ OPEN_REPLAYS = 8
 _PROXY_HEADERS = ("Content-Disposition",)
 
 
+# The settings of one session the form's Advanced section may change, with
+# the range each may take. They are hylo's own (``runtime`` and the root's
+# model); a preset's values stand where the form leaves one empty.
+ADVANCED_LIMITS = {"max_workers": (0, 64), "max_depth": (0, 8), "max_tool_iterations": (1, 5000)}
+_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}\Z")
+
+
+def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
+    """Apply the form's advanced settings to a preset's config, in place.
+    Every value is checked here; nothing is taken as a path or a command."""
+    if advanced is None:
+        return
+    if not isinstance(advanced, dict) or set(advanced) - {"model", "auto_approve", *ADVANCED_LIMITS}:
+        raise HubError("advanced: unknown setting")
+    runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
+    root = config.get("root") if isinstance(config.get("root"), dict) else {}
+    for key, (low, high) in ADVANCED_LIMITS.items():
+        value = advanced.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HubError(f"advanced: {key} must be a whole number from {low} to {high}")
+        runtime[key] = value
+    if advanced.get("auto_approve") is not None:
+        if not isinstance(advanced["auto_approve"], bool):
+            raise HubError("advanced: auto_approve must be true or false")
+        runtime["auto_approve"] = advanced["auto_approve"]
+    if advanced.get("model") is not None:
+        if not isinstance(advanced["model"], str) or not _MODEL.match(advanced["model"]):
+            raise HubError("advanced: that is not a model name")
+        root["model"] = advanced["model"]
+    config["runtime"], config["root"] = runtime, root
+
+
 class HubError(ValueError):
     """A request the hub refuses; the message goes to the browser."""
 
@@ -281,9 +315,12 @@ def preset_details(path: Path) -> dict[str, Any]:
     root = config.get("root") if isinstance(config.get("root"), dict) else {}
     runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
     toolbase = config.get("toolbase") if isinstance(config.get("toolbase"), dict) else None
-    for key, value in (("engine", root.get("engine")), ("model", root.get("model")), ("max_depth", runtime.get("max_depth"))):
+    for key, value in (("engine", root.get("engine")), ("model", root.get("model")), ("max_depth", runtime.get("max_depth")),
+                       ("max_workers", runtime.get("max_workers")), ("max_tool_iterations", runtime.get("max_tool_iterations"))):
         if isinstance(value, (str, int)) and not isinstance(value, bool):
             out[key] = value
+    if isinstance(runtime.get("auto_approve"), bool):
+        out["auto_approve"] = runtime["auto_approve"]
     out["toolkits"] = _toolkit_items(root.get("toolkits"))
     if isinstance(root.get("toolbase_loadout"), str):
         out["loadout"] = root["toolbase_loadout"]
@@ -755,7 +792,7 @@ class Hub:
             return cache
 
     def start_session(
-        self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None,
+        self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
     ) -> dict[str, Any]:
         """Start a session from a preset. ``fields`` maps an extension's
         id to the values of the fields it declared; ``curation`` is the
@@ -793,6 +830,7 @@ class Hub:
         if task:
             config["mode"] = "one-shot"
             config["initial_task"] = task
+        apply_advanced(config, advanced)
         try:
             curated = self.curation.apply(config, curation)
         except CurationError as exc:
@@ -1214,7 +1252,7 @@ class _HubHandler(_Handler):
         try:
             if route == "sessions":
                 return self._json(hub.start_session(
-                    data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"),
+                    data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"), data.get("advanced"),
                 ))
             if route == "loadouts":
                 try:

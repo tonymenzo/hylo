@@ -136,6 +136,12 @@ button.stop.sure { border-color: var(--red); color: var(--red); }
 }
 #new-form textarea { resize: vertical; }
 .field { margin-top: 12px; }
+#ext-fields .axis { margin-top: 4px; }
+details.adv { margin-top: 14px; font-size: 12px; }
+details.adv > summary { font-size: 12px; }
+.adv-grid { display: grid; grid-template-columns: minmax(90px, 150px) minmax(120px, 220px); gap: 6px 14px; align-items: center; margin-top: 8px; }
+#new-form .adv-grid input[type="text"], #new-form .adv-grid input[type="number"] { padding: 3px 8px; font-size: 12px; background: transparent; }
+.adv-grid .seg { justify-self: start; }
 .field > label { display: block; margin-bottom: 4px; }
 .field.check > label { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 .field .help { color: var(--dim); font-size: 12px; margin-top: 3px; }

@@ -325,7 +325,7 @@ def load_extension(directory: Path | str) -> Extension:
     names: set[str] = set()
     for i, raw_field in enumerate(fields):
         at = f"{where}: fields[{i}]"
-        spec = _keys(raw_field, {"name", "label", "type", "options", "default", "required", "help"}, at)
+        spec = _keys(raw_field, {"name", "label", "type", "options", "option_labels", "default", "required", "help"}, at)
         name = spec.get("name")
         if not isinstance(name, str) or not _FIELD_NAME.match(name) or name in names:
             raise ExtensionError(f"{at}: name must be a unique identifier")
@@ -349,7 +349,15 @@ def load_extension(directory: Path | str) -> Extension:
             ):
                 raise ExtensionError(f"{at}: a select needs options, a list of strings")
             out["options"] = list(options)
-        elif spec.get("options") is not None:
+            labels = spec.get("option_labels")
+            if labels is not None:
+                if (
+                    not isinstance(labels, dict) or set(labels) - set(options)
+                    or not all(isinstance(v, str) and 0 < len(v) <= 60 for v in labels.values())
+                ):
+                    raise ExtensionError(f"{at}: option_labels maps options to short labels")
+                out["option_labels"] = dict(labels)
+        elif spec.get("options") is not None or spec.get("option_labels") is not None:
             raise ExtensionError(f"{at}: only a select has options")
         if spec.get("default") is not None:
             out["default"] = spec["default"]
