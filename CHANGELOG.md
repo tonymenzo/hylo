@@ -8,6 +8,9 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Fixed
+- `hylo export` left out the working files of an agent whose `sandbox_dir` is outside the store (a root that works in its project's own directory). It looked only in the store's `sandboxes/`, so the record of such a run held the conversation and no files. It now also takes the directory the journal records for each agent, when it is still there: copied once when several agents share it (the manifest's `shared_sandboxes` says who shares whose), never a directory that holds the store or the export, a filesystem root or a home directory, and without hylo's own `.hylo/` bookkeeping.
+
 ## [0.3.5] — 2026-11-24
 
 ### Fixed

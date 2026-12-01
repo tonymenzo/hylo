@@ -147,3 +147,56 @@ def test_export_refuses_to_overwrite_and_never_ships_codex_homes(tmp_path):
             pass
     finally:
         rt.shutdown()
+
+
+def test_export_includes_a_working_directory_outside_the_store(tmp_path):
+    """A root given its own ``sandbox_dir`` (a project's workspace, say)
+    works outside the store. Its files are part of the record; a child that
+    shares the directory is not copied a second time; and a directory that
+    holds the store itself is never taken."""
+    store = tmp_path / "project" / ".hylo" / "store"
+    workspace = tmp_path / "project" / "workspace"
+    workspace.mkdir(parents=True)
+    rt = Runtime(store_dir=store, session_id="s2", engine_factory=FakeEngine)   # never stepped
+    logs = rt.session_dir / "agents"
+
+    def listener(rec):
+        rec.event_log = EventLog(logs / f"{rec.addr.id}.jsonl")
+        rec.event_log.emit({"kind": "chunk", "text": "hello"})
+
+    rt._spawn_listener = listener
+    try:
+        root = rt.root(AgentSpec(role_prompt="lead", label="root", sandbox_dir=str(workspace)))
+        write_manifest(rt.session_dir, name="s2", config={"root": {"role_prompt": "lead"}}, runtime=rt)
+        spawn_impl(token=rt.record_for(root).token, role_prompt="compute", label="worker")
+        deadline = time.time() + 10
+        while time.time() < deadline and len(summarize(rt.session_dir)["agents"]) < 2:
+            time.sleep(0.05)
+        (workspace / "LOG.md").write_text("the work\n")
+        (workspace / "scripts").mkdir()
+        (workspace / "scripts" / "check.py").write_text("print(1)\n")
+        (workspace / ".claude").mkdir()
+        (workspace / ".claude" / "settings.json").write_text("{}")
+        out = tmp_path / "export"
+        rep = export_session(rt.session_dir, out, store_dir=store)
+        agents = summarize(rt.session_dir)["agents"]
+        ids = {("worker" if a.get("parent") else "root"): a["id"] for a in agents}
+        assert len(agents) == 2, agents
+        copy = out / "sandboxes" / ids["root"]
+        assert (copy / "LOG.md").read_text() == "the work\n"
+        assert (copy / "scripts" / "check.py").is_file()
+        assert not (copy / ".claude").exists()                  # harness plumbing stays out
+        assert not (out / "sandboxes" / ids["worker"]).exists()   # shared, copied once
+        contents = json.loads((out / "manifest.json").read_text())["export"]["contents"]
+        assert contents["shared_sandboxes"] == {ids["worker"]: ids["root"]}
+        assert rep["sandbox_files"] == 2
+
+        # A recorded directory that contains the store is refused.
+        from hylo.export import _sandbox_of
+        agent = {"id": "nobody"}
+        assert _sandbox_of(agent, rt.session_dir, store, str(tmp_path / "project"), out) is None
+        assert _sandbox_of(agent, rt.session_dir, store, "/", out) is None
+        assert _sandbox_of(agent, rt.session_dir, store, str(Path.home()), out) is None
+        assert _sandbox_of(agent, rt.session_dir, store, "relative/dir", out) is None
+    finally:
+        rt.shutdown()
