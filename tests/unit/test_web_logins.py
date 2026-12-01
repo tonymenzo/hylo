@@ -291,7 +291,7 @@ def test_a_code_must_be_plain_characters(env):
         status, out = env.post("code", engine="claude_agent", code=code)
         assert status == 400 and "code" in out["error"], repr(code)
         assert all(not isinstance(code, str) or len(code) < 3 or code not in body for body in env.bodies)
-    assert not (env.state / "claude.stdin").exists()
+    assert _nothing_sent(env.state / "claude.stdin")
     assert env.engine("claude_agent")["attempt"]["state"] == "waiting"      # still waiting for a real one
     assert env.post("code", engine="claude_agent")[0] == 400                # no code at all
     assert valid_code("abc#DEF-_~!") and valid_code("x" * 4096)
@@ -323,6 +323,13 @@ def test_a_refused_code_ends_the_attempt_as_failed(env):
     assert env.post("login", engine="claude_agent")[1]["attempt"]["state"] == "waiting"
 
 
+def _nothing_sent(record: Path) -> bool:
+    """The stand-in CLI records what it read from stdin. When its attempt is
+    ended, it may be killed before it writes that record, or see its stdin
+    closed and record the empty read; either way nothing was sent to it."""
+    return not record.exists() or record.read_text() == ""
+
+
 # ---------- the link the page is given ----------
 
 
@@ -340,7 +347,7 @@ def test_a_link_that_is_not_the_engines_own_is_refused(env, mode, shown):
     assert row["attempt"]["url"] is None and row["attempt"]["error"] == BAD_OUTPUT and not row["attempt"]["needs_code"]
     assert all(shown not in body for body in env.bodies)
     assert env.post("code", engine="claude_agent", code=GOOD_CODE)[0] == 409
-    assert not (env.state / "claude.stdin").exists()
+    assert _nothing_sent(env.state / "claude.stdin")
     proc = env.logins._attempts["claude_agent"].proc
     assert _wait(lambda: proc.poll() is not None)
 
