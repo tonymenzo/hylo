@@ -868,3 +868,101 @@ def test_a_spec_that_names_an_alias_is_resolved_without_starting_the_cli(monkeyp
     assert probes == [1] and spec.model == "opus"
     # the full catalog (what a model menu or ModelCatalog shows) names what each alias is
     assert next(e for e in hub.entries() if e.model == "opus").resolves_to == "claude-opus-9"
+
+
+def test_only_a_sessions_root_is_connected_in_the_background(tmp_path, monkeypatch):
+    """A worker connects at its first message, as before: a team does not
+    launch several CLIs at once and an idle worker holds no process."""
+    pytest.importorskip("claude_agent_sdk")
+    from unittest.mock import patch
+
+    import hylo.engines.claude_agent as ca
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    from hylo.tools.primitives import spawn_impl
+    connects = []
+
+    class _Client:
+        def __init__(self, options):
+            pass
+
+        async def connect(self):
+            connects.append(1)
+
+        async def get_server_info(self):
+            return {}
+
+        async def disconnect(self):
+            pass
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent"))
+    child = rt.address_by_id(spawn_impl(token=rt.record_for(root).token, role_prompt="w", label="w")["address"])
+    with patch("claude_agent_sdk.ClaudeSDKClient", _Client):
+        monkeypatch.setenv("HYLO_WARM_CONNECT", "1")
+        worker = ca.ClaudeAgentEngine(record=rt.record_for(child), runtime=rt, sandbox_dir=tmp_path)
+        assert worker._warm_future is None and not worker._connected
+        lead = ca.ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+        lead._warm_future.result(timeout=5)
+        assert lead._connected and connects == [1]
+        # off: nobody is connected until a message comes
+        monkeypatch.setenv("HYLO_WARM_CONNECT", "0")
+        quiet = ca.ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+        assert quiet._warm_future is None and not quiet._connected and connects == [1]
+    for e in (worker, lead, quiet):
+        e.shutdown()
+    rt.shutdown()
+
+
+def test_a_cli_that_cannot_be_started_is_said_in_plain_words(tmp_path, monkeypatch):
+    """Not installed, or it would not start: the chat shows one sentence
+    about what is wrong, not an exception's name or a traceback."""
+    pytest.importorskip("claude_agent_sdk")
+    from unittest.mock import patch
+
+    from claude_agent_sdk import CLINotFoundError
+
+    import hylo.engines.claude_agent as ca
+    from hylo.driver import Driver
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    monkeypatch.setenv("HYLO_WARM_CONNECT", "1")
+    errors = [CLINotFoundError("Claude Code not found", "/nowhere/claude"), RuntimeError("exit code 1\nTraceback (most recent call last):\n  File x")]
+
+    class _Client:
+        def __init__(self, options):
+            pass
+
+        async def connect(self):
+            raise errors[0]
+
+        async def disconnect(self):
+            pass
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent"))
+    with patch("claude_agent_sdk.ClaudeSDKClient", _Client):
+        engine = ca.ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+    engine._warm_future.result(timeout=5)                    # the background attempt failed, silently
+    with pytest.raises(ca.EngineStartError) as exc:
+        engine.step("go")
+    assert str(exc.value) == ("Claude Code is not installed here: the claude program was not found. "
+                              "Install it, or choose another harness.")
+    errors.pop(0)
+    with pytest.raises(ca.EngineStartError) as exc2:
+        engine.step("go")
+    assert str(exc2.value) == "Claude Code could not be started: exit code 1" and "Traceback" not in str(exc2.value)
+    # what the chat is given: the sentence alone for these, the type's name for anything else
+    shown = []
+
+    class _Log:
+        def emit(self, event):
+            shown.append(event)
+
+    class _Agent:
+        record = type("R", (), {"event_log": _Log()})()
+    driver = Driver.__new__(Driver)
+    driver.agent = _Agent()
+    for e in (exc.value, ca.ClaudeAPIError("authentication_failed: Not logged in · Please run /login"), KeyError("boom")):
+        driver._emit_engine_error(e)
+    assert [s["text"] for s in shown] == [str(exc.value), "authentication_failed: Not logged in · Please run /login", "KeyError: 'boom'"]
+    engine.shutdown()
+    rt.shutdown()

@@ -445,14 +445,17 @@ class ClaudeAgentEngine:
         # ``_client.connect()`` shells out to the ``claude`` CLI (and starts
         # the agent's tool servers) and can take 1–30s. It is never done
         # here, so ``Spawn`` over MCP returns immediately and the parent
-        # isn't held by a child's CLI startup. It is started in the
-        # background instead (``_warm_up``), so by the time the first
-        # message arrives the CLI is usually up; a first ``step`` that
-        # comes sooner waits for that same connect, under one lock.
+        # isn't held by a child's CLI startup. A worker connects at its
+        # first message: a team does not launch several CLIs at once, and
+        # an idle worker holds no process. The session's root is connected
+        # in the background as soon as it exists (``_warm_up``), so the
+        # user's first message usually finds the CLI up; one that comes
+        # sooner waits for that same connect, under one lock.
+        # ``HYLO_WARM_CONNECT=0``: the root too connects at its first message.
         self._connected = False
         self._connect_lock: asyncio.Lock | None = None
         self._warm_future: Any = None
-        if os.environ.get("HYLO_WARM_CONNECT", "1") != "0":
+        if record.parent is None and os.environ.get("HYLO_WARM_CONNECT", "1") != "0":
             self._warm_up()
         else:
             self._start_model_probe(sdk_env)
@@ -678,7 +681,17 @@ class ClaudeAgentEngine:
             if self._connected:
                 return
             mark(f"{self._record.addr.id}: connecting to the CLI")
-            await self._client.connect()
+            try:
+                await self._client.connect()
+            except Exception as exc:
+                # Said to the user as it is: what is wrong, not an exception's name.
+                if type(exc).__name__ == "CLINotFoundError":
+                    raise EngineStartError(
+                        "Claude Code is not installed here: the claude program was not found. "
+                        "Install it, or choose another harness."
+                    ) from exc
+                first = (str(exc).strip().splitlines() or ["no reason given"])[0][:300]
+                raise EngineStartError(f"Claude Code could not be started: {first}") from exc
             self._connected = True
             mark(f"{self._record.addr.id}: CLI connected (its MCP servers started)")
             try:
@@ -952,8 +965,16 @@ class ClaudeAgentEngine:
         return build_system_prompt(record, runtime, engine)
 
 
+class EngineStartError(RuntimeError):
+    """The CLI could not be started. The message is for the user."""
+
+    plain = True
+
+
 class ClaudeAPIError(RuntimeError):
     """A turn the Claude CLI ended on a failed API call."""
+
+    plain = True    # the CLI's own words ("Not logged in · Please run /login"), shown as they are
 
 
 @functools.cache

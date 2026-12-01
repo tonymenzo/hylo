@@ -104,9 +104,13 @@ and an export hold the same text as before. Codex's `exec` output gives a
 reply only when it is complete. `runtime.stream_replies: false` in a config
 gives whole messages on every engine.
 
-The CLI behind a Claude Code agent is started in the background when the
-agent is created, so the first message usually finds it up
-(`HYLO_WARM_CONNECT=0` leaves it to the first message). `HYLO_TIMING=1` in
+The CLI behind a session's root agent, when it runs on Claude Code, is
+started in the background as soon as the session exists, so the first
+message usually finds it up. Workers start theirs at their first message, so
+a team does not launch several at once and an idle worker holds no process.
+`HYLO_WARM_CONNECT=0` leaves the root's to its first message too. If the CLI
+cannot be started, the chat says so in one sentence when a message is sent
+("Claude Code is not installed here: …"). `HYLO_TIMING=1` in
 the environment of `hylo web` prints where a start and a first turn spend
 their time, one line per phase, to the session's log.
 
