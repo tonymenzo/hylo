@@ -80,8 +80,19 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .pk-kit.on .pk-kit-name { color: var(--green); }
 .pk-version { color: var(--dim); font-size: 11px; }
 .pk-kit-tools { margin-left: auto; display: inline-flex; gap: 4px; flex: none; }
-.pk-kit-body { padding: 2px 0 2px 26px; }
-.pk-group { margin-top: 6px; }
+/* Groups of bundles side by side, each a quiet card; lists that need the
+   width (loose tools, skills) take a full row. */
+.pk-kit-body { padding: 8px 0 4px 26px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; align-items: start; }
+.pk-group { border: 1px solid var(--bg-3); border-radius: 7px; padding: 6px 8px 6px; min-width: 0; }
+.pk-group.wide { grid-column: 1 / -1; border: none; padding: 0 2px; }
+.pk-group .pk-bundle .pk-desc { display: none; }
+.pk-group .pk-bundle.off .pk-desc { display: block; }
+.pk-group .pk-bundle .pk-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-skills-twist { border: none; background: none; cursor: pointer; padding: 2px 0; }
+.pk-skills-twist:hover { color: var(--fg); }
+.curation-foot { margin: 6px 0 2px; }
+#tools { margin-top: 10px; }
+#tools .axis-desc { max-width: 78ch; }
 .pk-group-head { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding: 2px 0; }
 .pk-group-head label { cursor: pointer; }
 .pk-bundle, .pk-tool { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px; border-radius: 5px; min-width: 0; }

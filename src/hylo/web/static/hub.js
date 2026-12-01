@@ -261,10 +261,13 @@
     const starts = d.loadout ? `the loadout ${d.loadout}` : itemsText(d.toolkits, "no toolkits");
     const ceiling = d.ceiling == null ? "nothing more" : ceilingText(d.ceiling, "nothing more");
     let hint;
-    if (manual) hint = `The root agent starts with exactly what you pick (${Picker.summary()}), and nothing beyond it can be granted. If it has workers, it can still hand parts of this to them.`;
-    else if (S.narrow) hint = `The root agent starts with the preset's toolkits (${starts}) where your limit allows, and may take at most what you pick: ${Picker.summary()}.`;
-    else hint = `The root agent starts with the preset's toolkits (${starts}) and may give itself and its workers more, up to ${ceiling}.`;
+    if (manual) hint = `Selection: ${Picker.summary()}.`;
+    else if (S.narrow) hint = `Starts with ${starts}, within the selection. Ceiling: ${Picker.summary()}.`;
+    else hint = `Starts with ${starts}. Ceiling: ${ceiling}.`;
     $("#curation-hint").textContent = hint;
+    $("#curation-desc").textContent = manual
+      ? "The root agent works with a fixed selection of tools. Nothing outside the selection can be granted; workers receive subsets of it."
+      : "The root agent acquires tools as the work requires, for itself and its workers, up to a ceiling.";
     $("#narrow-row").hidden = manual;
     $("#picker").hidden = !(manual || S.narrow);
   }

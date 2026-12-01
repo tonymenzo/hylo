@@ -21,6 +21,7 @@
     const state = new Map();     // toolkit name -> { on, tools: Set, off: Set (skills switched off) }
     const open = new Set();      // expanded bundles, as "kit/bundle"
     const closedKits = new Set();
+    const openSkills = new Set();   // toolkits whose skills list is shown
     let query = "";
     let root = null, list = null, summaryEl = null, loadoutSel = null, saveBox = null;
 
@@ -135,7 +136,7 @@
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     function summary() {
       const c = counts();
-      if (!c.toolkits) return "nothing selected";
+      if (!c.toolkits) return "no tools selected";
       return [plural(c.toolkits, "toolkit"), plural(c.bundles, "bundle"), plural(c.tools, "tool"), plural(c.skills, "skill")].join(" · ");
     }
 
@@ -217,12 +218,20 @@
       const skills = ix.skills.filter((k) => hit(k.name, k.description));
       const body = [
         ...groups,
-        loose.length ? h("div", { class: "pk-group" },
+        loose.length ? h("div", { class: "pk-group wide" },
           h("div", { class: "pk-group-head plain", text: kit.bundles.length ? "Tools in no bundle" : "Tools" }),
           h("div", { class: "pk-tools flat" }, loose.map((t) => toolRow(name, t, true)))) : null,
-        skills.length ? h("div", { class: "pk-group" },
-          h("div", { class: "pk-group-head plain", text: "Skills" }),
-          h("div", { class: "pk-skills" }, skills.map((k) => {
+        skills.length ? h("div", { class: "pk-group wide" },
+          (() => {
+            const shown = openSkills.has(name) || !!query;
+            const on = ix.skills.filter((k) => skillOn(name, k)).length;
+            const b = h("button", { type: "button", class: "pk-group-head plain pk-skills-twist", "aria-expanded": shown ? "true" : "false",
+              text: `${shown ? "▾" : "▸"} Skills · ${on} of ${ix.skills.length} included`,
+              onclick: () => { openSkills.has(name) ? openSkills.delete(name) : openSkills.add(name); render(); } });
+            b.dataset.key = `xs:${name}`;
+            return b;
+          })(),
+          !(openSkills.has(name) || query) ? null : h("div", { class: "pk-skills" }, skills.map((k) => {
             const follows = k.bundle && !skillOn(name, k) && !s.off.has(k.name);
             const id = `pk-${name}-s-${k.name}`;
             return h("label", { class: `pk-tool${included(name) && !follows ? "" : " off"}`, for: id,
@@ -244,7 +253,7 @@
         onclick: () => { closedKits.has(name) ? closedKits.delete(name) : closedKits.add(name); render(); } });
       twist.dataset.key = `xk:${name}`;
       const button = (label, on) => {
-        const b = h("button", { type: "button", class: "small-btn", text: label, onclick: () => { setKit(name, on); changed(); } });
+        const b = h("button", { type: "button", class: "small-btn", text: label === "all" ? "All" : "None", onclick: () => { setKit(name, on); changed(); } });
         b.dataset.key = `k${on ? "all" : "none"}:${name}`;
         return b;
       };
@@ -277,7 +286,7 @@
     async function refreshLoadouts() {
       let data;
       try { data = await call("loadouts"); } catch { return; }
-      fill(loadoutSel, h("option", { value: "", text: "a loadout…" }),
+      fill(loadoutSel, h("option", { value: "", text: "Loadout…" }),
         data.loadouts.map((l) => h("option", { value: l.name, text: l.scope === "project" ? l.name : `${l.name} (${l.scope})` })));
       loadoutSel.hidden = !data.loadouts.length;
     }
@@ -291,10 +300,10 @@
       loadoutSel.value = "";
     }
     function saveControls() {
-      const name = h("input", { type: "text", class: "pk-save-name", placeholder: "loadout name", maxlength: 64, spellcheck: "false", "aria-label": "Loadout name" });
-      const btn = h("button", { type: "button", class: "small-btn", text: "save" });
+      const name = h("input", { type: "text", class: "pk-save-name", placeholder: "Name", maxlength: 64, spellcheck: "false", "aria-label": "Loadout name" });
+      const btn = h("button", { type: "button", class: "small-btn", text: "Save" });
       let replace = false;
-      name.addEventListener("input", () => { replace = false; btn.textContent = "save"; });
+      name.addEventListener("input", () => { replace = false; btn.textContent = "Save"; });
       async function save() {
         const value = name.value.trim();
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) { toast("A loadout name is letters, digits, - and _.", true); return; }
@@ -304,19 +313,19 @@
           if (res.status === 409) { replace = true; btn.textContent = `replace ${value}?`; return; }
           if (!res.ok) throw new Error(res.data.error || "could not save");
           toast(`Saved loadout ${value}.`);
-          replace = false; btn.textContent = "save"; name.value = "";
+          replace = false; btn.textContent = "Save"; name.value = "";
           refreshLoadouts();
         } catch (e) { toast(`save: ${e.message || e}`, true); }
         finally { btn.disabled = false; }
       }
       btn.addEventListener("click", save);
       name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
-      return h("span", { class: "pk-save" }, h("span", { class: "dim", text: "save as" }), name, btn);
+      return h("span", { class: "pk-save" }, h("span", { class: "dim", text: "Save as loadout" }), name, btn);
     }
 
     // ---------- mount ----------
     function mount(container) {
-      const search = h("input", { type: "search", class: "pk-search", placeholder: "find a bundle, tool or skill", spellcheck: "false", autocomplete: "off", "aria-label": "Find a bundle, tool or skill" });
+      const search = h("input", { type: "search", class: "pk-search", placeholder: "Search bundles, tools and skills", spellcheck: "false", autocomplete: "off", "aria-label": "Find a bundle, tool or skill" });
       search.addEventListener("input", () => { query = search.value.trim().toLowerCase(); render(); });
       search.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
       loadoutSel = h("select", { class: "pk-loadouts", "aria-label": "Start from a loadout", hidden: true });
@@ -326,9 +335,9 @@
       list = h("div", { class: "pk-list" });
       root = h("div", { class: "picker" },
         h("div", { class: "pk-bar" }, search,
-          h("span", { class: "pk-from" }, h("span", { class: "dim", text: "start from" }),
-            h("button", { type: "button", class: "small-btn", text: "nothing", onclick: () => { clear(); changed(); } }),
-            h("button", { type: "button", class: "small-btn", text: "everything", onclick: () => { for (const n of kits.keys()) setKit(n, true); changed(); } }),
+          h("span", { class: "pk-from" }, h("span", { class: "dim", text: "Select" }),
+            h("button", { type: "button", class: "small-btn", text: "None", onclick: () => { clear(); changed(); } }),
+            h("button", { type: "button", class: "small-btn", text: "All", onclick: () => { for (const n of kits.keys()) setKit(n, true); changed(); } }),
             loadoutSel),
           saveBox),
         summaryEl, list);

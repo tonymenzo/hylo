@@ -36,28 +36,33 @@
       <form id="new-form" class="pane" autocomplete="off">
         <h2 class="pane-title">new session</h2>
 
-        <h3 id="preset-title">Preset</h3>
+        <h3 id="preset-title">Configuration</h3>
         <div id="axes" hidden></div>
         <div id="presets" role="radiogroup" aria-labelledby="preset-title"></div>
 
-        <h3><label for="task">First task <span class="dim">(optional)</span></label></h3>
-        <textarea id="task" rows="3" placeholder="What should the root agent do first? Leave empty to start idle."></textarea>
-
-        <h3 id="tools-title">Tools</h3>
         <p id="tools-note" class="dim small" hidden></p>
         <div id="tools" hidden>
-          <div id="curation-mode" class="seg" role="radiogroup" aria-labelledby="tools-title">
-            <button type="button" role="radio" data-mode="dynamic" aria-checked="true" class="active">The agent chooses</button>
-            <button type="button" role="radio" data-mode="manual" aria-checked="false">I choose</button>
+          <div class="axis">
+            <div class="axis-label" id="tools-title">Tool curation</div>
+            <div id="curation-mode" class="seg big" role="radiogroup" aria-labelledby="tools-title">
+              <button type="button" role="radio" data-mode="dynamic" aria-checked="true" class="active">Dynamic</button>
+              <button type="button" role="radio" data-mode="manual" aria-checked="false">Manual</button>
+            </div>
+            <div id="curation-desc" class="axis-desc"></div>
           </div>
-          <p id="curation-hint" class="hint"></p>
-          <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Limit what the agent may take</label>
+          <div class="axis-foot curation-foot">
+            <span id="curation-hint" class="dim"></span>
+            <label id="narrow-row" class="toggle small"><input type="checkbox" id="narrow"> Restrict the ceiling</label>
+          </div>
           <div id="picker" hidden></div>
         </div>
 
+        <h3><label for="task">Initial request</label></h3>
+        <textarea id="task" rows="3" placeholder="Optional. The session starts idle when this is left empty."></textarea>
+
         <div id="ext-fields"></div>
         <div class="form-foot">
-          <button id="start" type="submit" class="primary">start session</button>
+          <button id="start" type="submit" class="primary">Start session</button>
           <span id="start-status" class="dim" aria-live="polite"></span>
         </div>
       </form>

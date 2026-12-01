@@ -153,12 +153,12 @@ in.
 **Tools.** When hylo's toolbase support is installed and the project has
 toolkits, the form asks who decides what the agents may use:
 
-- *The agent chooses* (the default) runs the preset as written: the root starts
+- *Dynamic* (the default) runs the preset as written: the root starts
   with the preset's `root.toolkits` and may give itself and its workers more,
   up to the preset's ceiling (`toolbase.authority`). You can narrow that
   ceiling with the picker; the starting toolkits are then kept where they fit
   under it.
-- *I choose* makes your selection both `root.toolkits` and the ceiling, so the
+- *Manual* makes your selection both `root.toolkits` and the ceiling, so the
   root starts with exactly that and nothing beyond it can be granted. A root
   with workers can still hand parts of it to them.
 
