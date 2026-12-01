@@ -32,6 +32,8 @@
   const BASE = location.pathname.replace(/\/[^/]*$/, "");
   const POLL_SNAPSHOT_MS = 1000;
   const POLL_EVENTS_MS = 400;
+  const POLL_WRITING_MS = 120;     // while an agent of an open chat is in a turn
+  let expectReplyUntil = 0;        // a message was just sent: its turn is about to open
   const POLL_DETAIL_MS = 2000;
   const POLL_VIEW_MS = 2000;
   const MAX_COLUMNS = 4;
@@ -285,6 +287,33 @@
   /** Set while a file's markdown renders: ``image(src, alt)`` and
    *  ``link(href, label)`` resolve relative targets (files.js). */
   let MD_CTX = null;
+  /** A reply's text while it is still being written, made safe to
+   *  render: a display formula that has opened and not yet closed
+   *  ($$…, \[…) is left out until it does, as is a \(…; a code fence
+   *  left open is drawn as code up to where the text ends, which is how
+   *  it will look. Outside an open fence only. */
+  function whileWriting(text) {
+    let fenced = false, open = -1, at = 0;
+    for (const line of text.split("\n")) {
+      const fence = FENCE.test(line);
+      if (fence) { fenced = !fenced; open = -1; }
+      else if (!fenced) {
+        const re = /\$\$|\\\[|\\\]|\\\(|\\\)/g;
+        let m;
+        while ((m = re.exec(line))) {
+          const tok = m[0];
+          if (open < 0) { if (tok === "$$" || tok === "\\[" || tok === "\\(") open = at + m.index; }
+          else {
+            const how = text.slice(open, open + 2);
+            if ((how === "$$" && tok === "$$") || (how === "\\[" && tok === "\\]") || (how === "\\(" && tok === "\\)")) open = -1;
+          }
+        }
+      }
+      at += line.length + 1;
+    }
+    // Only a formula near the end is one being written; an opener far back is just text.
+    return open >= 0 && !fenced && text.length - open < 1200 ? text.slice(0, open).replace(/\s+$/, "") + " …" : text;
+  }
   function renderMarkdown(text, ctx) {
     if (ctx === undefined) return markdownBlocks(text);
     const prev = MD_CTX;
@@ -1031,16 +1060,22 @@
       );
     }
     tick() { if (this.turn && !this.turn.done && (this.live || this.clock)) this.paintTurn(); }
-    /** Re-render the streaming reply as markdown at most every 150 ms:
-     *  tables and math appear as they arrive, without re-typesetting
-     *  per token. */
+    /** Re-render the streaming reply as markdown, the whole of it each
+     *  time (so it is laid out exactly as the finished reply will be),
+     *  but no more often than the last rendering could afford: a reply
+     *  that takes 40 ms to typeset is redrawn every 120 ms, a short one
+     *  every 80. A formula still being written is held back until it
+     *  closes, so its source never flashes by. */
     paintStream() {
       const st = this.stream;
       if (!st || st.timer) return;
       st.timer = setTimeout(() => {
         st.timer = null;
-        if (this.stream === st) st.el.replaceChildren(renderMarkdown(st.text));
-      }, 150);
+        if (this.stream !== st) return;
+        const t0 = performance.now();
+        st.el.replaceChildren(renderMarkdown(whileWriting(st.text)));
+        st.cost = performance.now() - t0;
+      }, Math.min(600, Math.max(80, 3 * (st.cost || 0))));
     }
     finishStream(toolCalls, ts) {
       const st = this.stream;
@@ -1442,6 +1477,7 @@
         this.textarea.style.height = "auto";
         this.files = [];
         this.paintFiles();
+        expectReplyUntil = Date.now() + 4000;      // the reply is asked for often from now
         try { await post("send", paths.length ? { addr: this.addr, body: text, attachments: paths } : { addr: this.addr, body: text }); }
         catch { this.textarea.value = text; discard(this.addr, paths); return; }
       } catch (e) {
@@ -2524,7 +2560,18 @@
     if (!S.live) return;
     let snapBusy = false, evBusy = false, detBusy = false, viewBusy = false;
     setInterval(async () => { if (snapBusy) return; snapBusy = true; await refreshSnapshot(); snapBusy = false; }, POLL_SNAPSHOT_MS);
-    setInterval(async () => { if (evBusy) return; evBusy = true; await Promise.all(S.columns.map((c) => c.poll())); evBusy = false; }, POLL_EVENTS_MS);
+    // The agents' logs: asked for again as soon as the last answer is in and a
+    // short pause has passed, shorter while a reply is being written, so its
+    // text flows instead of arriving in steps.
+    const events = async () => {
+      if (!evBusy) {
+        evBusy = true;
+        try { await Promise.all(S.columns.map((c) => c.poll())); } finally { evBusy = false; }
+      }
+      const writing = !document.hidden && (Date.now() < expectReplyUntil || S.columns.some((c) => c.renderer?.turn && !c.renderer.turn.done));
+      setTimeout(events, writing ? POLL_WRITING_MS : POLL_EVENTS_MS);
+    };
+    events();
     setInterval(async () => { if (detBusy) return; detBusy = true; await Promise.all(S.columns.map((c) => c.refreshDetail())); detBusy = false; }, POLL_DETAIL_MS);
     setInterval(async () => {
       if (viewBusy || document.hidden) return;
