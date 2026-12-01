@@ -1,0 +1,34 @@
+{
+  "id": "example",
+  "name": "Example Lab",
+  "theme": {
+    "css": "theme.css",
+    "variables": {
+      "--green": "#7aa2f7",
+      "--green-mid": "#6b8fe0",
+      "--green-soft": "#7aa2f733",
+      "--border-quiet": "#33467c",
+      "--header": "#1f2335"
+    }
+  },
+  "panels": [
+    {"id": "overview", "title": "overview", "where": "home", "module": "overview.js"},
+    {"id": "summary", "title": "summary", "where": "session", "module": "summary.js"}
+  ],
+  "fields": [
+    {
+      "name": "max_depth",
+      "label": "Deepest level of sub-agents",
+      "type": "number",
+      "default": 2,
+      "help": "0 keeps the root agent on its own."
+    },
+    {
+      "name": "notes",
+      "label": "Standing instructions",
+      "type": "textarea",
+      "help": "Added to the end of the root agent's role prompt."
+    }
+  ],
+  "hook": "hook.py"
+}
