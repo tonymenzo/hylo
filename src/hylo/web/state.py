@@ -80,6 +80,7 @@ class SessionView:
         self.live = live
         self.until = until
         self._parse_cache: dict[str, _ParsedLog] = {}
+        self._uploads: set[str] = set()   # attachments taken in and not yet sent
         self._config: dict[str, Any] = {}  # a replay's recorded config (manifest)
         self._cache_lock = threading.Lock()
 
@@ -677,19 +678,67 @@ class SessionView:
     def attach(self, addr_id: str, name: Any, stream: Any, length: int, *, limit: int) -> dict[str, Any]:
         """Write an uploaded file into the agent's ``inbox/``."""
         self._require_live()
-        return _attach.store(self._sandbox_for_writing(addr_id), name, stream, length, limit=limit)
+        box = self._sandbox_for_writing(addr_id)
+        out = _attach.store(box, name, stream, length, limit=limit)
+        with self._cache_lock:
+            self._uploads.add(str(box.resolve() / out["path"]))
+        return out
+
+    def _forget_uploads(self, box: Path, items: list[tuple[str, int]], *, remove: bool) -> list[str]:
+        """Uploads that are now part of a message (kept), or whose
+        message was not sent (``remove``: deleted). Only files this
+        process took in and has not yet sent are ever deleted."""
+        gone = []
+        for rel, _size in items:
+            path = box.resolve() / rel
+            with self._cache_lock:
+                pending = str(path) in self._uploads
+                self._uploads.discard(str(path))
+            if remove and pending:
+                try:
+                    path.unlink()
+                    gone.append(rel)
+                except OSError:
+                    pass
+        return gone
+
+    def discard_attachments(self, addr_id: str, attachments: Any) -> dict[str, Any]:
+        """Remove uploads whose message did not go out."""
+        self._require_live()
+        if not isinstance(attachments, list):
+            raise _attach.AttachError("attachments must be a list")
+        addr = self._addr(addr_id)
+        root = files.sandbox_dir(self.runtime.record_for(addr), self.runtime) if addr is not None else None
+        if root is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        items = _attach.check(root, attachments, limit=1 << 62) if attachments else []
+        return {"ok": True, "removed": self._forget_uploads(root, items, remove=True)}
 
     def send(
         self, addr_id: str, body: Any, attachments: Any = None, *,
         attachments_limit: int = _attach.MAX_MESSAGE_BYTES,
     ) -> dict[str, Any]:
         self._require_live()
-        if attachments:
-            items = _attach.check(self._sandbox_for_writing(addr_id), attachments, limit=attachments_limit)
-            body = _attach.with_attachments(body, items)
-        elif attachments is not None and not isinstance(attachments, list):
-            raise _attach.AttachError("attachments must be a list")
-        return self.control._send(addr_id, body)  # noqa: SLF001
+        if not attachments:
+            if attachments is not None and not isinstance(attachments, list):
+                raise _attach.AttachError("attachments must be a list")
+            return self.control._send(addr_id, body)  # noqa: SLF001
+        addr = self._addr(addr_id)
+        root = files.sandbox_dir(self.runtime.record_for(addr), self.runtime) if addr is not None else None
+        if root is None:
+            raise _attach.AttachError(f"unknown agent {addr_id!r}")
+        items = _attach.check(root, attachments, limit=attachments_limit)
+        # From here on, a message that does not go out takes the files
+        # it uploaded with it: nothing is left in the inbox unannounced.
+        try:
+            if self.runtime.record_for(addr).status == "terminated":
+                raise _attach.AttachError("this agent has ended")
+            out = self.control._send(addr_id, _attach.with_attachments(body, items))  # noqa: SLF001
+        except Exception:
+            self._forget_uploads(root, items, remove=True)
+            raise
+        self._forget_uploads(root, items, remove=not out.get("ok"))
+        return out
 
     def terminate(self, addr_id: str, cascade: bool = True) -> dict[str, Any]:
         self._require_live()

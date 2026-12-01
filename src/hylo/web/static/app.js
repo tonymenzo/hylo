@@ -520,6 +520,16 @@
     if (!res.ok || data.ok === false) throw new Error(`${file.name}: ${data.error || res.statusText}`);
     return data;
   }
+  /** Take back uploads whose message did not go out (quietly: the
+   *  failure that led here has been reported already). */
+  function discard(addr, paths) {
+    if (!paths || !paths.length) return;
+    fetch(`${BASE}/api/attach/discard`, {
+      method: "POST",
+      headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ addr, attachments: paths }),
+    }).catch(() => {});
+  }
   async function post(path, body) {
     const res = await fetch(`${BASE}/api/${path}`, {
       method: "POST",
@@ -1404,7 +1414,7 @@
       try {
         // Each file goes up on its own, straight from disk; then the
         // message names where they landed.
-        const paths = [];
+        const paths = this.uploaded = [];
         for (const [i, file] of files.entries()) {
           status.textContent = `uploading ${file.name} (${i + 1} of ${files.length})…`;
           paths.push((await upload(this.addr, file)).path);
@@ -1414,9 +1424,12 @@
         this.files = [];
         this.paintFiles();
         try { await post("send", paths.length ? { addr: this.addr, body: text, attachments: paths } : { addr: this.addr, body: text }); }
-        catch { this.textarea.value = text; return; }
+        catch { this.textarea.value = text; discard(this.addr, paths); return; }
       } catch (e) {
+        // An upload failed part-way: the message is not sent, and what
+        // did go up is taken back. The files stay on the composer.
         toast(`attach: ${e.message || e}`, { err: true });
+        discard(this.addr, this.uploaded || []);
         return;
       } finally {
         this.sending = false;

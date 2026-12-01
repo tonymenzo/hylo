@@ -397,3 +397,52 @@ def test_a_record_shows_the_attachment_as_part_of_the_message(hub, tmp_path):
     assert _upload(web, f"/s/hylo-live01/api/attach?addr={addr}&name=late.pdf", PDF)[0] == 403
     assert sorted(p.name for p in (box / "inbox").iterdir()) == ["paper.pdf"]
     assert shutil.which("true")  # (nothing here runs a program on the file)
+
+
+# ---------- uploads whose message does not go out ----------
+
+
+def test_a_send_that_fails_takes_its_uploads_with_it(server, session):  # noqa: F811
+    box, addr = _box(session), session["b"].id
+    kept = _upload(server, f"/api/attach?addr={addr}&name=kept.pdf", PDF)[1]["path"]
+    assert _req(server, "POST", "/api/send", body={"addr": addr, "body": "first", "attachments": [kept]})[0] == 200
+    one = _upload(server, f"/api/attach?addr={addr}&name=one.pdf", PDF)[1]["path"]
+    two = _upload(server, f"/api/attach?addr={addr}&name=two.pdf", PDF)[1]["path"]
+    _req(server, "POST", "/api/terminate", body={"addr": addr})
+    status, out = _req(server, "POST", "/api/send", body={"addr": addr, "body": "second", "attachments": [one, two, kept]})
+    assert status == 400 and "ended" in out["error"]
+    # What that send had uploaded is gone; what an earlier message carried is not.
+    assert sorted(p.name for p in (box / "inbox").iterdir()) == ["kept.pdf"]
+
+
+def test_discard_removes_only_uploads_that_were_never_sent(server, session):  # noqa: F811
+    box, addr = _box(session), session["root"].id
+    sent = _upload(server, f"/api/attach?addr={addr}&name=sent.pdf", PDF)[1]["path"]
+    assert _req(server, "POST", "/api/send", body={"addr": addr, "body": "x", "attachments": [sent]})[0] == 200
+    pending = _upload(server, f"/api/attach?addr={addr}&name=pending.pdf", PDF)[1]["path"]
+    (box / "inbox" / "agents-own.txt").write_text("written by the agent")
+    route = "/api/attach/discard"
+    body = {"addr": addr, "attachments": [pending, sent, "inbox/agents-own.txt"]}
+    assert _req(server, "POST", route, token=False, body=body)[0] == 401
+    assert _req(server, "POST", route, host="evil.example", body=body)[0] == 421
+    assert _req(server, "GET", f"{route}?addr={addr}")[0] == 400
+    assert sorted(p.name for p in (box / "inbox").iterdir()) == ["agents-own.txt", "pending.pdf", "sent.pdf"]
+    status, out = _req(server, "POST", route, body=body)
+    assert status == 200 and out == {"ok": True, "removed": ["inbox/pending.pdf"]}
+    assert sorted(p.name for p in (box / "inbox").iterdir()) == ["agents-own.txt", "sent.pdf"]
+    assert _req(server, "POST", route, body=body)[0] == 400                              # it is gone: nothing to name
+    assert _req(server, "POST", route, body={"addr": addr, "attachments": [sent]})[1]["removed"] == []
+    for bad in [["../x"], ["/etc/passwd"], ["inbox/../x"], "inbox/sent.pdf", [7], None]:
+        assert _req(server, "POST", route, body={"addr": addr, "attachments": bad})[0] == 400, bad
+    assert _req(server, "POST", route, body={"addr": "nope", "attachments": []})[0] == 400
+    assert sorted(p.name for p in (box / "inbox").iterdir()) == ["agents-own.txt", "sent.pdf"]
+
+
+def test_discard_through_the_hub_and_not_on_a_replay(hub):
+    web, addr, box = hub["web"], hub["root"].id, hub["box"]
+    path = _upload(web, f"/s/hylo-live01/api/attach?addr={addr}&name=draft.pdf", PDF)[1]["path"]
+    assert _req(web, "POST", "/s/hylo-live01/api/attach/discard", token=False, body={"addr": addr, "attachments": [path]})[0] == 401
+    status, out = _req(web, "POST", "/s/hylo-live01/api/attach/discard", body={"addr": addr, "attachments": [path]})
+    assert status == 200 and out["removed"] == [path] and not (box / "inbox" / "draft.pdf").exists()
+    session = hub["session"]  # noqa: F811
+    assert _req(web, "POST", "/s/s1/api/attach/discard", body={"addr": session["root"].id, "attachments": []})[0] == 403
