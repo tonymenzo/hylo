@@ -52,10 +52,18 @@
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   }
-  function setConn(ok) {
+  /** The dot at the bar's right: red when the server is gone; else in the
+   *  accent, pulsing while a session here has an agent in a turn (each
+   *  row's ``working``, re-read every POLL_MS on any tab). */
+  function setConn(ok) { S.connOk = ok; paintConn(); }
+  function paintConn() {
     const el = $("#conn");
-    el.className = "conn " + (ok ? "ok" : "bad");
-    el.title = ok ? "connected" : "connection lost";
+    const ok = S.connOk !== false;
+    const n = (S.sessions || []).filter((s) => s.state === "running" && s.working > 0).length;
+    const cls = "conn " + (ok ? "ok" : "bad") + (ok && n ? " working" : "");
+    const text = !ok ? "connection lost" : n ? `${n} session${n === 1 ? "" : "s"} working` : "idle";
+    if (el.className !== cls) el.className = cls;
+    if (el.title !== text) { el.title = text; (el.querySelector(".sr-only") || el).textContent = text; }
   }
   function toast(text, err = false) {
     const el = h("div", { class: "toast" + (err ? " err" : ""), text, role: err ? "alert" : "status" });
@@ -91,6 +99,7 @@
     let data;
     try { data = await call("sessions"); } catch { return; }
     S.sessions = data.sessions;
+    paintConn();
     const box = $("#sessions");
     if (!data.sessions.length) {
       return fill(box, h("div", { class: "empty", text: S.info.presets ? "No sessions yet. Start one from “new session”." : "No sessions yet." }));
@@ -759,7 +768,7 @@
     const wanted = location.hash.slice(1);
     const tab = wanted && document.querySelector(`#views button[data-view="${CSS.escape(wanted)}"]:not([hidden])`);
     setView(tab ? wanted : "sessions");
-    setInterval(() => { if (S.view === "sessions" && !document.hidden) refreshSessions(); }, POLL_MS);
+    setInterval(() => { if (!document.hidden) refreshSessions(); }, POLL_MS);
   }
   boot();
 })();

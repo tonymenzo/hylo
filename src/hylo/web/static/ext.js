@@ -50,10 +50,19 @@
       } catch { return null; }
     },
 
-    /** Apply the extensions' name, stylesheets and CSS variables. */
+    /** Apply the extensions' name, stylesheets, CSS variables and brand
+     *  mark (the last extension that ships one). */
     brand(info) {
       for (const ext of info.extensions || []) {
         const theme = ext.theme || {};
+        if (theme.mark && theme.mark.url) {
+          document.documentElement.style.setProperty("--brand-mark", `url("${encodeURI(theme.mark.url)}")`);
+          for (const dot of document.querySelectorAll(".brand .dot")) {
+            dot.classList.remove("pulse-green");
+            dot.classList.add("mark");
+            dot.classList.toggle("as-image", theme.mark.as === "image");
+          }
+        }
         if (theme.css) {
           const link = document.createElement("link");
           link.rel = "stylesheet";

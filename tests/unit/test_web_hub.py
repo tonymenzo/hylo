@@ -787,7 +787,7 @@ def test_extension_is_described_and_its_files_served(hubenv):
     info = _req(web, "GET", "/hub/api/info")[1]
     assert info["name"] == "Demo Bench"
     [ext] = info["extensions"]
-    assert ext["id"] == "demo" and ext["theme"] == {"css": "/ext/demo/theme.css", "variables": {"--green": "#7aa2f7"}}
+    assert ext["id"] == "demo" and ext["theme"] == {"css": "/ext/demo/theme.css", "variables": {"--green": "#7aa2f7"}, "mark": None}
     assert {(p["where"], p["module"]) for p in ext["panels"]} == {("session", "/ext/demo/panel.js"), ("home", "/ext/demo/panel.js")}
     assert [f["name"] for f in ext["fields"]] == ["effort", "depth", "verbose"]
     assert "hook" not in ext and str(hubenv["tmp"]) not in json.dumps(info)  # no local paths
@@ -864,7 +864,7 @@ def test_manifest_validation(tmp_path):
     ok = load(0, {"id": "plain"})
     assert ok.public() == {
         "id": "plain", "name": None, "base": "/ext/plain/",
-        "theme": {"css": None, "variables": {}}, "panels": [], "fields": [],
+        "theme": {"css": None, "variables": {}, "mark": None}, "panels": [], "fields": [],
         "preset_axes": None, "bundle_groups": {}, "toolkits": [],
     }
     (tmp_path / "outside.js").write_text("export function mount() {}")
@@ -1634,3 +1634,77 @@ def test_an_extension_may_ship_fonts_and_the_tokens_default_to_one_face(hubenv):
     assert "@font-face" not in hubcss
     static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
     assert not [p.name for p in static.iterdir() if p.suffix in (".woff", ".woff2", ".ttf", ".otf")]
+
+
+# ---------- the top bar, for a skin ----------
+
+
+def test_an_extension_may_ship_a_brand_mark(tmp_path):
+    """theme.mark names an image in static/, shown before the name: as a
+    mask in the text's colour, or as drawn."""
+    root = _make_ext(tmp_path / "a", {"id": "a", "theme": {"mark": "mark.svg"}})
+    (root / "static" / "mark.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (root / "static" / "logo.png").write_bytes(b"\x89PNG")
+    assert load_extension(root).public()["theme"]["mark"] == {"url": "/ext/a/mark.svg", "as": "mask"}
+    (root / "manifest.json").write_text(json.dumps({"id": "a", "theme": {"mark": {"file": "logo.png", "as": "image"}}}))
+    ext = load_extension(root)
+    assert ext.public()["theme"]["mark"] == {"url": "/ext/a/logo.png", "as": "image"}
+    assert ext.static_file("logo.png")[1] == "image/png"
+    assert load_extension(_make_ext(tmp_path / "none", {"id": "none"})).public()["theme"]["mark"] is None
+    for bad in ("../secret.txt", "theme.css", "missing.svg", "page.html", 3,
+                {"file": "mark.svg", "as": "background"}, {"file": "mark.svg", "href": "https://example.org/x.svg"},
+                "https://example.org/x.svg"):
+        (root / "manifest.json").write_text(json.dumps({"id": "a", "theme": {"mark": bad}}))
+        with pytest.raises(ExtensionError):
+            load_extension(root)
+
+
+def test_the_bars_tokens_default_to_hylos_look_and_the_page_draws_the_rest():
+    """A skin sets tokens; it does not restyle the bar's elements. The
+    theme switch is drawn, the brand mark replaces the dot only when an
+    extension ships one, and the dot at the right says three things."""
+    static = Path(__file__).resolve().parents[2] / "src" / "hylo" / "web" / "static"
+    css = (static / "app.css").read_text()
+    root = css.split(":root {", 1)[1].split("\n}", 1)[0]
+    for token, default in [("--fs-tab", "var(--fs-bar)"), ("--bar-name-dy", "0px"), ("--bar-tab-dy", "0px"),
+                           ("--bar-text-dy", "0px"), ("--bar-small-dy", "0px"), ("--switch-line", "1px"),
+                           ("--switch-size", "calc(8 * var(--u))"), ("--switch-color", "currentColor")]:
+        assert f"  {token}: {default};" in root, token
+    assert "--mark-w:" in root and "--mark-h:" in root
+    # the nudges hylo's own face needs are set only where lines can be rounded
+    supports = css.split("@supports (line-height: round(1.45em, 1px)) {", 1)[1].split("\n}\n", 1)[0]
+    assert "--bar-name-dy: -1px; --bar-tab-dy: -1px; --bar-text-dy: -1px;" in supports and "--bar-small-dy" not in supports
+    assert "font: var(--fs-tab)/1.45 var(--font-bar);" in css
+    assert ".conn.ok.working { animation: pulse" in css
+    reduced = css.split("@media (prefers-reduced-motion: reduce) {", 1)[1].split("\n}", 1)[0]
+    assert "animation: none !important" in reduced and ".conn.ok.working { outline:" in reduced
+    assert "url(" not in css.split(".brand .dot.mark", 1)[1].split("}", 2)[0]      # the mark's address comes from the page
+    for page in ("index.html", "hub.html"):
+        html = (static / page).read_text()
+        assert "◐" not in html and '<span class="half-disc" aria-hidden="true"></span>' in html
+        assert 'aria-label="Toggle theme"' in html
+        assert '<span id="conn" class="conn" role="status" title="Connection"><span class="sr-only"></span></span>' in html
+    ext = (static / "ext.js").read_text()
+    assert 'setProperty("--brand-mark", `url("${encodeURI(theme.mark.url)}")`)' in ext
+    for script, working in [("app.js", '`${n} agent${n === 1 ? "" : "s"} working`'),
+                            ("hub.js", '`${n} session${n === 1 ? "" : "s"} working`')]:
+        js = (static / script).read_text()
+        assert working in js and '"connection lost"' in js and '" working" : ""' in js
+    # a failed request (the server gone) reaches the dot on the session page too
+    assert "catch (e) { setConn(false); throw e; }" in (static / "app.js").read_text()
+
+
+def test_a_running_session_says_how_many_agents_are_in_a_turn(hubenv):
+    """What the page's activity dot reads: ``working`` on a running
+    session's row, from the statuses in its own snapshot."""
+    web, backend, hub = hubenv["web"], hubenv["backend"], hubenv["hub"]
+    backend.launch("hylo-busy01", hubenv["store"])
+    rows = {r["name"]: r for r in _req(web, "GET", "/hub/api/sessions")[1]["sessions"]}
+    assert rows["hylo-busy01"]["state"] == "running" and rows["hylo-busy01"]["working"] == 0
+    assert "working" not in rows["s1"] or not rows["s1"]["working"]        # a finished session is never working
+    rt = backend.live["hylo-busy01"][0]
+    for rec in rt._records.values():
+        rec.status = "running"
+    hub._live_cache.clear()
+    rows = {r["name"]: r for r in _req(web, "GET", "/hub/api/sessions")[1]["sessions"]}
+    assert rows["hylo-busy01"]["working"] == 1

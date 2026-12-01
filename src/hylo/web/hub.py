@@ -773,13 +773,15 @@ class Hub:
         try:
             status, _headers, body = forward(endpoint, "GET", "/api/snapshot", timeout=3.0)
             snap = json.loads(body) if status == 200 else {}
-            count, stack = 0, [snap.get("tree")]
+            count, working, stack = 0, 0, [snap.get("tree")]
             while stack:
                 node = stack.pop()
                 if isinstance(node, dict):
                     count += 1
+                    working += node.get("status") == "running"
                     stack.extend(node.get("children") or [])
-            info = {"agents": count or None, "cost": (snap.get("cost") or {}).get("total")}
+            # ``working``: agents in a turn now (the page's activity dot).
+            info = {"agents": count or None, "cost": (snap.get("cost") or {}).get("total"), "working": working}
         except (OSError, ValueError, http.client.HTTPException):
             info = {}
         with self._lock:

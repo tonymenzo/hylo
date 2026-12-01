@@ -9,7 +9,13 @@ An extension is a directory holding ``manifest.json``:
       "name": "Example Lab",              shown in place of "hylo"
       "theme": {
         "css": "theme.css",               a stylesheet in static/
-        "variables": {"--green": "#7aa2f7"}
+        "variables": {"--green": "#7aa2f7"},
+        "mark": "mark.svg"                an image in static/, shown before
+                                          the name in place of the dot: in
+                                          the text's colour (its shape is
+                                          used as a mask), or as drawn with
+                                          {"file": "logo.png", "as": "image"};
+                                          sized by --mark-w and --mark-h
       },
       "panels": [
         {"id": "notes", "title": "notes", "where": "session",
@@ -126,6 +132,7 @@ class Extension:
     name: str | None = None
     theme_css: str | None = None
     theme_variables: dict[str, str] = field(default_factory=dict)
+    theme_mark: dict[str, str] | None = None   # {"file": rel, "as": "mask" | "image"}
     panels: list[dict[str, str]] = field(default_factory=list)
     fields: list[dict[str, Any]] = field(default_factory=list)
     preset_axes: dict[str, Any] | None = None
@@ -151,6 +158,8 @@ class Extension:
             "theme": {
                 "css": self.url(self.theme_css) if self.theme_css else None,
                 "variables": dict(self.theme_variables),
+                "mark": {"url": self.url(self.theme_mark["file"]), "as": self.theme_mark["as"]}
+                if self.theme_mark else None,
             },
             "panels": [{**p, "module": self.url(p["module"])} for p in self.panels],
             "fields": [dict(f) for f in self.fields],
@@ -252,6 +261,9 @@ def _text(value: Any, where: str, *, limit: int = 200) -> str:
     return value.strip()
 
 
+_MARK_SUFFIXES = (".svg", ".png", ".webp", ".jpg", ".jpeg", ".gif")
+
+
 def _static_ref(root: Path, rel: Any, suffixes: tuple[str, ...], where: str) -> str:
     if not isinstance(rel, str):
         raise ExtensionError(f"{where} must be a path inside {STATIC_SUBDIR}/")
@@ -292,7 +304,19 @@ def load_extension(directory: Path | str) -> Extension:
         ext.name = _text(data["name"], f"{where}: name", limit=60)
 
     if data.get("theme") is not None:
-        theme = _keys(data["theme"], {"css", "variables"}, f"{where}: theme")
+        theme = _keys(data["theme"], {"css", "variables", "mark"}, f"{where}: theme")
+        if theme.get("mark") is not None:
+            mark = theme["mark"]
+            if isinstance(mark, str):
+                mark = {"file": mark}
+            mark = _keys(mark, {"file", "as"}, f"{where}: theme.mark")
+            how = mark.get("as", "mask")
+            if how not in ("mask", "image"):
+                raise ExtensionError(f"{where}: theme.mark.as must be \"mask\" or \"image\"")
+            ext.theme_mark = {
+                "file": _static_ref(root, mark.get("file"), _MARK_SUFFIXES, f"{where}: theme.mark"),
+                "as": how,
+            }
         if theme.get("css") is not None:
             ext.theme_css = _static_ref(root, theme["css"], (".css",), f"{where}: theme.css")
         variables = theme.get("variables") or {}

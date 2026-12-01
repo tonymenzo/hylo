@@ -24,9 +24,9 @@
     <div id="stats" class="dim"></div>
     <button id="auto-toggle" class="toggle" title="Auto-approve permission requests (F6)">auto <b>off</b></button>
     <button id="run-toggle" class="small-btn" title="Run record: config, versions, per-agent totals; export (r)">run</button>
-    <button id="theme-toggle" class="icon" title="Toggle theme">◐</button>
+    <button id="theme-toggle" class="icon" title="Toggle theme" aria-label="Toggle theme"><span class="half-disc" aria-hidden="true"></span></button>
     <button id="help-toggle" class="icon" title="Keyboard shortcuts (?)">?</button>
-    <span id="conn" class="conn" title="Connection"></span>
+    <span id="conn" class="conn" role="status" title="Connection"><span class="sr-only"></span></span>
   </header>
 
   <aside id="sidebar">

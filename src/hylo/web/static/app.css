@@ -42,6 +42,25 @@
   --font-bar: var(--ui);
   --fs-bar: var(--fs-ui);
   --bar-h: calc(max(var(--fs-ui), var(--fs-bar)) * 38 / 13);
+  /* The top bar's details, for a skin (the defaults are hylo's look):
+     the tabs' text size apart from the name's; how far text is moved up
+     (negative) or down inside its own box, in whole or half pixels, for a
+     face that sits high or low in its line at that size: the name, the
+     tabs, the rest of the bar's text (session name, cost, buttons, "?")
+     and its small text (the run button, the version, the live/replay
+     badge); a tab's pill, a button's border and a badge stay centred. The
+     brand mark's box, used when an extension ships a mark (manifest
+     theme.mark); the theme switch's diameter, line and colour. */
+  --fs-tab: var(--fs-bar);
+  --bar-name-dy: 0px;
+  --bar-tab-dy: 0px;
+  --bar-text-dy: 0px;
+  --bar-small-dy: 0px;
+  --mark-w: calc(var(--fs-bar) * 18 / 13);
+  --mark-h: calc(var(--fs-bar) * 18 / 13);
+  --switch-size: calc(8 * var(--u));
+  --switch-line: 1px;
+  --switch-color: currentColor;        /* the button's own colour */
   --fs: 13px;
   color-scheme: dark;
 }
@@ -113,16 +132,75 @@ code, .mono { font-family: var(--mono); }
 .badge.live { color: var(--green); }
 .badge.replay { color: var(--amber); }
 #views { display: flex; align-items: center; gap: calc(var(--fs-bar) * 2 / 13); margin-left: calc(var(--fs-bar) * 8 / 13); }
-#views button { border: none; border-radius: 6px; padding: calc(var(--fs-bar) * 3 / 13) calc(var(--fs-bar) * 10 / 13); color: var(--dim); font: var(--fs-bar)/1.45 var(--font-bar); white-space: nowrap; }
+/* A tab's padding is the bar's (--fs-bar); its text is --fs-tab. */
+#views button {
+  border: none; border-radius: 6px; color: var(--dim); white-space: nowrap;
+  padding: calc(var(--fs-bar) * 3 / 13) calc(var(--fs-bar) * 10 / 13);
+  font: var(--fs-tab)/1.45 var(--font-bar);
+}
+/* The bar's text, on one centre line in every browser.
+   Text in a line that is a fraction of a pixel tall (18.85px at 13px), or in
+   a box that starts on a fraction of one, lands a pixel apart in Chrome and
+   WebKit. So where the browser can round, the bar is a whole number of
+   pixels tall and each item's line is whole and as odd or even as the bar's
+   inside, so the item, centred, starts on a whole pixel. Text is then moved
+   inside its own box by the item's nudge (--bar-name-dy, --bar-tab-dy,
+   --bar-text-dy, --bar-small-dy): the line is made shorter by twice the
+   nudge and the difference is padding on one side, so the box (a tab's
+   pill, a button's border, a badge) keeps its size and place. hylo's own
+   nudges, a pixel up for all but the small text, are what its monospace
+   face needs at 13px, and are set only where the lines are rounded. */
+#topbar > :is(#session-name, #stats, #hub-version, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
+  --L: var(--lh, 1.45em); --P: var(--p, 0px); --d: calc(2 * var(--dy, var(--bar-text-dy)));
+  line-height: calc(var(--L) - max(var(--d), -1 * var(--d)));
+  padding-top: calc(var(--P) + max(0px, var(--d)));
+  padding-bottom: calc(var(--P) + max(0px, -1 * var(--d)));
+}
+@supports (line-height: round(1.45em, 1px)) {
+  :root {
+    --bar-h: round(calc(max(var(--fs-ui), var(--fs-bar)) * 38 / 13), 1px);
+    --bar-name-dy: -1px; --bar-tab-dy: -1px; --bar-text-dy: -1px;
+  }
+  #topbar { --bar-in: calc(var(--bar-h) - 1px); }   /* less its bottom border */
+  #topbar > :is(#session-name, #stats, #hub-version, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
+    --L: calc(round(var(--lh, 1.45em) - var(--bar-in), 2px) + var(--bar-in));
+    --P: round(var(--p, 0px), 1px);
+  }
+}
+#views button { --p: calc(var(--fs-bar) * 3 / 13); --dy: var(--bar-tab-dy); }
+.brand [data-brand] { display: block; --dy: var(--bar-name-dy); }
+#topbar > .toggle, #topbar > .icon { --p: calc(2 * var(--u)); }
+#topbar > .badge { --lh: calc(16 * var(--u)); }
+#topbar > :is(.small-btn, .small, .badge) { --dy: var(--bar-small-dy); }
+/* The brand mark an extension ships (ext.js sets --brand-mark): in place of
+   the dot, in the text's colour (a mask) or as it is drawn (.as-image). */
+.brand .dot.mark {
+  width: var(--mark-w); height: var(--mark-h); border-radius: 0; animation: none; opacity: 1;
+  background: currentColor;
+  -webkit-mask: var(--brand-mark) center / contain no-repeat; mask: var(--brand-mark) center / contain no-repeat;
+}
+.brand .dot.mark.as-image { background: var(--brand-mark) center / contain no-repeat; -webkit-mask: none; mask: none; }
 #views button.active { color: var(--bg); background: var(--green); }
 #views button:not(.active):hover { color: var(--green); }
 .toggle b { color: var(--dim); }
 .toggle.on { border-color: var(--amber); color: var(--amber); }
 .toggle.on b { color: var(--amber); }
 .icon { border: none; padding: calc(2 * var(--u)) calc(6 * var(--u)); }
-.conn { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+/* The theme switch is drawn (a disc, half filled), not a glyph: a glyph's
+   size and place in its line differ from font to font. */
+#theme-toggle { display: inline-flex; align-items: center; height: calc(var(--fs-ui) * 1.45 + 4 * var(--u)); }
+.half-disc {
+  box-sizing: border-box; width: var(--switch-size); height: var(--switch-size); border-radius: 50%; flex: none;
+  border: var(--switch-line) solid var(--switch-color); background: linear-gradient(90deg, var(--switch-color) 50%, transparent 50%);
+}
+/* The connection dot: steady in the accent when connected and nothing is
+   working, pulsing while an agent works, red when the server is gone. With
+   reduced motion a working dot has a ring instead of a pulse. */
+.conn { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
 .conn.ok { background: var(--green); }
+.conn.ok.working { animation: pulse 2s ease-in-out infinite; }
 .conn.bad { background: var(--red); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 #sidebar {
   grid-area: side;
@@ -169,7 +247,10 @@ code, .mono { font-family: var(--mono); }
 .st-awaiting_permission, .st-awaiting { background: var(--magenta); animation: pulse .8s ease-in-out infinite; }
 .pulse-green { background: var(--green); animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; }
+  .conn.ok.working { outline: 1px solid var(--green); outline-offset: 2px; }
+}
 
 /* ---------- agent tree ---------- */
 
@@ -886,7 +967,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
   #resizer, #activity-pane, #help-toggle, #theme-toggle { display: none; }
   #topbar { gap: calc(8 * var(--u)); padding: 0 calc(10 * var(--u)); }
   #views { margin-left: 0; }
-  #views button { padding: calc(var(--fs-bar) * 3 / 13) calc(var(--fs-bar) * 6 / 13); }
+  #views button { padding-left: calc(var(--fs-bar) * 6 / 13); padding-right: calc(var(--fs-bar) * 6 / 13); }
   #stats, #session-name { display: none; }
   #sidebar { padding: 14px 16px 6px; }
   #tree-pane { flex: 1; }

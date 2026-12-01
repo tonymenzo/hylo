@@ -5,6 +5,16 @@
    larger; everything else keeps hylo's face. (A theme may ship .woff2
    files in static/ and declare them with @font-face instead.) */
 :root { --font-bar: system-ui, -apple-system, "Segoe UI", sans-serif; --fs-bar: 15px; }
+/* The bar's details, by its tokens: tabs a step smaller than the name, the
+   brand mark (manifest theme.mark) in a box of its own size, and a larger
+   theme switch. A sans-serif sits higher in its line than hylo's monospace,
+   so the name and the tabs take no nudge. */
+:root {
+  --fs-tab: 13.5px;
+  --bar-name-dy: 0px; --bar-tab-dy: 0px;
+  --mark-w: 20px; --mark-h: 20px;
+  --switch-size: 12px; --switch-line: 1.5px;
+}
 .brand { letter-spacing: 1.5px; text-transform: uppercase; }
 .example-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; padding: 6px; }
 .example-card { border: 1px solid var(--faint); border-radius: 8px; padding: 10px 12px; }

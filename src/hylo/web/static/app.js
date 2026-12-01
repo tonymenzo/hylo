@@ -488,7 +488,9 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && at != null) q.set("at", at);
-    const res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
+    let res;
+    // No answer at all (the server stopped, the network went): the dot says so.
+    try { res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } }); } catch (e) { setConn(false); throw e; }
     setConn(res.ok || res.status < 500);
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     const data = await res.json();
@@ -543,10 +545,20 @@
     }
     return data;
   }
-  function setConn(ok) {
+  /** The dot at the bar's right: red when the server is gone; else in the
+   *  accent, pulsing while an agent of this session is in a turn (the
+   *  snapshot's statuses, re-read every POLL_SNAPSHOT_MS). A replay is
+   *  never working. */
+  function setConn(ok) { S.connOk = ok; paintConn(); }
+  function paintConn() {
     const el = $("#conn");
-    el.className = "conn " + (ok ? "ok" : "bad");
-    el.title = ok ? "connected" : "connection lost";
+    const ok = S.connOk !== false;
+    const n = S.live ? [...S.agents.values()].filter((a) => a.status === "running").length : 0;
+    const cls = "conn " + (ok ? "ok" : "bad") + (ok && n ? " working" : "");
+    const text = !ok ? "connection lost" : n ? `${n} agent${n === 1 ? "" : "s"} working`
+      : S.live === false ? "connected (a replay: nothing is running)" : "idle";
+    if (el.className !== cls) el.className = cls;
+    if (el.title !== text) { el.title = text; (el.querySelector(".sr-only") || el).textContent = text; }
   }
   function showGate() { $("#gate").hidden = false; }
 
@@ -592,6 +604,7 @@
       group.forEach((n, i) => { n.base_label = n.label; n.label = `${n.label} #${i + 1}`; });
     }
     S.topRoots = topRoots();
+    paintConn();
     if (!S.selected && snap.tree) select(snap.tree.addr, { quiet: true });
     renderTree();
     renderActivity();

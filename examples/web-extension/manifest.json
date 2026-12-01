@@ -3,6 +3,7 @@
   "name": "Example Lab",
   "theme": {
     "css": "theme.css",
+    "mark": "mark.svg",
     "variables": {
       "--green": "#7aa2f7",
       "--green-mid": "#6b8fe0",

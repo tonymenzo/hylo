@@ -19,6 +19,7 @@ web-extension/
   presets/          the presets its axes choose between
   static/           served at /ext/example/...
     theme.css
+    mark.svg        the brand mark, shown before the name
     overview.js     home-page panel
     summary.js      session panel
 ```
@@ -31,6 +32,7 @@ web-extension/
 | `name` | shown in place of "hylo" in the top bar and the page title |
 | `theme.css` | a stylesheet in `static/`, loaded after hylo's own |
 | `theme.variables` | CSS custom properties set on the page (`--green`, `--bg`, ... as in hylo's `app.css`); plain values only, no `url()` |
+| `theme.mark` | an image in `static/` (`.svg`, `.png`, `.webp`, `.jpg`, `.gif`) shown before the name in place of the dot: `"mark.svg"` (a mask in the name's colour) or `{"file": "logo.png", "as": "image"}` (as drawn) |
 | `panels[]` | `{id, title, where, module}`: `where` is `home` or `session`, `module` an ES module in `static/` |
 | `fields[]` | `{name, label, type, options, default, required, help}`: `type` is `text`, `textarea`, `number`, `checkbox` or `select` |
 | `preset_axes` | `{axes, presets}`: choose a preset by a few named choices (below) |
@@ -64,6 +66,39 @@ sets two tokens and leaves the rest of the page exactly as it is:
 ```css
 :root { --font-bar: "My Sans", system-ui, sans-serif; --fs-bar: 15px; }
 ```
+
+### The top bar
+
+The bar has tokens of its own, so a skin restyles it without overriding
+hylo's selectors:
+
+| token | what it is for | default |
+| --- | --- | --- |
+| `--fs-tab` | the tabs' text size, apart from the name's; a tab's padding stays the bar's | `var(--fs-bar)` |
+| `--bar-name-dy`, `--bar-tab-dy`, `--bar-text-dy`, `--bar-small-dy` | how far text is moved up (negative) or down inside its own box, in whole or half pixels: the name; the tabs; the rest of the bar's text (session name, cost, buttons, "?"); its small text (the run button, the version, the live/replay badge). A tab's pill, a button's border and a badge stay centred | `-1px`, `-1px`, `-1px`, `0px` (what hylo's monospace face needs at 13px) |
+| `--mark-w`, `--mark-h` | the brand mark's box, when the extension ships a mark | 18/13 of `--fs-bar`, square |
+| `--switch-size`, `--switch-line`, `--switch-color` | the theme switch, which hylo draws (a disc, half filled): its diameter, its line and its colour | `8px`, `1px`, the button's colour |
+
+A face sits higher or lower in its line than hylo's does, and by an amount
+that depends on its size, so a skin that changes `--font-bar` or `--fs-bar`
+looks at the bar and sets the nudges until each kind of text is on the
+centre line. hylo makes the bar and every line in it a whole number of
+pixels, which is what puts its own face in the same place in Chrome and in
+WebKit; with another face the two can still differ by a pixel, since each
+rounds a baseline that falls between pixels its own way.
+
+`theme.mark` in the manifest names an image in `static/` shown before the
+name, in place of the dot. As `"mark": "mark.svg"` its shape is used as a
+mask and filled with the name's colour, so one file serves the dark and the
+light theme; as `"mark": {"file": "logo.png", "as": "image"}` it is shown as
+drawn.
+
+The dot at the bar's right is hylo's and has no token: it is steady in the
+accent while connected with nothing working, pulses while an agent is in a
+turn (on the hub page, while any session has one), and is red when the
+server cannot be reached. Its tooltip says which.
+
+### Fonts
 
 A theme may ship font files in its `static/` folder and declare them:
 
