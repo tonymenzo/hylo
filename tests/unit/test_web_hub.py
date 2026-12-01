@@ -193,7 +193,7 @@ def hubenv(session, tmp_path):  # noqa: F811
     project.mkdir()
     records = tmp_path / "records"
     records.mkdir()
-    rep = export_session(session["dir"], records / "run1", store_dir=store, archive=True)
+    rep = export_session(session["dir"], records / "run1", store_dir=store, archive=True, trace=False)
     assert Path(rep["archive"]).name == "run1.tar.gz"
     doctor_log = tmp_path / "doctor-argv.json"
     doctor = tmp_path / "doctor.py"

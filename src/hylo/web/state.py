@@ -211,6 +211,24 @@ class SessionView:
             "session_dir": str(self.session_dir) if self.session_dir else None,
         }
 
+    def trace(self, *, files_too: bool = True, rev: str | None = None) -> bytes:
+        """The trace view's data (web/trace.py), as JSON bytes. The file
+        list is of the sandbox most agents worked in, as hylo resolves it
+        (so a record's stays inside the record)."""
+        from collections import Counter
+
+        from hylo.web import trace
+
+        if self.session_dir is None:
+            raise ValueError("this session has no on-disk record")
+        boxes = Counter()
+        for rec in self._records().values():   # in spawn order: a tie goes to the first
+            box = files.sandbox_dir(rec, self.runtime)
+            if box is not None:
+                boxes[box] += 1
+        sandbox = boxes.most_common(1)[0][0] if boxes else None
+        return trace.build(self.session_dir, sandbox=sandbox, live=self.live, files=files_too, rev=rev)
+
     def run_record(self) -> dict[str, Any]:
         """The run's provenance and totals: the session manifest (frozen
         config, versions; an export's ``export`` block) and the summary

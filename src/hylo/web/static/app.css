@@ -1290,3 +1290,9 @@ span.doclink:not(.md-rel):not(.chip), .ws-name,
    as wide as the next. The ones that may be in --ui say so themselves
    (tabular-nums on the zoom and span read-outs, the player's times, and
    the hub's counts). */
+
+/* ---------- trace (tooltrace's viewer, when the server has it) ---------- */
+#trace-host { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; }
+#trace-host > .empty { margin: auto; }
+.call-foot { display: flex; align-items: center; gap: calc(8 * var(--u)); margin-top: calc(6 * var(--u)); color: var(--dim); font-size: calc(11 * var(--u)); }
+.call-foot .call-id { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

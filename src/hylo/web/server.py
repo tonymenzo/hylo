@@ -20,6 +20,9 @@ Routes — every ``/api/*`` call needs the session token in an
   GET  /api/files/find?addr=&q=&hidden=
   GET  /api/files/recent?addr=&hidden=
   GET  /api/files/raw?addr=&path=       bytes (images, PDFs, downloads)
+  GET  /api/trace?files=&rev=  the trace view's data, when tooltrace is
+                              installed (web/trace.py); its viewer's two
+                              files are static, at /static/trace/
   POST /api/attach?addr=&name=   a file's bytes, into the agent's inbox/
   POST /api/attach/discard    {addr, attachments}: uploads whose message was not sent
   POST /api/send              {addr, body, attachments}
@@ -50,7 +53,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from hylo.web import attach
+from hylo.web import attach, trace
 from hylo.web.state import ReadOnly, SessionView
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -263,6 +266,12 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/files/raw":
                 # Sent a piece at a time: a large PDF is never held whole.
                 return self._send_file(*view.files_raw_file(q.get("addr", ""), q.get("path")))
+            if path == "/api/trace":
+                # Built (and kept) as bytes: a large session's is megabytes.
+                # Always of the whole session: a trace is not replayed.
+                view = provider(None) if at is not None else view
+                body = view.trace(files_too=q.get("files", "1") != "0", rev=q.get("rev"))
+                return self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
             if path == "/api/export":
                 filename, data = view.export_archive()
                 return self._send(
@@ -281,6 +290,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "ok": True, **view.meta(),
                 # What the composer may attach (live sessions only).
                 "attach": {"max_file": self.app.max_attachment_bytes, "max_message": self.app.max_message_attachment_bytes},
+                # The trace view's stylesheet and script, when tooltrace is installed.
+                "trace": trace.info(),
             }
         if path == "/api/snapshot":
             return view.snapshot()
@@ -432,6 +443,12 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
 
     def _static(self, name: str) -> None:
+        if name.startswith("trace/"):
+            # tooltrace's viewer, from the installed package (web/trace.py).
+            found = trace.asset(name[len("trace/"):])
+            if found is None:
+                return self._error(HTTPStatus.NOT_FOUND, "not found")
+            return self._send(HTTPStatus.OK, found[0], found[1])
         target = (STATIC_DIR / name).resolve()
         try:
             target.relative_to(STATIC_DIR.resolve())

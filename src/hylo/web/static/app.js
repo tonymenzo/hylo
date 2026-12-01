@@ -914,9 +914,10 @@
    *  stream_end finalizes with its tool calls; thinking_* / turn_*
    *  frame each turn with elapsed time and tokens. */
   class Renderer {
-    constructor(container, { live }) {
+    constructor(container, { live, addr = null }) {
       this.c = container;
       this.live = live;
+      this.addr = addr;     // whose log this is (a call's link to the trace)
       this.stream = null;   // {el, text, ts}
       this.turn = null;     // {el, start, tokens, done, src}
       this.roots = [];      // the agent's sandbox paths (relative display)
@@ -1064,6 +1065,9 @@
         const name = tc.name || tc.tool_name;
         const args = tc.args ?? tc.arguments ?? {};
         const el = this.block(toolCallBlock(name, args, this.roots, this.schemas), ts, true);
+        // Inside the opened call: its id, and the same call in the trace view.
+        const foot = Trace.callFoot({ agent: this.addr, id: tc.id, ts, name });
+        if (foot) (el.matches("details") ? el : el.querySelector("details") || el).append(foot);
         this.pendingCalls.push({ name, args: window.HyloCode ? window.HyloCode.relArgs(args, this.roots) : args, el });
       }
     }
@@ -1083,6 +1087,8 @@
           (summary.querySelector(":scope > .callhead") || summary).append(h("span", { class: "res-chip" + (res.bad ? " bad" : ""), text: res.chip }));
           if (res.bad) target.classList.add("failed");
           if (res.body) target.append(h("div", { class: "resbody" }, res.body));
+          const foot = target.querySelector(":scope > .call-foot");
+          if (foot) target.append(foot);   // the id and the trace link stay last
           return;
         }
         const r = CC.renderResult(text, failed, call);
@@ -1172,7 +1178,7 @@
       this.loaded = false;
       this.reading = false;
       this.body.replaceChildren();
-      this.renderer = new Renderer(this.body, { live: S.live });
+      this.renderer = new Renderer(this.body, { live: S.live, addr: this.addr });
       if (at != null) this.renderer.clock = () => Player.t ?? at;
       this.seenSeq.clear();
       let data, ahead = null;
@@ -1261,7 +1267,7 @@
     async loadOlder(btn) {
       const data = await api("events", { addr: this.addr, before: this.start });
       const holder = h("div");
-      const r = new Renderer(holder, { live: false });
+      const r = new Renderer(holder, { live: false, addr: this.addr });
       r.roots = this.renderer.roots;
       r.schemas = this.renderer.schemas;
       for (const ev of data.events) r.apply(ev);
@@ -1825,8 +1831,130 @@
     if (view === "timeline") Timeline.refresh();
     if (view === "files") Files.open(S.filePath && S.fileWs ? S.fileWs : S.selected, S.filePath);
     if (view === "chat" && !S.columns.length && S.selected) openChat(S.selected);
+    if (view === "trace") Trace.show();
     ExtViews.get(view)?.show();
   }
+
+  // ---------- trace ----------
+  /** The trace view: tooltrace's viewer over this session, when the
+   *  server has tooltrace (meta.trace names its stylesheet and script,
+   *  served from the installed package at /static/trace/). The viewer
+   *  takes hylo's tokens from the page, so it follows the theme and a
+   *  skin; its own row of views (agents, provenance, timeline, files)
+   *  sits under hylo's bar. The data comes from /api/trace: first
+   *  without the file list (quick), then with it; a running session's is
+   *  asked for again every POLL_TRACE_MS while the view is shown, and on
+   *  a click on the tab. */
+  const POLL_TRACE_MS = 5000;
+  const Trace = {
+    info: null, handle: null, host: null, rev: null, data: null, byUse: null, ready: null, busy: false, full: false,
+    init(info) {
+      if (!info || !Array.isArray(info.js) || !info.js.length) return;
+      this.info = info;
+      this.host = h("div", { id: "trace-host" });
+      $("#main").append(h("section", { id: "view-trace", class: "view" }, this.host));
+      const btn = h("button", { text: "trace", title: "Trace: every tool call, command, message and file (5)" });
+      btn.dataset.view = "trace";
+      btn.addEventListener("click", () => { const again = S.view === "trace"; setView("trace"); if (again) this.refresh(); });
+      $("#views").append(btn);
+    },
+    /** The viewer's stylesheet and script, once. */
+    assets() {
+      this.ready ||= Promise.all([
+        ...(this.info.css || []).map((href) => new Promise((res, rej) => {
+          const l = h("link", { rel: "stylesheet", href }); l.onload = res; l.onerror = () => rej(new Error(`${href} did not load`));
+          document.head.append(l);
+        })),
+        ...this.info.js.map((src) => new Promise((res, rej) => {
+          const sc = h("script", { src }); sc.onload = res; sc.onerror = () => rej(new Error(`${src} did not load`));
+          document.head.append(sc);
+        })),
+      ]).then(() => {
+        const V = window[this.info.global || "TooltraceViewer"];
+        if (!V || typeof V.mount !== "function") throw new Error("the viewer did not start");
+        return V;
+      });
+      return this.ready;
+    },
+    async get(files) {
+      // The whole session, whatever the playhead: a trace is not replayed.
+      return api("trace", { files: files ? 1 : 0, rev: this.rev }, { at: null });
+    },
+    take(res, V) {
+      if (!res || res.unchanged || !res.data) return;
+      this.rev = res.rev; this.data = res.data; this.full = !!res.files;
+      this.byUse = new Map();
+      for (const n of res.data.nodes || []) {
+        if (!n.tool_use_id) continue;
+        const key = String(n.tool_use_id).replace(/#\d+$/, "");    // a repeated id is told apart by time
+        if (!this.byUse.has(key)) this.byUse.set(key, []);
+        this.byUse.get(key).push(n);
+      }
+      if (this.handle) this.handle.setData(res.data);
+      else {
+        this.host.replaceChildren();
+        this.handle = V.mount(this.host, { data: res.data }, {
+          tokens: "host", brand: false, bar: "sub",
+          // "Copy link" gives this page at that entry.
+          linkFor: (id) => `${location.origin}${location.pathname}#trace/${S.selected || ""}/${encodeURIComponent(id)}`,
+          // A file opens in hylo's files view, in the workspace the trace lists.
+          onOpenFile: (f) => { if (!f || !f.path || !S.snap?.tree) return false; S.fileWs = S.snap.tree.addr; S.filePath = f.path; setView("files"); return true; },
+        });
+      }
+    },
+    async show() {
+      if (!this.info || this.busy) return;
+      if (this.handle) { if (S.live) this.refresh(); return; }
+      this.busy = true;
+      this.host.replaceChildren(h("div", { class: "empty", text: "Reading the trace…" }));
+      try {
+        const V = await this.assets();
+        this.take(await this.get(false), V);
+        this.busy = false;
+        await this.refresh();
+      } catch (e) {
+        if (!this.handle) this.host.replaceChildren(h("div", { class: "empty err", text: `The trace could not be read: ${e.message || e}` }));
+      } finally { this.busy = false; }
+    },
+    /** The trace as it is now (with the file list); nothing is redrawn when nothing changed. */
+    async refresh() {
+      if (!this.info || this.busy || !this.ready) return;
+      this.busy = true;
+      try { this.take(await this.get(true), await this.ready); } catch { /* the next one may do */ } finally { this.busy = false; }
+    },
+    themeChanged(theme) { try { this.handle?.setTheme(theme); } catch { /* a viewer without it follows the tokens anyway */ } },
+    /** The node of a tool use, from the id the log gives it and when it was asked. */
+    find({ agent, id, ts }) {
+      if (!this.byUse || !id) return null;
+      const tid = String(id);
+      const hits = this.byUse.get(tid) || this.byUse.get(`${agent}:${tid}`) || [];
+      if (hits.length < 2 || !ts) return hits[0] || null;
+      const at = Number(ts) * 1000;
+      return hits.reduce((best, n) => (Math.abs(Date.parse(n.ts_start) - at) < Math.abs(Date.parse(best.ts_start) - at) ? n : best));
+    },
+    async shown() {
+      setView("trace");
+      for (let i = 0; i < 100 && (this.busy || !this.handle); i++) await new Promise((r) => setTimeout(r, 100));
+      return !!this.handle;
+    },
+    /** Open an entry by the viewer's own id (a copied link: #trace/<agent>/<id>). */
+    async openNode(id) { if (await this.shown()) this.handle.open(id); },
+    /** Open one tool use in the trace; its agent when the trace has no node for it. */
+    async open(call) {
+      if (!(await this.shown())) return;
+      let node = this.find(call);
+      if (!node && S.live) { await this.refresh(); node = this.find(call); }
+      if (node) { this.handle.open(node.id); return; }
+      if (call.agent) this.handle.open(call.agent);
+      toast("The trace has no entry for this call (hylo's own tools appear there as messages); showing its agent.");
+    },
+    callFoot(call) {
+      if (!this.info || !call.id || !call.agent) return null;
+      return h("div", { class: "call-foot" },
+        h("span", { class: "call-id", text: String(call.id), title: "This tool use's id in the agent's log" }),
+        h("button", { class: "small-btn", type: "button", text: "open in trace", onclick: (e) => { e.preventDefault(); this.open(call); } }));
+    },
+  };
 
   // ---------- hub mode ----------
   /** Under a hub: a way back to it, and the extensions' name, theme
@@ -2187,6 +2315,7 @@
       document.documentElement.dataset.theme = next;
       store.set("hylo-theme", next);
       if (S.view === "graph") Graph.render();
+      Trace.themeChanged(next);
     });
     $("#show-internal").addEventListener("change", (e) => {
       S.showInternal = e.target.checked;
@@ -2262,6 +2391,8 @@
       const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName);
       if (e.key === "F6" || (e.ctrlKey && e.key.toLowerCase() === "g")) { e.preventDefault(); toggleAuto(); return; }
       if (typing) return;
+      // The trace viewer has keys of its own (1 to 4, /) while the focus is in it.
+      if (e.target.closest?.(".tooltrace") && /^[1-4/]$/.test(e.key)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (S.view === "graph" && Graph.key(e)) { e.preventDefault(); return; }
       switch (e.key) {
@@ -2269,6 +2400,7 @@
         case "2": setView("graph"); break;
         case "3": setView("timeline"); break;
         case "4": setView("files"); break;
+        case "5": if (Trace.info) setView("trace"); break;
         case "/": if (S.view === "files") { e.preventDefault(); Files.focusFilter(); } break;
         case "j": case "ArrowDown": e.preventDefault(); moveSelection(1); break;
         case "k": case "ArrowUp": e.preventDefault(); moveSelection(-1); break;
@@ -2396,6 +2528,7 @@
       else if (S.view === "files" && Files.addr) await Files.refresh();
       viewBusy = false;
     }, POLL_VIEW_MS);
+    setInterval(() => { if (S.live && S.view === "trace" && !document.hidden) Trace.refresh(); }, POLL_TRACE_MS);
   }
 
   // ---------- boot ----------
@@ -2422,6 +2555,7 @@
     badge.textContent = S.live ? "live" : "replay";
     badge.className = `badge ${S.live ? "live" : "replay"}`;
     if (!S.live) { $("#auto-toggle").hidden = true; Player.init(); }
+    Trace.init(S.meta.trace);
     await hubChrome();
     const [hashView, hashAgent, ...hashPath] = location.hash.slice(1).split("/");
     if (hashView === "files" && hashPath.length) S.filePath = hashPath.map(decodeURIComponent).join("/");
@@ -2429,6 +2563,7 @@
     await refreshSnapshot();
     if (hashAgent && S.agents.has(hashAgent)) openChat(hashAgent);
     if (["graph", "timeline", "files"].includes(hashView)) setView(hashView);
+    if (hashView === "trace" && Trace.info) { if (hashPath.length) Trace.openNode(hashPath.map(decodeURIComponent).join("/")); else setView("trace"); }
     loops();
   }
   boot();
