@@ -138,9 +138,43 @@ button.stop.sure { border-color: var(--red); color: var(--red); }
 .field { margin-top: 12px; }
 #ext-fields .axis { margin-top: 4px; }
 #ext-fields .ext-group { border: none; padding: 0; margin: 0; }
+/* The harness and the model: rows of the same grid as the axes. Fixed
+   sizes, so choosing an option never moves what is below. */
+#harness { display: grid; gap: 10px; margin-top: 10px; }
+#harness-engine { min-height: 26px; min-width: 60px; }
+.quiet-flag { margin-left: 6px; font-size: 10px; opacity: .75; }
+.model-slot { display: inline-flex; }
+#new-form select.model-select, #new-form input.model-select {
+  width: 240px; height: 26px; padding: 0 22px 0 8px; font-size: 12px; line-height: 24px; background-color: transparent;
+}
+#new-form input.model-select { padding: 0 8px; }
+#new-form select.model-select {
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 10px, calc(100% - 7px) 10px; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+}
+#harness .axis-desc { overflow: hidden; }
+button.linkish { border: none; padding: 0; color: var(--green-mid); text-decoration: underline dotted; text-underline-offset: 2px; font-size: 12px; }
+button.linkish:hover { color: var(--green); }
+#new-form select:disabled, #new-form input:disabled { opacity: .45; cursor: default; }
+/* A compact multi-select: the list opens over the form, not in it. */
+details.multi { position: relative; width: 240px; }
+details.multi > summary {
+  list-style: none; cursor: pointer; height: 26px; line-height: 24px; padding: 0 22px 0 8px; font-size: 12px;
+  border: 1px solid var(--faint); border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 10px, calc(100% - 7px) 10px; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+}
+details.multi > summary::-webkit-details-marker { display: none; }
+details.multi > summary:hover { border-color: var(--green); }
+.multi-list {
+  position: absolute; z-index: 6; top: 30px; left: 0; min-width: 100%; max-height: 260px; overflow: auto;
+  background: var(--bg-2); border: 1px solid var(--faint); border-radius: 6px; padding: 6px 8px; box-shadow: 0 8px 24px #0006;
+}
+.multi-head { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; margin: 4px 0 2px; }
+.multi-item { display: flex; align-items: center; gap: 8px; padding: 2px 0; white-space: nowrap; cursor: pointer; }
 details.adv { margin-top: 14px; font-size: 12px; }
 details.adv > summary { font-size: 12px; }
-.adv-grid { display: grid; grid-template-columns: minmax(90px, 150px) minmax(120px, 220px); gap: 6px 14px; align-items: center; margin-top: 8px; }
+.adv-grid { display: grid; grid-template-columns: minmax(120px, 190px) 240px; gap: 6px 14px; align-items: center; margin-top: 8px; }
 #new-form .adv-grid input[type="text"], #new-form .adv-grid input[type="number"] { padding: 3px 8px; font-size: 12px; background: transparent; }
 .adv-grid .seg { justify-self: start; }
 .adv-head { grid-column: 1 / -1; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; margin-top: 6px; }
@@ -193,6 +227,11 @@ button.primary.small { padding: 2px 12px; }
 .signin-note { margin: 10px 8px 2px; max-width: 86ch; }
 
 @media (max-width: 640px) {
+  .adv-grid { grid-template-columns: 1fr; }
+  .axis-desc, .curation-desc { white-space: normal; height: auto; line-height: 1.45; overflow: hidden; }
+  .curation-desc { flex-wrap: wrap; gap: 6px 18px; }
+  .curation-desc > span { flex: 1 1 100%; }
+  #new-form select.model-select, #new-form input.model-select, details.multi, .model-slot { width: 100%; }
   #hub-version { display: none; }
   .axis { grid-template-columns: 1fr; }
   .pk-kit-body { padding-left: 6px; }

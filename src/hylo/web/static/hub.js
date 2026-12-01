@@ -207,6 +207,7 @@
   }
   function presetChanged() {
     paintAdvanced();
+    loadHarness();
     $("#start").disabled = !S.preset;
     paintCuration();
   }
@@ -327,7 +328,7 @@
     const out = {};
     for (const el of document.querySelectorAll("#advanced input[data-adv]")) {
       if (el.value === "") continue;
-      out[el.dataset.adv] = el.type === "number" ? Number(el.value) : el.value.trim();
+      out[el.dataset.adv] = Math.round(Number(el.value) * Number(el.dataset.scale || 1));
     }
     const approve = $("#adv-approve .active")?.dataset.value;
     if (approve) out.auto_approve = approve === "true";
@@ -335,12 +336,130 @@
   }
   function paintAdvanced() {
     const d = (presetById(S.preset) || {}).details || {};
-    const show = (v, none) => (v == null ? none : String(v));
-    $("#adv-model").placeholder = show(d.model, "default");
-    $("#adv-workers").placeholder = show(d.max_workers, "preset");
-    $("#adv-depth").placeholder = show(d.max_depth, "preset");
-    $("#adv-rounds").placeholder = show(d.max_tool_iterations, "preset");
+    const show = (v, none, scale = 1) => (v == null ? none : String(Math.round(v / scale)));
+    $("#adv-workers").placeholder = show(d.max_workers, "32");
+    $("#adv-depth").placeholder = show(d.max_depth, "3");
+    $("#adv-rounds").placeholder = show(d.max_tool_iterations, "50");
+    $("#adv-time").placeholder = show(d.wall_clock_s, "none", 60);
+    $("#adv-wait").placeholder = show(d.max_wait_s, "1800");
+    $("#adv-output").placeholder = show(d.tool_output_max_chars, "40000");
     $('#adv-approve [data-value=""]').title = d.auto_approve == null ? "As the preset says" : `The preset's: ${d.auto_approve ? "automatic" : "ask"}`;
+  }
+
+  // ---------- new session: the harness and the models ----------
+  /** Which engine the root runs on, on which model, and what its
+   *  workers get. The choices come from GET /hub/api/models for the
+   *  chosen preset (hylo's own engine table and model catalogue) and
+   *  go back as ids; the hub checks every one. Rows keep their place
+   *  and size whatever is chosen: only their contents change. */
+  const H = { data: null, cache: new Map(), engine: null, model: {}, wDefault: "", wAllow: new Set(), child: "", web: "" };
+  const engineRow = () => (H.data?.engines || []).find((e) => e.id === H.engine) || null;
+  const allModels = () => (H.data?.engines || []).flatMap((e) => e.models.map((m) => ({ ...m, engine: e.label })));
+  async function loadHarness() {
+    const id = S.preset;
+    if (!id) return;
+    let data = H.cache.get(id);
+    if (!data) {
+      try { data = await call(`models?preset=${encodeURIComponent(id)}`); } catch { return; }
+      H.cache.set(id, data);
+    }
+    if (S.preset !== id) return;
+    H.data = data;
+    if (!data.engines.some((e) => e.id === H.engine)) H.engine = data.default;
+    const known = new Set(allModels().map((m) => m.id));
+    if (!known.has(H.wDefault)) H.wDefault = "";
+    for (const m of [...H.wAllow]) if (!known.has(m)) H.wAllow.delete(m);
+    paintHarness();
+  }
+  function options(select, rows, value) {
+    fill(select, rows.map((r) => (r.group
+      ? h("optgroup", { label: r.group }, r.items.map((m) => h("option", { value: m.id, text: m.label, title: m.note || null })))
+      : h("option", { value: r.id, text: r.label, title: r.note || null }))));
+    select.value = [...select.options].some((o) => o.value === value) ? value : "";
+  }
+  function paintHarness() {
+    const d = H.data;
+    if (!d) return;
+    const seg = $("#harness-engine");
+    fill(seg, d.engines.map((e) => {
+      const on = e.id === H.engine;
+      const btn = h("button", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", class: on ? "active" : null,
+        title: e.login ? (e.signed_in ? "Signed in" : "Not signed in") : null,
+        onclick: () => { H.engine = e.id; paintHarness(); $(`#harness-engine [data-key="${e.id}"]`)?.focus(); } },
+        e.label, e.login && !e.signed_in ? h("span", { class: "quiet-flag", "aria-label": "not signed in", text: "○" }) : null);
+      btn.dataset.key = e.id;
+      return btn;
+    }));
+    const row = engineRow();
+    const desc = $("#harness-desc");
+    if (!row) fill(desc);
+    else if (row.login && !row.signed_in) {
+      fill(desc, "Not signed in. ", S.info.engines ? h("button", { type: "button", class: "linkish", text: "Sign in on the setup tab", onclick: () => setView("setup") }) : null);
+    } else fill(desc, row.login ? "Signed in." : row.id === "orchestral" ? "Runs on provider API keys." : "The preset's own engine.");
+
+    // root model: the engine's models, or free text when hylo lists none
+    const same = row && row.id === d.preset.engine;
+    const preset = same && d.preset.model ? d.preset.model : null;
+    const first = { id: "", label: preset ? `Preset (${preset})` : "Default" };
+    const select = $("#root-model"), text = $("#root-model-text");
+    const free = !row || !row.models.length;
+    select.hidden = free; text.hidden = !free;
+    if (free) { text.placeholder = preset || "default"; text.value = H.model[H.engine] || ""; }
+    else options(select, [first, ...row.models], H.model[H.engine] || "");
+    const picked = row?.models.find((m) => m.id === H.model[H.engine]);
+    $("#model-desc").textContent = free ? "Any model name this engine accepts." : picked ? picked.note : preset ? "As the preset says." : "The engine's own default.";
+
+    // workers
+    const groups = d.engines.filter((e) => e.models.length).map((e) => ({ group: e.label, items: e.models }));
+    const wd = d.preset.workers_default;
+    options($("#w-default"), [{ id: "", label: wd ? `Preset (${wd})` : "Engine default" }, ...groups], H.wDefault);
+    const presetAllow = d.preset.workers_allow.length && !(d.preset.workers_allow.length === 1 && d.preset.workers_allow[0] === "*")
+      ? `Preset (${d.preset.workers_allow.length})` : "Preset (any)";
+    $("#w-allow-sum").textContent = H.wAllow.size ? `${H.wAllow.size} of ${allModels().length}` : groups.length ? presetAllow : "No list for these engines";
+    fill($("#w-allow-list"), groups.flatMap((g) => [h("div", { class: "multi-head", text: g.group }), ...g.items.map((m) => {
+      const box = h("input", { type: "checkbox", value: m.id });
+      box.checked = H.wAllow.has(m.id);
+      box.addEventListener("change", () => {
+        box.checked ? H.wAllow.add(m.id) : H.wAllow.delete(m.id);
+        $("#w-allow-sum").textContent = H.wAllow.size ? `${H.wAllow.size} of ${allModels().length}` : presetAllow;
+      });
+      return h("label", { class: "multi-item", title: m.note || null }, box, m.label);
+    })]));
+    // Codex's own settings apply when the root runs on Codex.
+    const codex = d.engines.find((e) => e.id === "codex");
+    const onCodex = H.engine === "codex";
+    options($("#codex-child"), [{ id: "", label: d.preset.child_model ? `Preset (${d.preset.child_model})` : "Codex default" }, ...(codex ? codex.models : [])], H.child);
+    options($("#codex-web"), [{ id: "", label: d.preset.web_search ? `Preset (${d.preset.web_search})` : "Codex default" }, ...d.web_search.map((w) => ({ id: w, label: w }))], H.web);
+    $("#codex-effort").placeholder = d.preset.reasoning_effort || "default";
+    for (const id of ["codex-child", "codex-web", "codex-effort"]) $(`#${id}`).disabled = !onCodex;
+  }
+  function readHarness() {
+    if (!H.data || !H.engine) return null;
+    const out = { engine: H.engine };
+    const row = engineRow();
+    const model = row && row.models.length ? H.model[H.engine] : $("#root-model-text").value.trim();
+    if (model) out.model = model;
+    const workers = {};
+    if (H.wDefault) workers.default = H.wDefault;
+    if (H.wAllow.size) workers.allow = [...H.wAllow];
+    if (Object.keys(workers).length) out.workers = workers;
+    if (H.engine === "codex") {
+      const codex = {};
+      if (H.child) codex.child_model = H.child;
+      if ($("#codex-effort").value.trim()) codex.reasoning_effort = $("#codex-effort").value.trim();
+      if (H.web) codex.web_search = H.web;
+      if (Object.keys(codex).length) out.codex = codex;
+    }
+    return out;
+  }
+  function wireHarness() {
+    $("#root-model").addEventListener("change", (e) => { H.model[H.engine] = e.target.value; paintHarness(); });
+    $("#root-model-text").addEventListener("input", (e) => { H.model[H.engine] = e.target.value.trim(); });
+    $("#w-default").addEventListener("change", (e) => { H.wDefault = e.target.value; });
+    $("#codex-child").addEventListener("change", (e) => { H.child = e.target.value; });
+    $("#codex-web").addEventListener("change", (e) => { H.web = e.target.value; });
+    document.addEventListener("click", (e) => { const m = $("#w-allow"); if (m.open && !m.contains(e.target)) m.open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#w-allow").open) { $("#w-allow").open = false; $("#w-allow summary").focus(); } });
   }
   function readFields() {
     const out = {};
@@ -363,6 +482,8 @@
       const body = { preset: S.preset, task: $("#task").value, fields: readFields() };
       const adv = readAdvanced();
       if (adv) body.advanced = adv;
+      const harness = readHarness();
+      if (harness) body.harness = harness;
       const c = curation();
       if (c) body.curation = c;
       const out = await call("sessions", { method: "POST", body });
@@ -599,6 +720,7 @@
     buildFields();
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     $("#new-form").addEventListener("submit", start);
+    wireHarness();
     for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
       for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
     });

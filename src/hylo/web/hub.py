@@ -22,12 +22,13 @@ under a prefix on the hub's port:
   GET  /hub/api/loadouts           named loadouts of the toolbase project
   GET  /hub/api/loadout?name=      one loadout, as a selection
   POST /hub/api/loadouts           {name, selection, overwrite} -> save one
+  GET  /hub/api/models?preset=     engines a preset can run on, and their models
   GET  /hub/api/engines            engines with a sign-in, and their state
   POST /hub/api/engines/login      {engine, method} -> run its login command
   POST /hub/api/engines/code       {engine, code} -> the pasted code, to its stdin
   POST /hub/api/engines/cancel     {engine}
   POST /hub/api/engines/logout     {engine}
-  POST /hub/api/sessions           {preset, task, fields, curation} -> start one
+  POST /hub/api/sessions           {preset, task, fields, harness, advanced, curation} -> start one
   POST /hub/api/sessions/stop      {name}
 
 How sessions are hosted. A live session is a detached ``hylo web``
@@ -89,6 +90,7 @@ from hylo.persistence import JOURNAL_FILENAME
 from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
+from hylo.web.harness import Harness, HarnessError
 from hylo.web.logins import EngineLogins, LoginError
 from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _content_length, _Handler
 from hylo.web.state import ReplayCache, SessionView, toolkit_items
@@ -121,9 +123,17 @@ _PROXY_CHUNK = 256 * 1024
 
 
 # The settings of one session the form's Advanced section may change, with
-# the range each may take. They are hylo's own (``runtime`` and the root's
-# model); a preset's values stand where the form leaves one empty.
-ADVANCED_LIMITS = {"max_workers": (0, 64), "max_depth": (0, 8), "max_tool_iterations": (1, 5000)}
+# the range each may take: hylo's own ``runtime`` block. A preset's value
+# stands where the form leaves one empty. Nothing here is a path or a
+# command; the engine and the models are ``hylo.web.harness``'s.
+ADVANCED_LIMITS = {
+    "max_workers": (0, 64),                   # workers at once
+    "max_depth": (0, 8),                      # generations below the root
+    "max_tool_iterations": (1, 5000),         # tool rounds in one turn
+    "wall_clock_s": (60, 30 * 24 * 3600),     # the whole run, in seconds
+    "max_wait_s": (0, 24 * 3600),             # one wait; 0 is uncapped
+    "tool_output_max_chars": (0, 10_000_000), # a tool result handed to a model; 0 is uncapped
+}
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}\Z")
 
 
@@ -148,6 +158,9 @@ def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
             raise HubError("advanced: auto_approve must be true or false")
         runtime["auto_approve"] = advanced["auto_approve"]
     if advanced.get("model") is not None:
+        # Free text, for an engine hylo lists no models for. The form's
+        # model control goes through ``Harness.apply``, which checks it
+        # against the catalogue.
         if not isinstance(advanced["model"], str) or not _MODEL.match(advanced["model"]):
             raise HubError("advanced: that is not a model name")
         root["model"] = advanced["model"]
@@ -317,8 +330,8 @@ def preset_details(path: Path) -> dict[str, Any]:
     runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
     toolbase = config.get("toolbase") if isinstance(config.get("toolbase"), dict) else None
     for key, value in (("engine", root.get("engine")), ("model", root.get("model")), ("max_depth", runtime.get("max_depth")),
-                       ("max_workers", runtime.get("max_workers")), ("max_tool_iterations", runtime.get("max_tool_iterations"))):
-        if isinstance(value, (str, int)) and not isinstance(value, bool):
+                       *((key, runtime.get(key)) for key in ADVANCED_LIMITS if key != "max_depth")):
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             out[key] = value
     if isinstance(runtime.get("auto_approve"), bool):
         out["auto_approve"] = runtime["auto_approve"]
@@ -553,6 +566,7 @@ class Hub:
         curation: Curation | None = None,
         project_root: Path | None = None,
         logins: EngineLogins | None = None,
+        harness: Harness | None = None,
     ) -> None:
         self.store_dir = Path(store_dir).expanduser().resolve()
         self.presets_dir = Path(presets_dir).expanduser().resolve() if presets_dir else None
@@ -563,6 +577,7 @@ class Hub:
         offered = {k for ext in self.extensions for k in ext.toolkits}
         self.curation = curation or Curation(project_root, only=offered or None)
         self.logins = logins or EngineLogins()
+        self.harness = harness or Harness(self.logins)
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -792,18 +807,40 @@ class Hub:
                 self._replays.popitem(last=False)
             return cache
 
+    def _preset_config(self, preset: Any) -> dict[str, Any]:
+        """A preset's config, parsed."""
+        import yaml
+
+        path = self._preset_path(preset)
+        try:
+            if path.stat().st_size > MAX_PRESET_BYTES:
+                raise HubError("preset is too large")
+            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise HubError(f"cannot read preset: {exc}") from exc
+        if not isinstance(config, dict):
+            raise HubError("preset is not a config mapping")
+        return config
+
+    def models(self, preset: Any) -> dict[str, Any]:
+        """The engines ``preset`` can run on here, and their models."""
+        return self.harness.options(self._preset_config(preset))
+
     def start_session(
         self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
+        harness: Any = None,
     ) -> dict[str, Any]:
         """Start a session from a preset. ``fields`` maps an extension's
-        id to the values of the fields it declared; ``curation`` is the
-        form's tool choice (``hylo.web.curation``), applied to the
-        config before any extension hook sees it."""
+        id to the values of the fields it declared. ``harness`` (the
+        engine and the models), ``advanced`` (hylo's own limits) and
+        ``curation`` (the tools) are the form's own controls; each is
+        checked and written into the config before any extension hook
+        sees it."""
         import yaml
 
         from hylo.config import load_config_from_mapping
 
-        path = self._preset_path(preset)
+        self._preset_path(preset)
         if task is not None and not isinstance(task, str):
             raise HubError("task must be text")
         task = (task or "").strip()
@@ -820,24 +857,25 @@ class Hub:
             values = {e.id: e.clean_fields(fields.get(e.id)) for e in self.extensions}
         except ValueError as exc:
             raise HubError(str(exc)) from exc
-        try:
-            if path.stat().st_size > MAX_PRESET_BYTES:
-                raise HubError("preset is too large")
-            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError) as exc:
-            raise HubError(f"cannot read preset: {exc}") from exc
-        if not isinstance(config, dict):
-            raise HubError("preset is not a config mapping")
+        config = self._preset_config(preset)
         if task:
             config["mode"] = "one-shot"
             config["initial_task"] = task
+        try:
+            self.harness.apply(config, harness)
+        except HarnessError as exc:
+            raise HubError(str(exc)) from exc
         apply_advanced(config, advanced)
         try:
             curated = self.curation.apply(config, curation)
         except CurationError as exc:
             raise HubError(f"tools: {exc}") from exc
         name = f"hylo-{uuid.uuid4().hex[:6]}"
-        context = {"preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir)}
+        root = config.get("root") if isinstance(config.get("root"), dict) else {}
+        context = {
+            "preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir),
+            "engine": root.get("engine"),
+        }
         for ext in self.extensions:
             if ext.hook is None:
                 continue
@@ -1269,6 +1307,8 @@ class _HubHandler(_Handler):
                 return self._json(hub.doctor_result())
             if route == "engines":
                 return self._json(hub.logins.listing())
+            if route == "models":
+                return self._json(hub.models(q.get("preset", "")))
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except (HubError, CurationError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
@@ -1307,6 +1347,7 @@ class _HubHandler(_Handler):
             if route == "sessions":
                 return self._json(hub.start_session(
                     data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"), data.get("advanced"),
+                    data.get("harness"),
                 ))
             if route == "loadouts":
                 try:

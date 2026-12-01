@@ -33,6 +33,22 @@
         <div id="axes" hidden></div>
         <div id="presets" role="radiogroup" aria-labelledby="preset-title"></div>
 
+        <div id="harness">
+          <div class="axis">
+            <div class="axis-label" id="harness-title">Harness</div>
+            <div id="harness-engine" class="seg big" role="radiogroup" aria-labelledby="harness-title"></div>
+            <div class="axis-desc" id="harness-desc"></div>
+          </div>
+          <div class="axis">
+            <label class="axis-label" for="root-model" id="root-model-label">Model</label>
+            <span class="model-slot">
+              <select id="root-model" class="model-select"></select>
+              <input id="root-model-text" class="model-select" type="text" spellcheck="false" autocomplete="off" aria-labelledby="root-model-label" hidden>
+            </span>
+            <div class="axis-desc" id="model-desc"></div>
+          </div>
+        </div>
+
         <div id="ext-fields"></div>
         <p id="tools-note" class="dim small" hidden></p>
         <div id="tools" hidden>
@@ -54,17 +70,39 @@
         <details id="advanced" class="more adv">
           <summary>Advanced</summary>
           <div class="adv-grid">
-            <div class="adv-head">Model</div>
-            <label for="adv-model">Root agent</label>
-            <input id="adv-model" type="text" data-adv="model" spellcheck="false" autocomplete="off">
-            <div class="adv-head">hylo</div>
+            <div class="adv-head">Workers</div>
+            <label for="w-default">Default model</label>
+            <select id="w-default" class="model-select" aria-describedby="w-note"></select>
+            <span id="w-allow-label">Models allowed</span>
+            <details id="w-allow" class="multi">
+              <summary aria-labelledby="w-allow-label w-allow-sum"><span id="w-allow-sum">Preset</span></summary>
+              <div class="multi-list" id="w-allow-list" role="group" aria-labelledby="w-allow-label"></div>
+            </details>
+            <label for="codex-child">Codex worker model</label>
+            <select id="codex-child" class="model-select"></select>
             <label for="adv-workers">Workers at once</label>
             <input id="adv-workers" type="number" min="0" max="64" step="1" data-adv="max_workers">
             <label for="adv-depth">Delegation depth</label>
             <input id="adv-depth" type="number" min="0" max="8" step="1" data-adv="max_depth">
+
+            <div class="adv-head">Limits</div>
             <label for="adv-rounds">Tool rounds per turn</label>
             <input id="adv-rounds" type="number" min="1" max="5000" step="1" data-adv="max_tool_iterations">
-            <label for="adv-approve">Approvals</label>
+            <label for="adv-time">Time limit, minutes</label>
+            <input id="adv-time" type="number" min="1" max="43200" step="1" data-adv="wall_clock_s" data-scale="60">
+            <label for="adv-wait">Longest wait, seconds</label>
+            <input id="adv-wait" type="number" min="0" max="86400" step="1" data-adv="max_wait_s">
+            <label for="adv-output">Tool output, characters</label>
+            <input id="adv-output" type="number" min="0" max="10000000" step="1000" data-adv="tool_output_max_chars">
+
+            <div class="adv-head">Codex</div>
+            <label for="codex-effort">Reasoning effort</label>
+            <input id="codex-effort" type="text" pattern="[a-z]{2,16}" spellcheck="false" autocomplete="off">
+            <label for="codex-web">Web search</label>
+            <select id="codex-web" class="model-select"></select>
+
+            <div class="adv-head">Approvals</div>
+            <label for="adv-approve">Tools that ask first</label>
             <div id="adv-approve" class="seg big" role="radiogroup" aria-label="Approvals" data-adv="auto_approve">
               <button type="button" role="radio" data-value="" aria-checked="true" class="active">Preset</button>
               <button type="button" role="radio" data-value="false" aria-checked="false">Ask</button>
