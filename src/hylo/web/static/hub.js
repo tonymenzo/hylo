@@ -400,7 +400,7 @@
     // The engine and model are the Harness and Model rows' to say: a preset's own are replaced by them.
     const rows = [["file", file ? p.id : null], ["deepest level", d.max_depth],
       ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)],
-      ["may take up to", d.ceiling == null ? null : ceilingText(d.ceiling, "nothing")]];
+      ["tools available", d.ceiling == null ? null : d.ceiling === "loadout" && d.ceiling_loadout ? `the ${d.ceiling_loadout} loadout` : ceilingText(d.ceiling, "none")]];
     return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
   }
   /** A preset's facts, closed until asked for. Behind axes the file
@@ -518,11 +518,12 @@
     const ceiling = d.ceiling == null ? "nothing more" : ceilingText(d.ceiling, "nothing more");
     let hint;
     if (manual) hint = `Selection: ${Picker.summary()}.`;
-    else if (S.narrow) hint = `Starts with ${starts}, within the selection. Ceiling: ${Picker.summary()}.`;
-    else hint = `Starts with ${starts}. Ceiling: ${ceiling}.`;
+    else if (S.narrow) hint = `Starts with ${starts}. Can add tools from the selection: ${Picker.summary()}.`;
+    else hint = `Starts with ${starts}. Can add tools from ${ceiling}.`;
     $("#curation-desc").textContent = manual
-      ? "Tools are fixed to the selection below; nothing outside it can be granted."
-      : "Tools are acquired as the work requires, up to a ceiling.";
+      ? "Agents get exactly the tools selected below."
+      : S.narrow ? "Agents add tools as the work needs them, from the selection below."
+      : "Agents add tools as the work needs them.";
     $("#curation-desc").title = hint;
     $("#narrow-row").style.visibility = manual ? "hidden" : "visible";
     $("#picker").hidden = !(manual || S.narrow);
@@ -847,7 +848,7 @@
     paint(data) {
       $("#keys-pane").hidden = !data.keys.length;
       $("#keys-foot").textContent = data.writable
-        ? `Saved to ${data.file}. ${data.effect}`
+        ? `Saved to ${data.file}.`
         : "python-dotenv is not installed, so keys cannot be stored from this page.";
       fill($("#keys"), data.keys.map((k) => this.row(k)));
     },
@@ -896,7 +897,7 @@
       }
       head.append(acts);
       el.append(head);
-      const uses = [k.uses.length ? `Used by ${k.uses.join("; ")}.` : "", ...k.notes].filter(Boolean).join(" ");
+      const uses = k.uses.length ? `Used by ${k.uses.join("; ")}.` : "";
       el.append(h("div", { class: "key-uses", text: uses || "Nothing here uses it." }));
       return el;
     },
