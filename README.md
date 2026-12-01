@@ -187,11 +187,20 @@ hylo web --hub --presets configs/ --records exports/
 | `--doctor COMMAND` | a setup checklist (below) |
 | `--ext DIR` | an extension: branding, panels, form fields (below); repeatable |
 
-The home page lists the sessions in the hub's store, running and finished,
-with their start time, agent count, cost and starting toolkits. From it you
-open a running session, replay a finished one or a record, start a new session
-and stop a running one. The hub lists, forwards to and stops only sessions
-journaled in its own store; another project's sessions are not its business.
+The home page has the sessions of the hub's store in a column at the left,
+running ones first and then newest first, and the new-session form beside it.
+An entry is the session's name after a dot (hollow when it has stopped, steady
+while it runs, pulsing while one of its agents is in a turn) over its start
+time and cost; it opens the session, live or as a replay, and its menu stops,
+renames or deletes it. The column scrolls on its own and folds away to a rail;
+the choice is kept. The form's settings scroll above a composer that stays at
+the bottom, as in a chat: type the first request and press Enter to start the
+session with it and go to its page (Shift+Enter for a new line). With the box
+empty, Enter does nothing and the button, which then reads Start, starts a
+session that waits for its first request; files are attached on the session's
+own page. Under 800 px the column sits above the form and the page scrolls as
+a document. The hub lists, forwards to and stops only sessions journaled in
+its own store; another project's sessions are not its business.
 
 **Renaming and deleting.** Each row of the sessions list and of the records
 list ends in a small button that opens a menu with Rename and Delete. A
