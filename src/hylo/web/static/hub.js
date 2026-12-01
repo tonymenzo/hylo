@@ -107,7 +107,7 @@
       return h("tr", null,
         h("td", null, h("span", { class: "state" }, h("span", { class: `dot ${s.state}` }), s.state)),
         h("td", { class: "name" }, s.url ? h("a", { class: "hub-link", href: s.url, text: s.name }) : s.name),
-        h("td", { class: "wide", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
+        h("td", { class: "wide when", text: when(s.started), title: s.started ? new Date(s.started * 1000).toLocaleString() : "" }),
         h("td", { class: "num", text: s.agents ?? "—" }),
         h("td", { class: "num", text: money(s.cost) }),
         h("td", { class: "wide tools-cell", text: itemsText(s.toolkits, "—"), title: (s.toolkits || []).join(", ") }),
@@ -521,7 +521,7 @@
       h("tbody", null, data.records.map((r) => h("tr", null,
         h("td", { class: "name" }, h("a", { class: "hub-link", href: r.url, text: r.path })),
         h("td", { class: "wide", text: r.kind }),
-        h("td", { class: "wide", text: when(r.modified) }),
+        h("td", { class: "wide when", text: when(r.modified) }),
         h("td", { class: "num", text: size(r.size) }),
         h("td", { class: "acts" }, h("a", { class: "open", href: r.url, text: "replay" })))))));
   }
