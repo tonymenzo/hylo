@@ -1,0 +1,1044 @@
+"""The web hub: every session behind one port.
+
+``hylo web --hub`` serves a home page that lists sessions, starts new
+ones from presets, replays finished ones and exported records, and
+shows a setup checklist. Each session's own page and API are reached
+under a prefix on the hub's port:
+
+  GET  /                           the hub page (static)
+  GET  /static/<file>              scripts and stylesheets
+  GET  /ext/<ext>/<file>           an extension's static files
+  GET  /s/<session>/               the session page (static)
+  *    /s/<session>/api/...        that session's API (see ``server``)
+  GET  /r/<record>/                the session page, for a record
+  GET  /r/<record>/api/...         the record's API, read-only
+  GET  /hub/api/info               name, version, what is configured, extensions
+  GET  /hub/api/sessions           running and finished sessions
+  GET  /hub/api/presets            configs a session can be started from
+  GET  /hub/api/records            exports in the records directory
+  GET  /hub/api/doctor             the setup checklist (cached briefly)
+  POST /hub/api/doctor             run the checks again
+  POST /hub/api/sessions           {preset, task, fields} -> start one
+  POST /hub/api/sessions/stop      {name}
+
+How sessions are hosted. A live session is a detached ``hylo web``
+daemon (the one ``hylo web <config> --detach`` starts) bound to
+loopback on a port of its own; the hub forwards ``/s/<name>/api/...``
+to it. The session API is plain request and response, so the proxy is a
+few lines of ``http.client``; a session keeps its own process, log and
+lifetime (it survives a hub restart, ``hylo quit`` still stops it), and
+a crashed engine can't take the hub or another session down. Replays
+build no engine and write nothing, so the hub serves those in-process.
+
+Security. The hub has its own token, generated like a session's, and
+every ``/hub/api`` and proxied call needs it in ``X-Hylo-Token``; the
+Host check and response headers are the single-session server's. The
+browser never sees a session daemon's token: the hub reads it from the
+daemon's owner-only URL file and adds it when forwarding, and forwards
+only to loopback. Presets and records are named by a path relative to
+the directory the operator configured, and anything that resolves
+outside it (``..``, an absolute path, a symlink) is refused. The doctor
+command and the extensions are fixed when the hub starts; no request
+changes them. Records are untrusted: archives are unpacked with the
+``data`` filter under a size limit, nothing in one is imported or run,
+and a record's file view cannot leave the record's own directory.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import parse_qs, urlparse
+
+from hylo.daemon import (
+    is_daemon_running,
+    list_session_names,
+    log_path_for,
+    pid_path_for,
+    stop_daemon,
+)
+from hylo.persistence import JOURNAL_FILENAME
+from hylo.web import files
+from hylo.web.ext import Extension
+from hylo.web.server import _MAX_BODY, _SECURITY_HEADERS, WebServer, _Handler
+from hylo.web.state import ReplayCache, SessionView
+
+SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RECORD_ID = re.compile(r"^[0-9a-f]{16}$")
+PRESET_SUFFIXES = (".yaml", ".yml")
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+MAX_PRESET_BYTES = 1024 * 1024
+MAX_TASK_CHARS = 200_000
+MAX_LISTED = 500                       # presets, records, sessions shown
+RECORD_SCAN_DEPTH = 3                  # folders below the records directory
+MAX_RECORD_BYTES = 4 * 1024**3         # an archive's unpacked size
+MAX_RECORD_MEMBERS = 200_000
+LINK_SCAN_LIMIT = 200_000              # entries checked in a record folder
+DOCTOR_TIMEOUT_S = 60.0
+DOCTOR_CACHE_S = 30.0
+DOCTOR_MAX_OUTPUT = 1024 * 1024
+DOCTOR_MAX_ROWS = 200
+PROXY_TIMEOUT_S = 120.0
+START_TIMEOUT_S = 60.0
+LIVE_INFO_CACHE_S = 3.0
+OPEN_REPLAYS = 8
+
+# What a proxied response keeps of the session daemon's headers.
+_PROXY_HEADERS = ("Content-Disposition",)
+
+
+class HubError(ValueError):
+    """A request the hub refuses; the message goes to the browser."""
+
+
+# ---------- live sessions: detached daemons ----------
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """Where a live session's own server listens (always loopback)."""
+
+    port: int
+    token: str
+
+
+class SessionBackend(Protocol):
+    def running(self) -> dict[str, Endpoint | None]:
+        """Running sessions; ``None`` for one with no web server."""
+
+    def start(self, name: str, config_path: Path) -> None: ...
+
+    def stop(self, name: str) -> bool: ...
+
+
+def parse_session_url(text: str) -> Endpoint | None:
+    """The endpoint in a session's URL file, or ``None`` when it does
+    not name a loopback server: the hub forwards nowhere else."""
+    try:
+        url = urlparse(text.strip())
+        token = (parse_qs(url.query).get("token") or [""])[-1]
+        if url.scheme != "http" or (url.hostname or "").lower() not in LOOPBACK:
+            return None
+        if not url.port or not token:
+            return None
+        return Endpoint(port=int(url.port), token=token)
+    except ValueError:
+        return None
+
+
+class DaemonSessions:
+    """Live sessions as ``hylo web <config> --detach`` daemons, found
+    through their PID and URL files under ``~/.hylo/sessions``."""
+
+    def running(self) -> dict[str, Endpoint | None]:
+        from hylo.web.launch import url_path_for
+
+        out: dict[str, Endpoint | None] = {}
+        for name in list_session_names():
+            if not SESSION_NAME.match(name):
+                continue
+            try:
+                out[name] = parse_session_url(url_path_for(name).read_text(encoding="utf-8"))
+            except OSError:
+                out[name] = None
+        return out
+
+    def start(self, name: str, config_path: Path) -> None:
+        # A fresh interpreter: the daemon forks, and a fork of this
+        # threaded server would carry its locks along.
+        cmd = [
+            sys.executable, "-c", "import sys; from hylo.cli import main; sys.exit(main())",
+            "web", str(config_path), "--detach", "--no-browser",
+            "--host", "127.0.0.1", "--port", "0", "--name", name,
+        ]
+        try:
+            done = subprocess.run(
+                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=START_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise HubError(f"the session did not start within {START_TIMEOUT_S:.0f}s") from exc
+        except OSError as exc:
+            raise HubError(f"could not start the session: {exc}") from exc
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip()[-600:]
+            raise HubError(f"the session failed to start (log: {log_path_for(name)}): {tail}")
+
+    def stop(self, name: str) -> bool:
+        from hylo.web.launch import _remove_url
+
+        pid_path = pid_path_for(name)
+        if not is_daemon_running(pid_path):
+            return True
+        stopped = stop_daemon(pid_path, timeout_s=10.0)
+        if stopped:
+            _remove_url(name)
+        return stopped
+
+
+# ---------- paths the browser may name ----------
+
+
+def resolve_inside(root: Path, rel: Any) -> Path:
+    """``rel`` (a relative, ``/``-separated path the browser sent)
+    inside ``root``. Refuses an absolute path, ``..``, and anything a
+    symlink takes outside ``root``."""
+    if not isinstance(rel, str) or not rel or len(rel) > 1024 or "\x00" in rel or "\\" in rel:
+        raise HubError("bad path")
+    if rel.startswith("/") or any(part in ("", ".", "..") for part in rel.split("/")):
+        raise HubError("bad path")
+    try:
+        base = root.resolve()
+        target = (base / rel).resolve()
+    except OSError as exc:
+        raise HubError("bad path") from exc
+    if base not in target.parents:
+        raise HubError("path is outside the configured directory")
+    return target
+
+
+def _is_archive(path: Path) -> bool:
+    return path.name.endswith(ARCHIVE_SUFFIXES)
+
+
+def preset_summary(path: Path) -> tuple[str, str]:
+    """``(title, description)`` from a preset's leading ``#`` comment
+    lines: the first is the title, the rest (up to the first line that
+    is not a comment) the description."""
+    lines: list[str] = []
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line.startswith("#"):
+                    if line or lines:
+                        break
+                    continue
+                lines.append(line.lstrip("#").strip())
+                if len(lines) >= 40:
+                    break
+    except OSError:
+        pass
+    while lines and not lines[0]:
+        lines.pop(0)
+    title = lines[0] if lines else path.stem
+    paragraphs = " ".join(l if l else "\n" for l in lines[1:]).split("\n")
+    description = next((p.strip() for p in paragraphs if p.strip()), "")
+    return title[:200], description[:600]
+
+
+def journal_info(session_dir: Path) -> dict[str, Any]:
+    """Start, last event, agent count and recorded cost of a session,
+    from one pass over its journal."""
+    started = last = None
+    agents: set[str] = set()
+    cost: dict[str, float] = {}
+    try:
+        with (session_dir / JOURNAL_FILENAME).open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                ts = entry.get("ts")
+                if isinstance(ts, (int, float)):
+                    started = ts if started is None else min(started, ts)
+                    last = ts if last is None else max(last, ts)
+                payload = entry.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                if entry.get("kind") == "spawn":
+                    addr = payload.get("addr")
+                    if isinstance(addr, dict) and isinstance(addr.get("id"), str):
+                        agents.add(addr["id"])
+                elif entry.get("kind") == "agent_meta":
+                    meta = payload.get("meta")
+                    value = meta.get("cost_usd") if isinstance(meta, dict) else None
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        cost[str(payload.get("addr"))] = float(value)
+    except OSError:
+        pass
+    return {
+        "started": started,
+        "last_event": last,
+        "agents": len(agents) or None,
+        "cost": round(sum(cost.values()), 6) if cost else None,
+    }
+
+
+# ---------- records: untrusted input ----------
+
+
+def check_archive(path: Path) -> None:
+    """Refuse an archive that would unpack to more than the limits
+    (extraction itself uses tarfile's ``data`` filter, which refuses
+    absolute paths, ``..``, links out of the tree and devices)."""
+    total = members = 0
+    try:
+        with tarfile.open(path) as tar:
+            for member in tar:
+                members += 1
+                total += max(0, member.size)
+                if members > MAX_RECORD_MEMBERS or total > MAX_RECORD_BYTES:
+                    raise HubError("this record is too large to open")
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise HubError(f"not a readable archive: {exc}") from exc
+
+
+def check_links(root: Path) -> None:
+    """Refuse a record folder holding a symlink that leads outside it."""
+    base = root.resolve()
+    seen = 0
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > LINK_SCAN_LIMIT:
+                raise HubError("this record has too many files to check")
+            if entry.is_symlink():
+                try:
+                    target = Path(entry.path).resolve()
+                except OSError as exc:
+                    raise HubError("this record holds a broken link") from exc
+                if base != target and base not in target.parents:
+                    raise HubError("this record holds a link that leaves it")
+            elif entry.is_dir(follow_symlinks=False):
+                stack.append(Path(entry.path))
+
+
+class ConfinedReplay(ReplayCache):
+    """A record's replay whose file view stays inside the record. A
+    journal names each agent's sandbox by absolute path; left alone, a
+    record made elsewhere (or made to mislead) would point the file
+    view at whatever sits at that path on this machine."""
+
+    def __init__(self, session_dir: Path, *, root: Path) -> None:
+        super().__init__(session_dir)
+        self._root = root.resolve()
+        self._confine = threading.Lock()
+
+    def at(self, until: float | None) -> SessionView:
+        # Under one lock, so no request reads a view before it is confined.
+        with self._confine:
+            view = super().at(until)
+            if not getattr(view, "_confined", False):
+                for addr, rec in view._records().items():  # noqa: SLF001
+                    box = files.sandbox_dir(rec, view.runtime)
+                    if box is None or (box != self._root and self._root not in box.parents):
+                        # Inside the record, and not there: "not in this copy".
+                        missing = self._root / ".not-in-this-record" / hashlib.sha256(addr.id.encode()).hexdigest()[:16]
+                        rec.spec = rec.spec.model_copy(update={"sandbox_dir": str(missing)})
+                view._confined = True  # type: ignore[attr-defined]
+            return view
+
+
+# ---------- the doctor ----------
+
+
+class Doctor:
+    """Runs the operator's check command and reads its rows. The argv
+    is fixed at construction; ``run`` takes nothing from a request."""
+
+    def __init__(self, argv: list[str] | tuple[str, ...], *, timeout_s: float = DOCTOR_TIMEOUT_S) -> None:
+        if not argv or not all(isinstance(a, str) and a for a in argv):
+            raise ValueError("the doctor command is empty")
+        self._argv = tuple(argv)
+        self._timeout_s = timeout_s
+        self._lock = threading.Lock()
+        self._last: dict[str, Any] | None = None
+
+    def result(self, *, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            last = self._last
+            if not refresh and last is not None and time.time() - last["ran_at"] < DOCTOR_CACHE_S:
+                return last
+            self._last = self._run()
+            return self._last
+
+    def _run(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"ok": False, "configured": True, "ran_at": time.time(), "rows": [], "error": None}
+        try:
+            done = subprocess.run(
+                list(self._argv), stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=self._timeout_s, shell=False,
+            )
+        except subprocess.TimeoutExpired:
+            out["error"] = f"the check did not finish within {self._timeout_s:.0f}s"
+            return out
+        except OSError as exc:
+            out["error"] = f"the check could not be run: {exc}"
+            return out
+        out["exit_code"] = done.returncode
+        try:
+            out["rows"] = parse_doctor_rows(done.stdout[:DOCTOR_MAX_OUTPUT].decode("utf-8", errors="replace"))
+        except ValueError as exc:
+            out["error"] = f"the check's output is not the expected JSON: {exc}"
+            return out
+        out["ok"] = all(r["ok"] for r in out["rows"] if r["required"])
+        return out
+
+
+def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
+    """Rows ``{name, ok, detail, required}`` from a JSON array, or from
+    one JSON object per line. ``required`` defaults to true."""
+    text = text.strip()
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            data = [data]
+    except ValueError:
+        data = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if not isinstance(data, list):
+        raise ValueError("expected a list of rows")
+    rows = []
+    for row in data[:DOCTOR_MAX_ROWS]:
+        if not isinstance(row, dict) or "name" not in row:
+            raise ValueError("each row needs a name")
+        detail = row.get("detail")
+        rows.append({
+            "name": str(row["name"])[:200],
+            "ok": row.get("ok") is True,
+            "detail": "" if detail is None else str(detail)[:2000],
+            "required": row.get("required") is not False,
+        })
+    return rows
+
+
+# ---------- the hub ----------
+
+
+class Hub:
+    """What the hub page reads and does. Everything it can reach is
+    fixed here, at construction: the store, the presets and records
+    directories, the doctor command and the extensions."""
+
+    def __init__(
+        self,
+        *,
+        store_dir: Path,
+        presets_dir: Path | None = None,
+        records_dir: Path | None = None,
+        doctor: list[str] | None = None,
+        extensions: list[Extension] | None = None,
+        sessions: SessionBackend | None = None,
+        work_dir: Path | None = None,
+    ) -> None:
+        self.store_dir = Path(store_dir).expanduser().resolve()
+        self.presets_dir = Path(presets_dir).expanduser().resolve() if presets_dir else None
+        self.records_dir = Path(records_dir).expanduser().resolve() if records_dir else None
+        self.doctor = Doctor(doctor) if doctor else None
+        self.extensions = list(extensions or [])
+        self.sessions: SessionBackend = sessions or DaemonSessions()
+        self._own_work_dir = work_dir is None
+        self.work_dir = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="hylo-hub-"))
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.work_dir, 0o700)
+        self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
+        self._record_lock = threading.Lock()
+        self._replays: OrderedDict[str, tuple[tuple[int, int], ReplayCache]] = OrderedDict()
+        self._records: dict[str, tuple[Path, tuple[int, int], ReplayCache]] = {}
+        self._journal_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+        self._live_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def close(self) -> None:
+        if self._own_work_dir:
+            shutil.rmtree(self.work_dir, ignore_errors=True)
+
+    # ----- info -----
+
+    @property
+    def name(self) -> str:
+        return next((e.name for e in self.extensions if e.name), "hylo")
+
+    def info(self) -> dict[str, Any]:
+        from hylo import __version__
+
+        return {
+            "ok": True,
+            "name": self.name,
+            "version": __version__,
+            "presets": self.presets_dir is not None,
+            "records": self.records_dir is not None,
+            "doctor": self.doctor is not None,
+            "extensions": [e.public() for e in self.extensions],
+        }
+
+    def extension(self, ext_id: str) -> Extension | None:
+        return next((e for e in self.extensions if e.id == ext_id), None)
+
+    # ----- sessions -----
+
+    def _stored(self, name: str) -> Path | None:
+        """The directory of the journaled session ``name`` in the store."""
+        if not SESSION_NAME.match(name):
+            return None
+        base = self.store_dir / "sessions"
+        try:
+            path = (base / name).resolve()
+            if base.resolve() not in path.parents or not (path / JOURNAL_FILENAME).is_file():
+                return None
+        except OSError:
+            return None
+        return path
+
+    def _journal_info(self, sdir: Path) -> dict[str, Any]:
+        try:
+            st = (sdir / JOURNAL_FILENAME).stat()
+        except OSError:
+            return {}
+        key = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            hit = self._journal_cache.get(str(sdir))
+        if hit and hit[0] == key:
+            return hit[1]
+        info = journal_info(sdir)
+        with self._lock:
+            self._journal_cache[str(sdir)] = (key, info)
+        return info
+
+    def _live_info(self, name: str, endpoint: Endpoint) -> dict[str, Any]:
+        """Agent count and cost as the running session reports them."""
+        now = time.monotonic()
+        with self._lock:
+            hit = self._live_cache.get(name)
+        if hit and now - hit[0] < LIVE_INFO_CACHE_S:
+            return hit[1]
+        info: dict[str, Any] = {}
+        try:
+            status, _headers, body = forward(endpoint, "GET", "/api/snapshot", timeout=3.0)
+            snap = json.loads(body) if status == 200 else {}
+            count, stack = 0, [snap.get("tree")]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, dict):
+                    count += 1
+                    stack.extend(node.get("children") or [])
+            info = {"agents": count or None, "cost": (snap.get("cost") or {}).get("total")}
+        except (OSError, ValueError, http.client.HTTPException):
+            info = {}
+        with self._lock:
+            self._live_cache[name] = (now, info)
+        return info
+
+    def list_sessions(self) -> dict[str, Any]:
+        running = self.sessions.running()
+        rows: dict[str, dict[str, Any]] = {}
+        base = self.store_dir / "sessions"
+        names: list[str] = []
+        try:
+            names = [p.name for p in base.iterdir()]
+        except OSError:
+            pass
+        for name in names:
+            sdir = self._stored(name)
+            if sdir is None:
+                continue
+            rows[name] = {
+                "name": name, "state": "finished", "live": False, "stored": True,
+                "started": None, "last_event": None, "agents": None, "cost": None,
+                **self._journal_info(sdir),
+            }
+        for name, endpoint in running.items():
+            row = rows.setdefault(name, {
+                "name": name, "stored": False, "started": _mtime(pid_path_for(name)),
+                "last_event": None, "agents": None, "cost": None,
+            })
+            row["state"] = "running"
+            row["live"] = endpoint is not None
+            if endpoint is not None:
+                row.update({k: v for k, v in self._live_info(name, endpoint).items() if v is not None})
+        ordered = sorted(
+            rows.values(),
+            key=lambda r: (r["state"] != "running", -(r.get("started") or 0), r["name"]),
+        )
+        for row in ordered:
+            # A session with no web server and no journal here has no page.
+            row["url"] = f"/s/{row['name']}/" if row["live"] or row["stored"] else None
+        return {"ok": True, "sessions": ordered[:MAX_LISTED], "truncated": len(ordered) > MAX_LISTED}
+
+    def session_target(self, name: str) -> Endpoint | ReplayCache | None:
+        """Where ``/s/<name>/api`` goes: a running session's own server,
+        or a read-only replay of the journal in the store."""
+        if not SESSION_NAME.match(name):
+            return None
+        endpoint = self.sessions.running().get(name)
+        if endpoint is not None:
+            return endpoint
+        sdir = self._stored(name)
+        if sdir is None:
+            return None
+        try:
+            st = (sdir / JOURNAL_FILENAME).stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            hit = self._replays.get(name)
+            if hit and hit[0] == key:
+                self._replays.move_to_end(name)
+                return hit[1]
+            cache = ReplayCache(sdir)
+            self._replays[name] = (key, cache)
+            while len(self._replays) > OPEN_REPLAYS:
+                self._replays.popitem(last=False)
+            return cache
+
+    def start_session(self, preset: Any, task: Any = None, fields: Any = None) -> dict[str, Any]:
+        """Start a session from a preset. ``fields`` maps an extension's
+        id to the values of the fields it declared."""
+        import yaml
+
+        from hylo.config import load_config_from_mapping
+
+        path = self._preset_path(preset)
+        if task is not None and not isinstance(task, str):
+            raise HubError("task must be text")
+        task = (task or "").strip()
+        if len(task) > MAX_TASK_CHARS:
+            raise HubError("task is too long")
+        if fields is None:
+            fields = {}
+        if not isinstance(fields, dict):
+            raise HubError("fields must be an object keyed by extension")
+        unknown = sorted(set(fields) - {e.id for e in self.extensions})
+        if unknown:
+            raise HubError(f"unknown extension {unknown[0]!r}")
+        try:
+            values = {e.id: e.clean_fields(fields.get(e.id)) for e in self.extensions}
+        except ValueError as exc:
+            raise HubError(str(exc)) from exc
+        try:
+            if path.stat().st_size > MAX_PRESET_BYTES:
+                raise HubError("preset is too large")
+            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise HubError(f"cannot read preset: {exc}") from exc
+        if not isinstance(config, dict):
+            raise HubError("preset is not a config mapping")
+        if task:
+            config["mode"] = "one-shot"
+            config["initial_task"] = task
+        name = f"hylo-{uuid.uuid4().hex[:6]}"
+        context = {"preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir)}
+        for ext in self.extensions:
+            if ext.hook is None:
+                continue
+            try:
+                config = ext.hook(copy.deepcopy(config), dict(values[ext.id]), dict(context))
+            except Exception as exc:
+                raise HubError(f"extension {ext.id}: {type(exc).__name__}: {exc}") from exc
+            if not isinstance(config, dict):
+                raise HubError(f"extension {ext.id}: build_config must return a config mapping")
+        # Sessions started here are journaled where the hub lists them.
+        runtime = config.get("runtime")
+        config["runtime"] = {**(runtime if isinstance(runtime, dict) else {}), "store_dir": str(self.store_dir)}
+        try:
+            load_config_from_mapping(config)
+        except Exception as exc:
+            raise HubError(f"config invalid: {exc}") from exc
+        configs = self.work_dir / "configs"
+        configs.mkdir(exist_ok=True)
+        config_path = configs / f"{name}.yaml"
+        fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(config, fh, sort_keys=False)
+        with self._start_lock:
+            self.sessions.start(name, config_path)
+        return {"ok": True, "name": name, "url": f"/s/{name}/"}
+
+    def stop_session(self, name: Any) -> dict[str, Any]:
+        if not isinstance(name, str) or not SESSION_NAME.match(name):
+            raise HubError("bad session name")
+        if name not in self.sessions.running():
+            raise HubError(f"no running session named {name}")
+        if not self.sessions.stop(name):
+            raise HubError(f"session {name} did not stop in time")
+        with self._lock:
+            self._live_cache.pop(name, None)
+        return {"ok": True, "name": name}
+
+    # ----- presets -----
+
+    def _preset_path(self, rel: Any) -> Path:
+        if self.presets_dir is None:
+            raise HubError("no presets directory is configured")
+        path = resolve_inside(self.presets_dir, rel)
+        if path.suffix not in PRESET_SUFFIXES or not path.is_file():
+            raise HubError("no such preset")
+        return path
+
+    def list_presets(self) -> dict[str, Any]:
+        rows = []
+        for rel, path in _walk(self.presets_dir, depth=RECORD_SCAN_DEPTH):
+            if path.suffix in PRESET_SUFFIXES and path.is_file():
+                title, description = preset_summary(path)
+                rows.append({"id": rel, "title": title, "description": description})
+        rows.sort(key=lambda r: r["id"])
+        return {"ok": True, "configured": self.presets_dir is not None, "presets": rows[:MAX_LISTED]}
+
+    # ----- records -----
+
+    def _record_rows(self) -> list[dict[str, Any]]:
+        rows = []
+        for rel, path in _walk(self.records_dir, depth=RECORD_SCAN_DEPTH, stop_at=_is_record_dir):
+            is_dir = _is_record_dir(path)
+            if not is_dir and not (_is_archive(path) and path.is_file()):
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            rows.append({
+                "id": hashlib.sha256(rel.encode()).hexdigest()[:16],
+                "path": rel,
+                "kind": "folder" if is_dir else "archive",
+                "modified": st.st_mtime,
+                "size": None if is_dir else st.st_size,
+                "url": None,
+            })
+        for row in rows:
+            row["url"] = f"/r/{row['id']}/"
+        rows.sort(key=lambda r: -r["modified"])
+        return rows[:MAX_LISTED]
+
+    def list_records(self) -> dict[str, Any]:
+        return {"ok": True, "configured": self.records_dir is not None, "records": self._record_rows()}
+
+    def record_target(self, record_id: str) -> ReplayCache | None:
+        """The replay of one record, named by the id its listing gave.
+        An archive is unpacked (once) into the hub's working folder."""
+        if self.records_dir is None or not RECORD_ID.match(record_id):
+            return None
+        with self._record_lock:
+            hit = self._records.get(record_id)
+        if hit is not None:
+            # Already open and unchanged: no need to walk the directory.
+            try:
+                st = hit[0].stat()
+                if (st.st_mtime_ns, st.st_size) == hit[1]:
+                    return hit[2]
+            except OSError:
+                pass
+        row = next((r for r in self._record_rows() if r["id"] == record_id), None)
+        if row is None:
+            return None
+        path = resolve_inside(self.records_dir, row["path"])
+        st = path.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        with self._record_lock:
+            hit = self._records.get(record_id)
+            if hit and hit[1] == key:
+                return hit[2]
+            if path.is_dir():
+                check_links(path)
+                root = sdir = path
+            else:
+                from hylo.export import open_export
+
+                check_archive(path)
+                root = self.work_dir / "records" / record_id
+                shutil.rmtree(root, ignore_errors=True)
+                try:
+                    sdir = open_export(path, root)
+                except (FileNotFoundError, tarfile.TarError, OSError) as exc:
+                    shutil.rmtree(root, ignore_errors=True)
+                    raise HubError(f"not a hylo export: {exc}") from exc
+            cache = ConfinedReplay(sdir, root=root)
+            cache.at(None)  # fail now on a broken journal
+            self._records[record_id] = (path, key, cache)
+            return cache
+
+    # ----- doctor -----
+
+    def doctor_result(self, *, refresh: bool = False) -> dict[str, Any]:
+        if self.doctor is None:
+            return {"ok": True, "configured": False, "rows": []}
+        return self.doctor.result(refresh=refresh)
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _is_record_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and (path / JOURNAL_FILENAME).is_file()
+    except OSError:
+        return False
+
+
+def _walk(root: Path | None, *, depth: int, stop_at: Any = None) -> list[tuple[str, Path]]:
+    """``(relative path, resolved path)`` of what is under ``root``, to
+    ``depth`` folders down, leaving out dotfiles and anything a symlink
+    takes outside ``root``. A folder ``stop_at`` accepts is listed and
+    not entered."""
+    if root is None:
+        return []
+    try:
+        base = root.resolve()
+    except OSError:
+        return []
+    out: list[tuple[str, Path]] = []
+    stack: list[tuple[Path, str, int]] = [(base, "", 0)]
+    while stack and len(out) < 20 * MAX_LISTED:
+        folder, prefix, level = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            rel = f"{prefix}{entry.name}"
+            try:
+                path = Path(entry.path).resolve()
+            except OSError:
+                continue
+            if base not in path.parents:
+                continue
+            out.append((rel, path))
+            if path.is_dir() and level < depth and not (stop_at and stop_at(path)):
+                stack.append((path, rel + "/", level + 1))
+    return out
+
+
+# ---------- forwarding to a session daemon ----------
+
+
+def forward(
+    endpoint: Endpoint, method: str, path: str, *, body: bytes | None = None,
+    timeout: float = PROXY_TIMEOUT_S,
+) -> tuple[int, dict[str, str], bytes]:
+    """One request to a session's own server on loopback, carrying that
+    session's token. ``path`` is the session API path (``/api/...``)."""
+    conn = http.client.HTTPConnection("127.0.0.1", endpoint.port, timeout=timeout)
+    try:
+        headers = {"Host": f"127.0.0.1:{endpoint.port}", "X-Hylo-Token": endpoint.token}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=body, headers=headers)
+        res = conn.getresponse()
+        data = res.read()
+        kept = {"Content-Type": res.getheader("Content-Type") or "application/octet-stream"}
+        for key in _PROXY_HEADERS:
+            value = res.getheader(key)
+            if value:
+                kept[key] = value
+        return res.status, kept, data
+    finally:
+        conn.close()
+
+
+# ---------- HTTP ----------
+
+
+class HubServer(WebServer):
+    """Serves a ``Hub``. Binding, the token and its URL are
+    ``WebServer``'s; there is no session of its own to provide."""
+
+    def __init__(
+        self, hub: Hub, *, host: str = "127.0.0.1", port: int = 8765, token: str | None = None,
+    ) -> None:
+        self.hub = hub
+        super().__init__(_no_session, host=host, port=port, token=token, live=True)
+
+
+def _no_session(_at: float | None) -> SessionView:
+    raise ValueError("the hub has no session of its own")
+
+
+_SESSION_ROUTE = re.compile(r"^/(s|r)/([^/]+)(/.*)?$")
+
+
+class _HubHandler(_Handler):
+    app: HubServer
+
+    # ----- routing -----
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._host_ok():
+            return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header")
+        url = urlparse(self.path)
+        path = url.path
+        if path in ("/", "/index.html"):
+            return self._static("hub.html")
+        if path.startswith("/static/"):
+            return self._static(path[len("/static/"):])
+        if path.startswith("/ext/"):
+            return self._ext_static(path[len("/ext/"):])
+        if path.startswith("/hub/api/"):
+            if not self._authed():
+                return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
+            return self._hub_get(path[len("/hub/api/"):])
+        route = _SESSION_ROUTE.match(path)
+        if route is None:
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        kind, name, rest = route.group(1), route.group(2), route.group(3)
+        if not (SESSION_NAME if kind == "s" else RECORD_ID).match(name):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        if rest is None:
+            return self._redirect(f"/{kind}/{name}/")
+        if rest in ("/", "/index.html"):
+            return self._static("index.html")  # static: holds no session data
+        if not rest.startswith("/api/"):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        if not self._authed():
+            return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
+        target = self._target(kind, name)
+        if target is None:
+            return None
+        if isinstance(target, Endpoint):
+            return self._proxy(target, "GET", rest + (f"?{url.query}" if url.query else ""))
+        q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        return self._api_get(target.at, rest, q)
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._host_ok():
+            return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header")
+        if not self._authed():
+            return self._error(HTTPStatus.UNAUTHORIZED, "missing or bad token")
+        path = urlparse(self.path).path
+        if path.startswith("/hub/api/"):
+            return self._hub_post(path[len("/hub/api/"):])
+        route = _SESSION_ROUTE.match(path)
+        if route is None or not (route.group(3) or "").startswith("/api/"):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        kind, name, rest = route.group(1), route.group(2), route.group(3)
+        if kind == "r":
+            return self._error(HTTPStatus.FORBIDDEN, "records are read-only")
+        if not SESSION_NAME.match(name):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        target = self._target(kind, name)
+        if target is None:
+            return None
+        if not isinstance(target, Endpoint):
+            return self._error(HTTPStatus.FORBIDDEN, "replayed sessions are read-only")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._error(HTTPStatus.BAD_REQUEST, "bad Content-Length")
+        if length > _MAX_BODY:
+            return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
+        return self._proxy(target, "POST", rest, body=self.rfile.read(max(0, length)))
+
+    # ----- pieces -----
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in _SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _target(self, kind: str, name: str) -> Endpoint | ReplayCache | None:
+        """The session or record behind a route; answers 404 (or why it
+        cannot be opened) itself and returns ``None`` when there is none."""
+        hub = self.app.hub
+        try:
+            target = hub.session_target(name) if kind == "s" else hub.record_target(name)
+        except HubError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return None
+        except Exception as exc:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+            return None
+        if target is None:
+            self._error(HTTPStatus.NOT_FOUND, "no such session" if kind == "s" else "no such record")
+        return target
+
+    def _proxy(self, endpoint: Endpoint, method: str, path: str, *, body: bytes | None = None) -> None:
+        try:
+            status, headers, data = forward(endpoint, method, path, body=body)
+        except (OSError, http.client.HTTPException) as exc:
+            return self._error(HTTPStatus.BAD_GATEWAY, f"the session is not answering: {exc}")
+        if status == HTTPStatus.UNAUTHORIZED:
+            # The daemon refused the hub's copy of its token; the
+            # browser's own token was fine, so don't send it to the gate.
+            return self._error(HTTPStatus.BAD_GATEWAY, "the session refused the hub")
+        ctype = headers.pop("Content-Type")
+        self._send(status, data, ctype, extra=headers)
+
+    def _ext_static(self, rest: str) -> None:
+        ext_id, _, rel = rest.partition("/")
+        ext = self.app.hub.extension(ext_id)
+        found = ext.static_file(rel) if ext is not None else None
+        if found is None:
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        self._send(HTTPStatus.OK, found[0], found[1])
+
+    def _hub_get(self, route: str) -> None:
+        hub = self.app.hub
+        try:
+            if route == "info":
+                return self._json(hub.info())
+            if route == "sessions":
+                return self._json(hub.list_sessions())
+            if route == "presets":
+                return self._json(hub.list_presets())
+            if route == "records":
+                return self._json(hub.list_records())
+            if route == "doctor":
+                return self._json(hub.doctor_result())
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        except HubError as exc:
+            return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except Exception as exc:
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+
+    def _hub_post(self, route: str) -> None:
+        hub = self.app.hub
+        data = self._read_json()
+        if data is None:
+            return None
+        try:
+            if route == "sessions":
+                return self._json(hub.start_session(data.get("preset"), data.get("task"), data.get("fields")))
+            if route == "sessions/stop":
+                return self._json(hub.stop_session(data.get("name")))
+            if route == "doctor":
+                # The body is read and dropped: the command is the hub's.
+                return self._json(hub.doctor_result(refresh=True))
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        except HubError as exc:
+            return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except Exception as exc:
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+
+
+HubServer.handler_class = _HubHandler

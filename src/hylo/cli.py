@@ -142,8 +142,31 @@ def main(argv: list[str] | None = None) -> int:
         "--store",
         type=Path,
         default=None,
-        help="Store dir to look up --replay session names in.",
+        help="Store dir to look up --replay session names in (with --hub: where sessions are kept and listed).",
     )
+    web_p.add_argument(
+        "--hub",
+        action="store_true",
+        help="Serve every session on one port: list, start from presets, replay.",
+    )
+    web_p.add_argument(
+        "--presets", type=Path, default=None, metavar="DIR",
+        help="With --hub: configs (*.yaml) a session can be started from.",
+    )
+    web_p.add_argument(
+        "--records", type=Path, default=None, metavar="DIR",
+        help="With --hub: exports (folders or .tar.gz) offered for replay.",
+    )
+    web_p.add_argument(
+        "--ext", type=Path, action="append", default=[], metavar="DIR",
+        help="With --hub: an extension directory (manifest.json); repeatable.",
+    )
+    web_p.add_argument(
+        "--doctor", default=None, metavar="COMMAND",
+        help="With --hub: a command printing JSON rows {name, ok, detail, required}, shown as a setup checklist.",
+    )
+    # Set by the hub for the daemons it starts.
+    web_p.add_argument("--name", default=None, help=argparse.SUPPRESS)
     web_p.add_argument(
         "--attach",
         nargs="?",
@@ -222,14 +245,30 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 open_browser=not args.no_browser,
             )
+        if args.hub:
+            if args.config is not None or args.detach:
+                parser.error("--hub takes no config and no --detach (start sessions from its page)")
+            return launch.cmd_web_hub(
+                store_dir=args.store,
+                presets_dir=args.presets,
+                records_dir=args.records,
+                ext_dirs=args.ext,
+                doctor=args.doctor,
+                port=args.port,
+                host=args.host,
+                open_browser=not args.no_browser,
+            )
+        if args.presets or args.records or args.ext or args.doctor:
+            parser.error("--presets, --records, --ext and --doctor need --hub")
         if args.config is None:
-            parser.error("config path required (or pass --replay / --attach)")
+            parser.error("config path required (or pass --replay / --attach / --hub)")
         return launch.cmd_web(
             args.config,
             port=args.port,
             host=args.host,
             open_browser=not args.no_browser,
             detach=args.detach,
+            name=args.name,
         )
     if args.cmd == "export":
         return _cmd_export(args)

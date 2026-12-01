@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hylo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2300FF41'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/hub.css">
+</head>
+<body class="hub">
+<div id="hub">
+  <header id="topbar">
+    <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
+    <nav id="views" role="tablist">
+      <button data-view="sessions" class="active">sessions</button>
+      <button data-view="new" hidden>new session</button>
+      <button data-view="records" hidden>records</button>
+      <button data-view="setup" hidden>setup <span id="setup-flag" class="flag" hidden>!</span></button>
+    </nav>
+    <div class="spacer"></div>
+    <div id="hub-version" class="dim small"></div>
+    <button id="theme-toggle" class="icon" title="Toggle theme">◐</button>
+    <span id="conn" class="conn" title="Connection"></span>
+  </header>
+
+  <main id="hub-main">
+    <section id="view-sessions" class="hub-view active">
+      <div class="pane">
+        <h2 class="pane-title">sessions</h2>
+        <div id="sessions"><div class="empty">loading…</div></div>
+      </div>
+    </section>
+
+    <section id="view-new" class="hub-view">
+      <form id="new-form" class="pane" autocomplete="off">
+        <h2 class="pane-title">new session</h2>
+        <h3>Preset</h3>
+        <div id="presets" role="radiogroup" aria-label="Preset"></div>
+        <h3><label for="task">Task <span class="dim">(optional)</span></label></h3>
+        <textarea id="task" rows="5" placeholder="What should the root agent do first? Leave empty to start idle."></textarea>
+        <div id="ext-fields"></div>
+        <div class="form-foot">
+          <button id="start" type="submit" class="primary">start session</button>
+          <span id="start-status" class="dim" aria-live="polite"></span>
+        </div>
+      </form>
+    </section>
+
+    <section id="view-records" class="hub-view">
+      <div class="pane">
+        <h2 class="pane-title">records</h2>
+        <div id="records"><div class="empty">loading…</div></div>
+      </div>
+    </section>
+
+    <section id="view-setup" class="hub-view">
+      <div class="pane">
+        <h2 class="pane-title">setup</h2>
+        <div class="pane-tools"><button id="doctor-run" class="small-btn" type="button">check again</button></div>
+        <div id="doctor"><div class="empty">checking…</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toasts"></div>
+<div id="gate" class="overlay" hidden>
+  <div class="overlay-card pane">
+    <h2 class="pane-title">token required</h2>
+    <p>Open the URL that <code>hylo web --hub</code> printed — it carries the hub's token.</p>
+  </div>
+</div>
+<script src="/static/ext.js"></script>
+<script src="/static/hub.js"></script>
+</body>
+</html>

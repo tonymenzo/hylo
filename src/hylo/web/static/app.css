@@ -1062,3 +1062,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
   .toolcall.rich > .callbody, .toolcall.rich > .resbody { margin-left: 0; }
   .codeblock .cb-pre, .codeblock.term .term-out { padding: 6px 8px; }
 }
+
+/* ---------- hub mode: the way back, and extension panels ---------- */
+.hub-link { color: var(--dim); text-decoration: none; }
+.hub-link:hover { color: var(--green); }
+.ext-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ext-body { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px; }

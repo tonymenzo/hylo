@@ -1,0 +1,77 @@
+/* hylo web — the hub page. Colours and panes come from app.css. */
+
+body.hub { overflow: auto; }
+#hub { min-height: 100vh; display: flex; flex-direction: column; }
+#hub #topbar { height: 38px; flex: none; position: sticky; top: 0; z-index: 5; }
+#hub-main { flex: 1; width: 100%; max-width: 1100px; margin: 0 auto; padding: 22px 14px 30px; }
+.hub-view { display: none; }
+.hub-view.active { display: block; }
+#views button[hidden] { display: none; }
+.flag { color: var(--amber); font-weight: 700; }
+#views button.active .flag { color: var(--bg); }
+
+.hub-table { width: 100%; border-collapse: collapse; }
+.hub-table th { text-align: left; font-weight: 400; color: var(--dim); font-size: 11px; padding: 4px 10px; border-bottom: 1px solid var(--faint); }
+.hub-table td { padding: 6px 10px; border-bottom: 1px solid var(--bg-3); vertical-align: middle; }
+.hub-table tr:last-child td { border-bottom: none; }
+.hub-table tbody tr:hover { background: var(--bg-2); }
+.hub-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.hub-table .acts { text-align: right; white-space: nowrap; }
+.hub-table .acts > * { margin-left: 6px; }
+.hub-table .name { font-weight: 700; word-break: break-all; }
+.state { display: inline-flex; align-items: center; gap: 6px; }
+.state .dot.running { background: var(--green); }
+.state .dot.finished { background: var(--faint); }
+a.open, button.primary {
+  display: inline-block; border: 1px solid var(--green); border-radius: 6px; padding: 2px 10px;
+  color: var(--green); text-decoration: none; background: none; cursor: pointer;
+}
+a.open:hover, button.primary:hover { background: var(--green); color: var(--bg); }
+button.stop:hover { border-color: var(--red); color: var(--red); }
+button:disabled { opacity: .5; cursor: default; }
+
+#new-form h3 { margin: 16px 0 6px; font-size: 12px; color: var(--green-mid); font-weight: 700; }
+#new-form h3:first-of-type { margin-top: 4px; }
+#presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.preset {
+  display: block; border: 1px solid var(--faint); border-radius: 8px; padding: 8px 10px; cursor: pointer;
+}
+.preset:hover { border-color: var(--green-mid); }
+.preset:has(input:checked) { border-color: var(--green); background: var(--green-soft); }
+.preset input { position: absolute; opacity: 0; pointer-events: none; }
+.preset:has(input:focus-visible) { outline: 1px solid var(--fg); }
+.preset b { display: block; }
+.preset .desc { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+.preset .pid { display: block; color: var(--faint); font-size: 11px; margin-top: 4px; word-break: break-all; }
+#new-form textarea, #new-form input[type="text"], #new-form input[type="number"], #new-form select {
+  width: 100%; background: var(--bg-2); border: 1px solid var(--faint); border-radius: 6px; padding: 6px 8px;
+}
+#new-form textarea { resize: vertical; }
+.field { margin-top: 12px; }
+.field > label { display: block; margin-bottom: 4px; }
+.field.check > label { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.field .help { color: var(--dim); font-size: 12px; margin-top: 3px; }
+.ext-group { margin-top: 16px; border-top: 1px solid var(--bg-3); padding-top: 4px; }
+.form-foot { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+button.primary { padding: 5px 16px; }
+
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 1.6em minmax(120px, 240px) 1fr auto; gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--bg-3); align-items: baseline; }
+.checks li:last-child { border-bottom: none; }
+.checks .mark { font-weight: 700; }
+.checks .ok .mark { color: var(--green); }
+.checks .bad .mark { color: var(--red); }
+.checks .bad.optional .mark { color: var(--amber); }
+.checks .detail { color: var(--dim); white-space: pre-wrap; word-break: break-word; }
+.checks .req { color: var(--dim); font-size: 11px; }
+.doctor-head { padding: 4px 8px 10px; }
+.doctor-head.ok { color: var(--green); }
+.doctor-head.bad { color: var(--red); }
+
+.hub-ext { min-height: 240px; }
+
+@media (max-width: 640px) {
+  .checks li { grid-template-columns: 1.6em 1fr; }
+  .checks .detail, .checks .req { grid-column: 2; }
+  .hub-table .wide { display: none; }
+}
