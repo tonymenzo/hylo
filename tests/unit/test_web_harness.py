@@ -119,7 +119,7 @@ def test_engines_and_models_offered_for_a_preset(env):
     assert out["default"] == "claude_agent" and out["preset"]["engine"] == "claude_agent" and out["preset"]["model"] == "sonnet"
     claude = out["engines"][0]["models"]
     assert claude == [
-        {"id": "claude/opus", "model": "opus", "label": "opus (claude-opus-test)", "note": ""},   # "default" is the form's first choice
+        {"id": "claude/opus", "model": "opus", "label": "claude-opus-test", "note": ""},   # "default" is the form's first choice
         {"id": "claude/haiku", "model": "haiku", "label": "haiku", "note": "cheap; routine work"},
     ]
     assert [m["id"] for m in out["engines"][1]["models"]] == ["codex/gx-main", "codex/gx-mini"]

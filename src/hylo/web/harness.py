@@ -120,9 +120,9 @@ def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[Mode
 
 
 def _row(entry: ModelEntry) -> dict[str, Any]:
-    label = entry.model
-    if entry.resolves_to and entry.resolves_to != entry.model:
-        label = f"{entry.model} ({entry.resolves_to})"
+    # Every engine's menu reads the same way: the model's own name. An alias
+    # (Claude's "opus") is still what is sent, so the choice follows the account.
+    label = entry.resolves_to or entry.model
     return {"id": entry.id, "model": entry.model, "label": label, "note": (entry.note or entry.description or "")[:200]}
 
 
@@ -247,6 +247,13 @@ class Harness:
             entries = self._models(row["id"], llms, discover=ask)
             # The engine's default is the form's first choice ("Default"), not a model beside it.
             row["default_model"] = next((e.resolves_to for e in entries if e.model == "default" and e.resolves_to), None)
+            if row["id"] == "codex":
+                try:
+                    from hylo.engines.codex import codex_default_model
+
+                    row["default_model"] = codex_default_model() or None
+                except Exception:
+                    row["default_model"] = None
             row["models"] = [_row(e) for e in entries if not (row["id"] == "claude_agent" and e.model == "default")]
             row["more"] = row["id"] == "orchestral" and gateways and not ask
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
