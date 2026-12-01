@@ -55,10 +55,10 @@ MAX_NAMES = 5000
 
 # A toolkit, bundle, tool or skill name (toolbase's own rule): never a
 # path, since it cannot hold a separator or start with a dot.
-_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")
 # A loadout is saved as <name>.yaml: no dots, so no "..", no hidden
 # file and no ".local" layer.
-_LOADOUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_LOADOUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
 
 class CurationError(ValueError):

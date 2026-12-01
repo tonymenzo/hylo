@@ -43,7 +43,7 @@ from hylo.web.server import WebServer
 from hylo.web.state import ReplayCache, SessionView
 
 DEFAULT_PORT = 8765
-_NAME = re.compile(r"^hylo-[A-Za-z0-9._-]{1,58}$")
+_NAME = re.compile(r"^hylo-[A-Za-z0-9._-]{1,58}\Z")
 
 
 def url_path_for(session: str) -> Path:

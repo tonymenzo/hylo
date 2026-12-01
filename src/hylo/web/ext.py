@@ -97,15 +97,15 @@ STATIC_TYPES = {
 FIELD_TYPES = ("text", "textarea", "number", "checkbox", "select")
 PANEL_PLACES = ("home", "session")
 
-_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")   # toolkit or bundle
+_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
+_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")   # toolkit or bundle
 MAX_AXES = 4
 MAX_OPTIONS = 8
-_CSS_VAR = re.compile(r"^--[A-Za-z0-9_-]{1,64}$")
+_CSS_VAR = re.compile(r"^--[A-Za-z0-9_-]{1,64}\Z")
 # A CSS value with nothing that could end the declaration or load a
 # resource: colours, lengths, font stacks.
-_CSS_VALUE = re.compile(r"^[A-Za-z0-9 #%.,()'\"+\-/_]{1,200}$")
+_CSS_VALUE = re.compile(r"^[A-Za-z0-9 #%.,()'\"+\-/_]{1,200}\Z")
 
 Hook = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], dict[str, Any]]
 
