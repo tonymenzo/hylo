@@ -772,6 +772,10 @@ def test_parse_doctor_rows():
         {"name": "a", "ok": True, "detail": "", "required": True},
         {"name": "b", "ok": False, "detail": "3", "required": False},  # only a literal true is ok
     ]
+    assert parse_doctor_rows('[{"name": "a", "ok": true, "group": "  Programs   x "}, {"name": "b", "group": 3}]') == [
+        {"name": "a", "ok": True, "detail": "", "required": True, "group": "Programs x"},
+        {"name": "b", "ok": False, "detail": "", "required": True},   # a group is a non-empty string or absent
+    ]
     assert parse_doctor_rows("") == []
     with pytest.raises(ValueError):
         parse_doctor_rows('[{"ok": true}]')

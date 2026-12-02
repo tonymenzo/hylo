@@ -568,8 +568,10 @@ class Doctor:
 
 
 def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
-    """Rows ``{name, ok, detail, required}`` from a JSON array, or from
-    one JSON object per line. ``required`` defaults to true."""
+    """Rows ``{name, ok, detail, required, group}`` from a JSON array, or
+    from one JSON object per line. ``required`` defaults to true. ``group``
+    is optional: rows that name one are shown under that heading, in the
+    order the groups first appear."""
     text = text.strip()
     if not text:
         return []
@@ -592,6 +594,8 @@ def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
             "detail": "" if detail is None else str(detail)[:2000],
             "required": row.get("required") is not False,
         })
+        if isinstance(row.get("group"), str) and row["group"].strip():
+            rows[-1]["group"] = " ".join(row["group"].split())[:60]
     return rows
 
 

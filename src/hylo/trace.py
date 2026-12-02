@@ -143,6 +143,7 @@ class SessionTrace:
         self._ended: set[str] = set()
         self._lock = threading.Lock()
         self._warned = False
+        self._counts: dict[str, int] = {}   # commands logged per agent, across its turns
 
     def handle(self, agent_id: str) -> Any:
         """The ``Trace`` handle for ``agent_id``, the same object each time
@@ -208,7 +209,6 @@ class SessionTrace:
         import hashlib
 
         pending: dict[str, dict[str, Any]] = {}
-        seq = [0]
 
         def sink(event: dict[str, Any]) -> None:
             if emit is not None:
@@ -243,8 +243,10 @@ class SessionTrace:
                 # same id from a transcript; Codex's item ids (item_5) repeat
                 # across threads and turns, so they are salted with the agent,
                 # the start time and the agent's count of logged commands.
-                seq[0] += 1
-                key = tid if tid.startswith("toolu_") else f"{agent_id}:{tid}:{start['ts_start']}:{seq[0]}"
+                # The count is the agent's across all its turns: each turn opens a new stream, and
+                # Codex numbers its items afresh, so a count per stream would repeat within a second.
+                count = self._counts[agent_id] = self._counts.get(agent_id, 0) + 1
+                key = tid if tid.startswith("toolu_") else f"{agent_id}:{tid}:{start['ts_start']}:{count}"
                 record = {"id": "cmd-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:10],
                           "agent": agent_id, "tool": start["tool"], "tool_use_id": tid,
                           "ts_start": start["ts_start"], "ts_end": self._api.now_iso(),
