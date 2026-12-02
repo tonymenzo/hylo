@@ -410,7 +410,7 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .checks.has-edit li { align-items: center; min-height: calc(42 * var(--u)); padding-top: calc(4 * var(--u)); padding-bottom: calc(4 * var(--u)); }
 .edit { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; }
 .edit-input, .edit button { box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; flex: none; }
-.edit-input { flex: 0 1 46ch; min-width: 12ch; background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: calc(3 * var(--u)) calc(8 * var(--u)); font-family: var(--mono); }
+.edit-input { flex: 0 1 64ch; min-width: 12ch; background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: calc(3 * var(--u)) calc(8 * var(--u)); font-family: var(--mono); }
 .edit-input:disabled, .edit button:disabled { opacity: .55; cursor: default; }
 .edit button { min-width: 7ch; }
 .edit button.gone { visibility: hidden; }
