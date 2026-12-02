@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-02
+
 ### Added
 - A setup (doctor) row can be edited from the hub's setup page. A row that carries `"edit": {"key", "value", "kind": "path"}` shows its value in a field with Save and Clear when the hub was started with `--doctor-set COMMAND`; the hub applies an edit by running `COMMAND <key> <value>` (an argument vector, no shell, no stdin, a 30 s limit), reads `{"ok": true}` or `{"ok": false, "error"}` from it, and runs the checks again after a success. `POST /hub/api/doctor/set {key, value}` takes only a key the last result offered and a one-line value of at most 4096 characters; a refusal is shown on the row. `GET /hub/api/doctor` says `editable`, and passes a row's `edit` on only when the hub can apply one.
 
