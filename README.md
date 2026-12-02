@@ -205,6 +205,7 @@ hylo web --hub --presets configs/ --records exports/
 | `--store DIR` | where sessions are journaled and listed (default `./.hylo/store`) |
 | `--project DIR` | the toolbase project whose toolkits and loadouts the tool picker offers (default: found from the working directory) |
 | `--doctor COMMAND` | a setup checklist (below) |
+| `--doctor-set COMMAND` | lets the page change the checklist's editable rows (below) |
 | `--ext DIR` | an extension: branding, panels, form fields (below); repeatable |
 
 The home page has the sessions of the hub's store in a column at the left,
@@ -336,6 +337,22 @@ checklist on a **setup** tab. It is run in the background when the hub starts,
 as are the engines' sign-in states, so the tab has them when it is opened;
 "Check again" runs it again the same way, the rows keeping their place while
 they are filled in. One run at a time.
+
+A row can be made editable from the page, so a program's path can be set
+without a terminal. The row carries
+`"edit": {"key": "<name>", "value": "<current value or empty>", "kind": "path"}`
+(`key` a lowercase name like `solver_path`; `path` is the only kind, and a row
+with another is shown read-only), and the hub is started with
+`--doctor-set COMMAND` beside `--doctor`. The row then shows its value in a
+field, with Save, and Clear when it has a value; Enter saves and Escape puts
+the saved value back. To apply an edit the hub runs `COMMAND <key> <value>`:
+the command is split once when the hub starts and the key and the value are
+added as two arguments, with no shell, so nothing typed is interpreted. An
+empty value means clear. The command prints `{"ok": true}` and exits 0 when it
+has applied the edit; `{"ok": false, "error": "<one line>"}` or a non-zero exit
+is a refusal, shown on the row. After a success the checks run again. The hub
+takes only a key the last result offered, and a value of one line of at most
+4096 characters; without `--doctor-set` every row is read-only.
 
 **API keys.** The setup tab has a pane for the provider keys: Anthropic,
 OpenAI, Google and Groq (the keys of `hylo.llm`), the `api_key_env` of any
