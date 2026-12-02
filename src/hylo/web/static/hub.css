@@ -196,7 +196,11 @@ button.primary { padding: calc(5 * var(--u)) calc(16 * var(--u)); }
 .checks .mark { font-size: calc(16 * var(--u)); line-height: 1; }
 .checks .ok .mark { color: var(--ok, var(--green)); }
 .checks .bad .mark { color: var(--red); }
-.checks .bad.optional .mark { color: var(--amber); }
+.checks .bad.optional .mark { color: var(--dim); }   /* not set up, which is not a fault */
+.checks .bad.optional > span:nth-child(2) { color: var(--dim); }
+.check-group + .check-group { margin-top: calc(18 * var(--u)); }
+.check-title { display: flex; align-items: baseline; gap: calc(10 * var(--u)); margin: 0 calc(8 * var(--u)) calc(2 * var(--u)); padding-bottom: calc(5 * var(--u)); border-bottom: 1px solid var(--faint); font: 700 var(--fs)/1.45 var(--ui, var(--mono)); }
+.check-count { color: var(--dim); font-weight: 400; font-size: calc(11 * var(--u)); font-variant-numeric: tabular-nums; }
 .checks .detail { color: var(--dim); white-space: pre-wrap; word-break: break-word; }
 .checks .req { color: var(--dim); font-size: calc(11 * var(--u)); }
 .doctor-head { padding: calc(4 * var(--u)) calc(8 * var(--u)) calc(10 * var(--u)); }

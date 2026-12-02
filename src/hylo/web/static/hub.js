@@ -875,12 +875,25 @@
     if (d.running || d.ok == null) head = h("div", { class: "doctor-head dim", role: "status", text: "Checking…" });
     else if (d.error) head = h("div", { class: "doctor-head bad", text: d.error });
     else head = h("div", { class: `doctor-head ${d.ok ? "ok" : "bad"}`, text: d.ok ? "Everything required is in place." : "Something required is missing." });
-    const rows = d.rows.map((r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
-      h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : "✗", "aria-label": d.running ? "checking" : r.ok ? "ok" : "not ok" }),
+    const item = (r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
+      h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : r.required ? "✗" : "–", "aria-label": d.running ? "checking" : r.ok ? "ok" : r.required ? "missing" : "not set up" }),
       h("span", { text: r.name }),
       h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
-      h("span", { class: "req", text: r.required ? "required" : "optional" })));
-    fill(box, head, known ? h("ul", { class: "checks" }, rows) : null);
+      h("span", { class: "req", text: r.required ? "required" : "" }));
+    // Rows that name a group are shown under its heading, with how many of them are in place;
+    // groups keep the order they first appear in, and rows without one come first, unheaded.
+    const groups = [];
+    for (const r of d.rows) {
+      let g = groups.find((x) => x.name === (r.group || ""));
+      if (!g) groups.push(g = { name: r.group || "", rows: [] });
+      g.rows.push(r);
+    }
+    groups.sort((a, b) => (a.name === "") === (b.name === "") ? 0 : a.name === "" ? -1 : 1);
+    const lists = groups.map((g) => h("section", { class: "check-group" },
+      g.name ? h("h3", { class: "check-title" }, h("span", { text: g.name }),
+        h("span", { class: "check-count", text: d.running ? "" : `${g.rows.filter((r) => r.ok).length} of ${g.rows.length}` })) : null,
+      h("ul", { class: "checks" }, g.rows.map(item))));
+    fill(box, head, known ? lists : null);
     $("#doctor-run").disabled = !!d.running;
     clearTimeout(doctorTimer);
     if (d.running || d.ok == null) doctorTimer = setTimeout(() => loadDoctor(), 700);
