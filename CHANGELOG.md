@@ -8,6 +8,14 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-01
+
+### Added
+- A setup (doctor) row may carry `group`; the hub's setup page shows each group under its heading with how many of its rows are in place. Rows without a group are shown as before. A missing optional row is drawn quietly, and only required rows are labelled.
+
+### Fixed
+- Trace: a Codex agent's commands are counted across all its turns. The count restarted on each turn, so two commands with the same Codex item id from the same agent within one second got the same id and were one entry in the trace.
+
 ## [0.4.0] — 2026-12-01
 
 ### Added
