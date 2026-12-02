@@ -18,6 +18,7 @@ under a prefix on the hub's port:
   GET  /hub/api/records            exports in the records directory
   GET  /hub/api/doctor             the setup checklist (cached briefly)
   POST /hub/api/doctor             run the checks again
+  POST /hub/api/doctor/set         {key, value} -> apply one row's edit (--doctor-set), then check again
   GET  /hub/api/catalog            toolkits, bundles, tools and skills to pick from
   GET  /hub/api/loadouts           named loadouts of the toolbase project
   GET  /hub/api/loadout?name=      one loadout, as a selection
@@ -124,6 +125,12 @@ LINK_SCAN_LIMIT = 200_000              # entries checked in a record folder
 DOCTOR_TIMEOUT_S = 60.0
 DOCTOR_MAX_OUTPUT = 1024 * 1024
 DOCTOR_MAX_ROWS = 200
+DOCTOR_SET_TIMEOUT_S = 30.0
+DOCTOR_VALUE_MAX = 4096
+DOCTOR_ERROR_MAX = 300
+# A row's ``edit``: what the setup page may change through ``--doctor-set``.
+EDIT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
+EDIT_KINDS = ("path",)
 PROXY_TIMEOUT_S = 120.0
 START_TIMEOUT_S = 60.0
 LIVE_INFO_CACHE_S = 3.0
@@ -596,7 +603,74 @@ def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
         })
         if isinstance(row.get("group"), str) and row["group"].strip():
             rows[-1]["group"] = " ".join(row["group"].split())[:60]
+        edit = _edit(row.get("edit"))
+        if edit is not None:
+            rows[-1]["edit"] = edit
     return rows
+
+
+def _edit(raw: Any) -> dict[str, str] | None:
+    """A row's ``edit``, ``{"key", "value", "kind"}``, or None when it is
+    absent or not one this hub knows how to show (the row is then
+    read-only): the key a plain lowercase name, the kind a known one,
+    the value a string of bounded length with no control character."""
+    if not isinstance(raw, dict):
+        return None
+    key, kind, value = raw.get("key"), raw.get("kind"), raw.get("value")
+    if not isinstance(key, str) or not EDIT_KEY.match(key) or kind not in EDIT_KINDS:
+        return None
+    value = "" if value is None else value
+    if not isinstance(value, str) or len(value) > DOCTOR_VALUE_MAX or _has_control(value):
+        return None
+    return {"key": key, "value": value, "kind": kind}
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _one_line(text: Any) -> str:
+    """What a command said, as one bounded line of plain characters."""
+    line = " ".join(str(text).split())
+    return "".join(ch for ch in line if ch.isprintable())[:DOCTOR_ERROR_MAX]
+
+
+class DoctorSet:
+    """Runs the operator's command that applies one edit. The argv is
+    fixed at construction; a request adds two arguments to it, the key
+    and the value, each as one argument (there is no shell, so nothing
+    in a value is interpreted). The value is not logged."""
+
+    def __init__(self, argv: list[str] | tuple[str, ...], *, timeout_s: float = DOCTOR_SET_TIMEOUT_S) -> None:
+        if not argv or not all(isinstance(a, str) and a for a in argv):
+            raise ValueError("the doctor-set command is empty")
+        self._argv = tuple(argv)
+        self._timeout_s = timeout_s
+        self._lock = threading.Lock()
+
+    def apply(self, key: str, value: str) -> str | None:
+        """Apply ``key = value``. None when the command took it; else
+        why it did not, in one line."""
+        with self._lock:      # one at a time
+            try:
+                done = subprocess.run(
+                    [*self._argv, key, value], stdin=subprocess.DEVNULL, capture_output=True,
+                    timeout=self._timeout_s, shell=False,
+                )
+            except subprocess.TimeoutExpired:
+                return f"not saved: no answer within {self._timeout_s:g}s"
+            except OSError as exc:
+                return _one_line(f"not saved: the command could not be run ({type(exc).__name__})")
+        answer: Any = None
+        try:
+            answer = json.loads(done.stdout[:DOCTOR_MAX_OUTPUT].decode("utf-8", errors="replace"))
+        except ValueError:
+            pass
+        if done.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True:
+            return None
+        if isinstance(answer, dict) and isinstance(answer.get("error"), str) and answer["error"].strip():
+            return _one_line(answer["error"])
+        return f"not saved (exit status {done.returncode})" if done.returncode else "not saved"
 
 
 # ---------- the hub ----------
@@ -614,6 +688,7 @@ class Hub:
         presets_dir: Path | None = None,
         records_dir: Path | None = None,
         doctor: list[str] | None = None,
+        doctor_set: list[str] | None = None,
         extensions: list[Extension] | None = None,
         sessions: SessionBackend | None = None,
         work_dir: Path | None = None,
@@ -626,6 +701,8 @@ class Hub:
         self.presets_dir = Path(presets_dir).expanduser().resolve() if presets_dir else None
         self.records_dir = Path(records_dir).expanduser().resolve() if records_dir else None
         self.doctor = Doctor(doctor) if doctor else None
+        # Without it, rows are read-only even when they carry ``edit``.
+        self.doctor_setter = DoctorSet(doctor_set) if doctor_set and doctor else None
         self.extensions = list(extensions or [])
         self.sessions: SessionBackend = sessions or DaemonSessions()
         offered = {k for ext in self.extensions for k in ext.toolkits}
@@ -1228,7 +1305,36 @@ class Hub:
             return {"ok": True, "configured": False, "rows": []}
         if refresh or self.doctor.snapshot()["ran_at"] is None:
             self.doctor.start()
-        return self.doctor.snapshot()
+        return self._doctor_view()
+
+    def _doctor_view(self) -> dict[str, Any]:
+        """The doctor's result as the page gets it: a row's ``edit`` is
+        passed on only when this hub can apply one."""
+        snap = self.doctor.snapshot()
+        if self.doctor_setter is None:
+            snap = {**snap, "rows": [{k: v for k, v in row.items() if k != "edit"} for row in snap["rows"]]}
+        return {**snap, "editable": self.doctor_setter is not None}
+
+    def doctor_set(self, key: Any, value: Any) -> dict[str, Any]:
+        """Apply one edit of a setup row through the operator's
+        ``--doctor-set`` command, then run the checks again. Only a key
+        the last result offered for editing; an empty value clears it."""
+        if self.doctor is None or self.doctor_setter is None:
+            raise HubError("this hub cannot change its setup: it was started without --doctor-set")
+        offered = {row["edit"]["key"] for row in self.doctor.snapshot()["rows"] if "edit" in row}
+        if not isinstance(key, str) or not EDIT_KEY.match(key) or key not in offered:
+            raise HubError("not a setting this page can change")
+        if not isinstance(value, str):
+            raise HubError("a value is text")
+        if len(value) > DOCTOR_VALUE_MAX:
+            raise HubError(f"a value is at most {DOCTOR_VALUE_MAX} characters")
+        if _has_control(value):
+            raise HubError("a value is one line, with no control characters")
+        error = self.doctor_setter.apply(key, value)
+        if error is not None:
+            raise HubError(error)
+        self.doctor.start()
+        return self._doctor_view()
 
     def warm(self) -> None:
         """Start, in the background, what the setup tab will ask for:
@@ -1630,6 +1736,8 @@ class _HubHandler(_Handler):
             if route == "doctor":
                 # The body is read and dropped: the command is the hub's.
                 return self._json(hub.doctor_result(refresh=True))
+            if route == "doctor/set":
+                return self._json(hub.doctor_set(data.get("key"), data.get("value")))
             if route.startswith("engines/"):
                 return self._engines_post(route[len("engines/"):], data)
             return self._error(HTTPStatus.NOT_FOUND, "not found")

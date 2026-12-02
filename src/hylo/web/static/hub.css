@@ -402,3 +402,18 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 #hub-main:has(> #view-sessions.active) { max-width: calc(1400 * var(--u)); }
 /* The curation line holds a sentence and a toggle: the 78ch cap on descriptions cut the sentence short. */
 #tools .curation-desc { max-width: none; }
+
+/* ---------- a setup row that can be edited ---------- */
+/* The field takes the detail's place; the detail, or why a save was refused,
+   follows the buttons. Every row of such a list is one height, the field's,
+   and nothing in a row moves while it is typed in, saved or refused. */
+.checks.has-edit li { align-items: center; min-height: calc(42 * var(--u)); padding-top: calc(4 * var(--u)); padding-bottom: calc(4 * var(--u)); }
+.edit { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; }
+.edit-input, .edit button { box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; flex: none; }
+.edit-input { flex: 0 1 46ch; min-width: 12ch; background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: calc(3 * var(--u)) calc(8 * var(--u)); font-family: var(--mono); }
+.edit-input:disabled, .edit button:disabled { opacity: .55; cursor: default; }
+.edit button { min-width: 7ch; }
+.edit button.gone { visibility: hidden; }
+.edit-note { flex: 1 1 0; min-width: 0; min-height: 1.45em; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-note.bad { color: var(--red); }
+@media (max-width: 640px) { .edit { flex-wrap: wrap; } .edit-input { flex: 1 1 100%; } }

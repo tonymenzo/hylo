@@ -867,6 +867,55 @@
    *  the rows are known there is one quiet line; once they are, they
    *  keep their place while a new run fills them in. */
   let doctorTimer = null;
+  /** A row the hub can change (it carries ``edit`` and the hub was
+   *  started with --doctor-set): its value in a field where the detail
+   *  is, Save, and Clear when there is a value. Enter saves, Escape puts
+   *  the saved value back. The row's parts keep their places whatever
+   *  it is doing: the detail, or why a save was refused, is the text
+   *  after the buttons. What is typed and not yet saved survives a
+   *  repaint. */
+  const Edits = {
+    draft: new Map(), error: new Map(), saving: null,
+    cell(r, running) {
+      const e = r.edit, busy = running || this.saving !== null;
+      const input = h("input", { class: "edit-input", type: "text", spellcheck: "false", autocomplete: "off", autocapitalize: "off",
+        maxlength: "4096", placeholder: e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
+      input.dataset.key = e.key;
+      const save = h("button", { type: "button", class: "small-btn", text: "Save", "aria-label": `Save ${r.name}` });
+      const clear = h("button", { type: "button", class: "small-btn", text: "Clear", "aria-label": `Clear ${r.name}` });
+      if (!e.value) clear.classList.add("gone");                 // keeps its place, so nothing moves when a value appears
+      const error = this.error.get(e.key);
+      const note = h("span", { class: `edit-note${error ? " bad" : ""}`, role: error ? "alert" : null,
+        text: error || (running ? "checking…" : r.detail), title: error || r.detail || "" });
+      input.disabled = save.disabled = clear.disabled = busy;
+      input.addEventListener("input", () => {
+        if (input.value === e.value) this.draft.delete(e.key); else this.draft.set(e.key, input.value);
+        if (this.error.delete(e.key)) { note.textContent = r.detail; note.title = r.detail || ""; note.classList.remove("bad"); note.removeAttribute("role"); }
+      });
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); this.send(e.key, input.value); }
+        else if (ev.key === "Escape") { ev.preventDefault(); input.value = e.value; this.draft.delete(e.key); input.dispatchEvent(new Event("input")); }
+      });
+      save.addEventListener("click", () => this.send(e.key, input.value));
+      clear.addEventListener("click", () => this.send(e.key, ""));
+      return h("span", { class: "edit" }, input, save, clear, note);
+    },
+    async send(key, value) {
+      if (this.saving !== null) return;
+      this.saving = key;
+      for (const el of document.querySelectorAll("#doctor .edit input, #doctor .edit button")) el.disabled = true;
+      let out = null;
+      try {
+        out = await call("doctor/set", { method: "POST", body: { key, value } });
+        this.draft.delete(key); this.error.delete(key);
+      } catch (e) {
+        this.error.set(key, String(e.message || e));
+      }
+      this.saving = null;
+      if (out) paintDoctor(out); else await loadDoctor();
+      document.querySelector(`#doctor .edit-input[data-key="${CSS.escape(key)}"]`)?.focus();
+    },
+  };
   function paintDoctor(d) {
     $("#setup-flag").hidden = !(d.ok === false && !d.running);
     const box = $("#doctor");
@@ -878,7 +927,7 @@
     const item = (r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
       h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : r.required ? "✗" : "–", "aria-label": d.running ? "checking" : r.ok ? "ok" : r.required ? "missing" : "not set up" }),
       h("span", { text: r.name }),
-      h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
+      r.edit ? Edits.cell(r, d.running) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
       h("span", { class: "req", text: r.required ? "required" : "" }));
     // Rows that name a group are shown under its heading, with how many of them are in place;
     // groups keep the order they first appear in, and rows without one come first, unheaded.
@@ -892,8 +941,14 @@
     const lists = groups.map((g) => h("section", { class: "check-group" },
       g.name ? h("h3", { class: "check-title" }, h("span", { text: g.name }),
         h("span", { class: "check-count", text: d.running ? "" : `${g.rows.filter((r) => r.ok).length} of ${g.rows.length}` })) : null,
-      h("ul", { class: "checks" }, g.rows.map(item))));
+      h("ul", { class: `checks${g.rows.some((r) => r.edit) ? " has-edit" : ""}` }, g.rows.map(item))));
+    // A field being typed in keeps the focus and the caret through a repaint.
+    const at = document.activeElement?.classList.contains("edit-input") ? [document.activeElement.dataset.key, document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     fill(box, head, known ? lists : null);
+    if (at) {
+      const again = box.querySelector(`.edit-input[data-key="${CSS.escape(at[0])}"]`);
+      if (again && !again.disabled) { again.focus(); try { again.setSelectionRange(at[1], at[2]); } catch { /* not a text field */ } }
+    }
     $("#doctor-run").disabled = !!d.running;
     clearTimeout(doctorTimer);
     if (d.running || d.ok == null) doctorTimer = setTimeout(() => loadDoctor(), 700);

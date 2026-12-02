@@ -695,8 +695,12 @@ def test_doctor_command_takes_nothing_from_the_request(hubenv):
             assert not log.exists()
     assert hubenv["hub"].doctor._argv[1:] == (str(hubenv["tmp"] / "doctor.py"), "--fixed")
     # No route sets or replaces the command.
-    for route in ("/hub/api/doctor/argv", "/hub/api/doctor/set", "/hub/api/config"):
+    for route in ("/hub/api/doctor/argv", "/hub/api/doctor/command", "/hub/api/config"):
         assert _req(web, "POST", route, body={"argv": ["id"]})[0] == 404
+    # (doctor/set applies a row's edit through the operator's own --doctor-set command, when there is one:
+    # tests/unit/test_web_doctor_set.py. Here there is none, and it too leaves the command alone.)
+    assert _req(web, "POST", "/hub/api/doctor/set", body={"argv": ["id"], "key": "x", "value": "id"})[0] == 400
+    assert hubenv["hub"].doctor._argv[1:] == (str(hubenv["tmp"] / "doctor.py"), "--fixed")
 
 
 def _slow_doctor(tmp_path, seconds=0.6):
@@ -722,7 +726,7 @@ def test_the_doctor_runs_in_the_background_and_routes_answer_at_once(tmp_path):
         t0 = time.monotonic()
         first = _req(web, "GET", "/hub/api/doctor")[1]
         assert time.monotonic() - t0 < 0.4, "the route waited for the doctor"
-        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None}
+        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None, "editable": False}
         done = _doctor(web)
         assert done["ok"] is True and done["running"] is False and [r["name"] for r in done["rows"]] == ["engine", "extras"]
         assert count.read_text() == "x"                                  # warm plus the requests: one run
@@ -1505,7 +1509,7 @@ def test_cli_parses_hub_flags(monkeypatch, tmp_path):
     assert cli.main(argv) == 0
     assert seen == {
         "store_dir": tmp_path, "presets_dir": Path("p"), "records_dir": Path("r"),
-        "ext_dirs": [Path("one"), Path("two")], "doctor": "check --json", "project_root": Path("proj"),
+        "ext_dirs": [Path("one"), Path("two")], "doctor": "check --json", "doctor_set": None, "project_root": Path("proj"),
         "port": 9999, "host": "127.0.0.1", "open_browser": False,
     }
     with pytest.raises(SystemExit):

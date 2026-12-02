@@ -166,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         help="With --hub: a command printing JSON rows {name, ok, detail, required}, shown as a setup checklist.",
     )
     web_p.add_argument(
+        "--doctor-set", default=None, metavar="COMMAND",
+        help="With --hub and --doctor: a command run as COMMAND KEY VALUE to apply an edit of a setup row that "
+             "carries {\"edit\": {key, value, kind}}; it prints {\"ok\": true} or {\"ok\": false, \"error\": ...}.",
+    )
+    web_p.add_argument(
         "--project", type=Path, default=None, metavar="DIR",
         help="With --hub: the toolbase project whose toolkits and loadouts the tool picker offers "
         "(default: found from the working directory, as `tb serve` does).",
@@ -277,13 +282,14 @@ def main(argv: list[str] | None = None) -> int:
                 records_dir=args.records,
                 ext_dirs=args.ext,
                 doctor=args.doctor,
+                doctor_set=args.doctor_set,
                 project_root=args.project,
                 port=args.port,
                 host=args.host,
                 open_browser=not args.no_browser,
             )
-        if args.presets or args.records or args.ext or args.doctor or args.project:
-            parser.error("--presets, --records, --ext, --doctor and --project need --hub")
+        if args.presets or args.records or args.ext or args.doctor or args.doctor_set or args.project:
+            parser.error("--presets, --records, --ext, --doctor, --doctor-set and --project need --hub")
         if args.config is None:
             parser.error("config path required (or pass --replay / --attach / --hub)")
         return launch.cmd_web(

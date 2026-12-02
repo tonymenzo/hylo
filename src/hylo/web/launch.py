@@ -320,6 +320,7 @@ def cmd_web_hub(
     records_dir: Path | None = None,
     ext_dirs: list[Path] | None = None,
     doctor: str | None = None,
+    doctor_set: str | None = None,
     project_root: Path | None = None,
     port: int = DEFAULT_PORT,
     host: str = "127.0.0.1",
@@ -345,6 +346,11 @@ def cmd_web_hub(
         argv = shlex.split(doctor) if doctor else None
         if doctor and not argv:
             raise ValueError("--doctor: empty command")
+        set_argv = shlex.split(doctor_set) if doctor_set else None
+        if doctor_set and not set_argv:
+            raise ValueError("--doctor-set: empty command")
+        if set_argv and not argv:
+            raise ValueError("--doctor-set needs --doctor")
     except (ExtensionError, ValueError) as exc:
         _ui.print_error(console, str(exc))
         return 2
@@ -354,7 +360,7 @@ def cmd_web_hub(
     try:
         hub = Hub(
             store_dir=store_dir, presets_dir=presets_dir, records_dir=records_dir,
-            doctor=argv, extensions=extensions, project_root=project_root,
+            doctor=argv, doctor_set=set_argv, extensions=extensions, project_root=project_root,
         )
     except ExtensionError as exc:
         _ui.print_error(console, str(exc))
