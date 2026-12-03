@@ -26,6 +26,7 @@ Routes — every ``/api/*`` call needs the session token in an
   POST /api/attach?addr=&name=   a file's bytes, into the agent's inbox/
   POST /api/attach/discard    {addr, attachments}: uploads whose message was not sent
   POST /api/send              {addr, body, attachments}
+  POST /api/title             {title}: the session's display title, the user's own
   POST /api/terminate         {addr, cascade}
   POST /api/permission        {req_id, decision, scope}
   POST /api/auto_mode         {on}
@@ -418,6 +419,8 @@ class _Handler(BaseHTTPRequestHandler):
                     str(data.get("addr", "")), body, data.get("attachments"),
                     attachments_limit=self.app.max_message_attachment_bytes,
                 ))
+            if path == "/api/title":
+                return self._json(view.set_title(data.get("title")))
             if path == "/api/attach/discard":
                 return self._json(view.discard_attachments(str(data.get("addr", "")), data.get("attachments")))
             if path == "/api/terminate":

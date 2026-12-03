@@ -633,6 +633,7 @@
       group.forEach((n, i) => { n.base_label = n.label; n.label = `${n.label} #${i + 1}`; });
     }
     S.topRoots = topRoots();
+    Title.take(snap);
     paintConn();
     if (!S.selected && snap.tree) select(snap.tree.addr, { quiet: true });
     renderTree();
@@ -1877,6 +1878,90 @@
     ExtViews.get(view)?.show();
   }
 
+  // ---------- the session's title ----------
+  /** The header names the session by its title when it has one (its id
+   *  is the tooltip), else by its id. The title is the first request's
+   *  opening words at first and then, usually, a few words a small model
+   *  wrote; one the user types is kept. It is edited where it stands:
+   *  click it, or press Enter or F2 on it; Enter saves, Escape gives up.
+   *  The field lies over the header, so nothing in the bar moves. Under
+   *  a hub any session's title can be changed; on its own, a running
+   *  session's. */
+  const Title = {
+    el: null, editing: false, title: null, hub: false,
+    init() {
+      this.el = $("#session-name");
+      this.title = S.meta.title || null;
+      // A session of the hub's store (running or not), or a running one on its own; not a record.
+      this.hub = BASE.startsWith("/s/");
+      if (this.hub || (S.live && !BASE)) {
+        this.el.tabIndex = 0;
+        this.el.setAttribute("role", "button");
+        this.el.classList.add("editable");
+        this.el.addEventListener("click", () => this.edit());
+        this.el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === "F2") && e.target === this.el) { e.preventDefault(); e.stopPropagation(); this.edit(); } });
+      }
+      this.paint();
+    },
+    take(snap) {
+      if (!this.el || this.editing || snap.title === undefined) return;
+      if ((snap.title || null) !== this.title) { this.title = snap.title || null; this.paint(); }
+    },
+    paint() {
+      const id = S.meta.session, editable = this.el.classList.contains("editable");
+      const text = h("span", { class: "session-title", text: this.title || id });
+      this.el.replaceChildren(text);
+      this.el.title = `${this.title ? `${this.title} · ` : ""}${id}${editable ? " · click to edit the title" : ""}`;
+      this.el.setAttribute("aria-label", `${this.title ? `Title: ${this.title}. ` : ""}Session ${id}.${editable ? " Edit the title." : ""}`);
+      const name = document.title.split(" · ")[0] || "hylo";
+      document.title = `${name} · ${this.title || id}`;
+    },
+    edit() {
+      if (this.editing) return;
+      this.editing = true;
+      const input = h("input", { class: "title-input", type: "text", value: this.title || "", maxlength: "80", spellcheck: "false", autocomplete: "off",
+        placeholder: "title", "aria-label": `Title of session ${S.meta.session}`, title: "Enter saves, Escape cancels. Empty: no title." });
+      this.el.append(input);
+      this.el.classList.add("editing");
+      let done = false;
+      const finish = (refocus) => {
+        if (done) return;
+        done = true; this.editing = false;
+        input.remove(); this.el.classList.remove("editing");
+        this.paint();
+        if (refocus) this.el.focus();
+      };
+      input.addEventListener("click", (e) => e.stopPropagation());
+      input.addEventListener("keydown", async (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); finish(true); return; }
+        if (e.key !== "Enter" || input.readOnly) return;
+        e.preventDefault();
+        const title = input.value.trim();
+        if (title === (this.title || "")) { finish(true); return; }
+        input.readOnly = true;
+        try {
+          const out = this.hub
+            ? await (async () => {
+                const res = await fetch("/hub/api/sessions/title", { method: "POST", headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" }, body: JSON.stringify({ name: S.meta.session, title }) });
+                const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
+                if (!res.ok || data.ok === false) throw new Error(data.error || res.statusText);
+                return data;
+              })()
+            : await post("title", { title });
+          this.title = out.title || null;
+          finish(true);
+        } catch (err) {
+          input.readOnly = false;
+          toast(`title: ${err.message || err}`, { err: true });
+          input.focus();
+        }
+      });
+      input.addEventListener("blur", () => { if (!input.readOnly) setTimeout(() => { if (document.activeElement !== input) finish(false); }, 0); });
+      input.focus(); input.select();
+    },
+  };
+
   // ---------- trace ----------
   /** The trace view: tooltrace's viewer over this session, when the
    *  server has tooltrace (meta.trace names its stylesheet and script,
@@ -2009,7 +2094,7 @@
     const info = await X.info(S.token);
     if (!info) return;
     X.brand(info);
-    document.title = `${info.name} · ${S.meta.session}`;
+    document.title = `${info.name} · ${Title.title || S.meta.session}`;
     const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };
     for (const entry of X.panels(info, "session")) {
       const pane = h("div", { class: "pane ext-pane" }, h("h2", { class: "pane-title", text: entry.panel.title }));
@@ -2603,7 +2688,7 @@
     try { S.meta = await api("meta"); } catch { return; }
     S.live = S.meta.live;
     document.title = `hylo · ${S.meta.session}`;
-    $("#session-name").textContent = S.meta.session;
+    Title.init();
     const badge = $("#mode-badge");
     badge.textContent = S.live ? "live" : "replay";
     badge.className = `badge ${S.live ? "live" : "replay"}`;

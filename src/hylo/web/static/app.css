@@ -1311,3 +1311,18 @@ span.doclink:not(.md-rel):not(.chip), .ws-name,
 #trace-host > .empty { margin: auto; }
 .call-foot { display: flex; align-items: center; gap: calc(8 * var(--u)); margin-top: calc(6 * var(--u)); color: var(--dim); font-size: calc(11 * var(--u)); }
 .call-foot .call-id { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ---------- the session's title, in the bar ---------- */
+/* One line, cut with an ellipsis; edited in a field laid over it, so the
+   bar's other items keep their places. */
+#session-name { position: relative; min-width: 0; max-width: 38ch; flex: 0 1 auto; }
+#session-name .session-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#session-name.editable { cursor: text; border-radius: 4px; }
+#session-name.editable:hover .session-title { color: var(--fg); }
+#session-name.editable:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
+#session-name.editing .session-title { visibility: hidden; }
+.title-input {
+  position: absolute; left: calc(-6 * var(--u)); top: 50%; transform: translateY(-50%); z-index: 2;
+  box-sizing: border-box; width: max(100% + 12 * var(--u), 30ch); height: calc(26 * var(--u)); padding: 0 calc(6 * var(--u));
+  background: var(--bg); color: var(--fg); border: 1px solid var(--green); border-radius: 5px; font: var(--fs)/1 var(--ui);
+}

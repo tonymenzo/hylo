@@ -16,6 +16,7 @@ or keep as the audit trail of a benchmark run:
                   results table consumes without knowing hylo
   journal.jsonl   the raw journal: spawns, messages, terminations,
                   grants, per-agent provenance
+  title.json      the session's display title, when it has one
   agents/         each agent's event log: every reply, tool call and
                   result, turn and token count
   sandboxes/      each agent's working files (optional; large files
@@ -79,6 +80,9 @@ def export_session(
     agent_ids = [a["id"] for a in summary["agents"]]
 
     _copy_text(session_dir / "journal.jsonl", out_dir / "journal.jsonl", clean)
+    # The session's display title (hylo.titles), when it has one.
+    if (session_dir / "title.json").is_file() and not (session_dir / "title.json").is_symlink():
+        _copy_text(session_dir / "title.json", out_dir / "title.json", clean)
     (out_dir / "agents").mkdir(exist_ok=True)
     for aid in agent_ids:
         src = session_dir / "agents" / f"{aid}.jsonl"

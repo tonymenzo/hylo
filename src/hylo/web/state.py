@@ -209,7 +209,46 @@ class SessionView:
             "auto_mode": bool(getattr(self.runtime, "auto_mode", False)),
             "toolbase": getattr(self.runtime, "toolbase", None) is not None,
             "session_dir": str(self.session_dir) if self.session_dir else None,
+            **self.title(),
         }
+
+    def title(self) -> dict[str, Any]:
+        """``{"title", "title_source"}``: the session's display title
+        (``hylo.titles``), None when it has none."""
+        from hylo import titles
+
+        now = titles.read(self.session_dir) if self.session_dir is not None else None
+        return {"title": now["title"] if now else None, "title_source": now["source"] if now else None}
+
+    def set_title(self, title: Any) -> dict[str, Any]:
+        """The user's own title for this session (empty: none). It is
+        never replaced by an automatic one."""
+        from hylo import titles
+
+        self._require_live()
+        if self.session_dir is None:
+            raise ValueError("this session has no on-disk record")
+        if not isinstance(title, str) or len(title) > 400:
+            raise ValueError("a title is a short line of text")
+        titles.write(self.session_dir, title, "user")
+        return {"ok": True, **self.title()}
+
+    def _first_request(self, addr_id: str, body: Any) -> None:
+        """A message from the user to the root: when it is the session's
+        first, the session takes its title from it (``hylo.titles``).
+        Never waits and never fails the send."""
+        try:
+            from hylo import titles
+
+            if self.session_dir is None or not isinstance(body, str) or titles.settled(self.session_dir):
+                return
+            addr = self._addr(addr_id)
+            rec = self.runtime.record_for(addr) if addr is not None else None
+            if rec is None or rec.parent is not None:
+                return
+            titles.on_first_request(self.session_dir, body, rec.spec.engine)
+        except Exception:
+            pass
 
     def trace(self, *, files_too: bool = True, rev: str | None = None) -> bytes:
         """The trace view's data (web/trace.py), as JSON bytes. The file
@@ -299,6 +338,7 @@ class SessionView:
         return {
             "ok": True,
             "ts": time.time(),
+            **self.title(),
             "tree": self._tree({p["addr"] for p in perms}, usages),
             "cost": {
                 "total": round(sum(u["cost"] for u in usages.values()), 6),
@@ -740,7 +780,10 @@ class SessionView:
         if not attachments:
             if attachments is not None and not isinstance(attachments, list):
                 raise _attach.AttachError("attachments must be a list")
-            return self.control._send(addr_id, body)  # noqa: SLF001
+            out = self.control._send(addr_id, body)  # noqa: SLF001
+            if isinstance(out, dict) and out.get("ok") is not False:
+                self._first_request(addr_id, body)
+            return out
         addr = self._addr(addr_id)
         root = files.sandbox_dir(self.runtime.record_for(addr), self.runtime) if addr is not None else None
         if root is None:
@@ -752,6 +795,8 @@ class SessionView:
             if self.runtime.record_for(addr).status == "terminated":
                 raise _attach.AttachError("this agent has ended")
             out = self.control._send(addr_id, _attach.with_attachments(body, items))  # noqa: SLF001
+            if isinstance(out, dict) and out.get("ok") is not False:
+                self._first_request(addr_id, body)
         except Exception:
             self._forget_uploads(root, items, remove=True)
             raise

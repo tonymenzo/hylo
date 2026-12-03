@@ -177,6 +177,14 @@ def _serve_live(
             webbrowser.open(web.url)
     if cfg.mode == "one-shot" and cfg.initial_task:
         session.runtime.send_external(to=session.root, body=cfg.initial_task)
+        # The session takes its title from its first request (hylo.titles): at once, never waited for.
+        try:
+            from hylo import titles
+
+            titles.on_first_request(
+                session.runtime.session_dir, cfg.initial_task, session.runtime.record_for(session.root).spec.engine)
+        except Exception:
+            pass
     stop.wait()
     stop_live_web(web, name)
     session.close()

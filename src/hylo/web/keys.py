@@ -202,7 +202,10 @@ class Keys:
             if self.engines is not None and e["id"] not in self.engines:
                 continue
             rows.append({
-                "env": f"@{e['id']}", "label": e["label"], "shown": f"kept by {e['label']}",
+                "env": f"@{e['id']}", "label": e["label"],
+                # The key's usual name says which key is meant; the engine stores it itself.
+                "shown": e.get("key_name") or f"kept by {e['label']}",
+                "where": f"{e['label']} stores this key in its own sign-in, not in hylo's .env.",
                 "uses": [e["label"]],
                 "notes": [f"Not in use: {e['label']} is signed in to an account."] if e["account"] else [],
                 "set": bool(e["set"]), "source": "engine" if e["set"] else None,
