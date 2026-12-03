@@ -237,7 +237,7 @@ button.primary.small { padding: calc(2 * var(--u)) calc(12 * var(--u)); }
 /* API keys: the sign-in pane's rows. Every row has the same parts in the same
    places whatever its state, so setting or removing a key moves nothing. */
 .key-var { color: var(--dim); font-family: var(--mono); font-size: calc(12 * var(--u)); min-width: 22ch; }
-.key-state { min-width: 34ch; }
+.key-state { min-width: 34ch; }      /* the longest it says, so the boxes after it never move */
 .key-state.ok { color: var(--green); }
 .key-acts { margin-left: auto; display: inline-flex; gap: calc(8 * var(--u)); align-items: center; min-height: calc(26 * var(--u)); }
 .key-acts button { min-width: 11ch; }
@@ -433,7 +433,10 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .signin { margin: calc(8 * var(--u)) 0 calc(4 * var(--u)); padding: calc(12 * var(--u)) calc(14 * var(--u)); border: 1px solid var(--faint); border-radius: 8px; background: var(--bg-2); display: grid; gap: calc(10 * var(--u)); max-width: calc(560 * var(--u)); }
 .signin-todo { margin: 0; }
 .signin-row { display: flex; align-items: center; gap: calc(8 * var(--u)); flex-wrap: wrap; min-height: calc(28 * var(--u)); }
+/* One height, and the words in the middle of the box both ways: a button
+   wider than its words (the least width below) centres them too. */
 .signin-row > a.open, .signin-row > button, .signin-row > .engine-code { box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; display: inline-flex; align-items: center; margin: 0; }
+.signin-row > a.open, .signin-row > button { justify-content: center; text-align: center; white-space: nowrap; }
 .signin-row > a.open { padding: 0 calc(14 * var(--u)); text-decoration: none; }
 .signin-code { font: 700 calc(22 * var(--u))/1 var(--mono); letter-spacing: .12em; padding: calc(8 * var(--u)) calc(14 * var(--u)); border: 1px solid var(--faint); border-radius: 8px; background: var(--bg); user-select: all; -webkit-user-select: all; }
 .signin-code:focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
