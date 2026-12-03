@@ -980,7 +980,7 @@
     paint(data) {
       $("#keys-pane").hidden = !data.keys.length;
       $("#keys-foot").textContent = data.writable
-        ? `Saved to ${data.file}.`
+        ? `Provider keys are saved to ${data.file}.`
         : "python-dotenv is not installed, so keys cannot be stored from this page.";
       fill($("#keys"), data.keys.map((k) => this.row(k)));
       // An engine's own state still being read: ask again shortly.
@@ -1063,10 +1063,11 @@
    *  technology. When nothing could be copied, what is to be copied is
    *  selected (``target``) so it can be copied by hand, and it says that. */
   function copyButton(label, text, target, aria) {
+    const byHand = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "Press \u2318C" : "Press Ctrl+C";
     const words = h("span", { class: "copy-words", text: label });
     const said = h("span", { class: "sr-only", role: "status" });
     const btn = h("button", { type: "button", class: "small-btn copy-btn", "aria-label": aria || label }, words,
-      h("span", { class: "copy-size", "aria-hidden": "true" }, h("span", { text: label }), h("span", { text: "Copied" }), h("span", { text: "Press Ctrl+C" })), said);
+      h("span", { class: "copy-size", "aria-hidden": "true" }, h("span", { text: label }), h("span", { text: "Copied" }), h("span", { text: byHand })), said);
     let timer = null;
     btn.addEventListener("click", async () => {
       const ok = await copyText(text);
@@ -1075,7 +1076,7 @@
         const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
         target.focus?.({ preventScroll: true });
       }
-      words.textContent = ok ? "Copied" : target ? "Press Ctrl+C" : "Not copied";
+      words.textContent = ok ? "Copied" : target ? byHand : "Not copied";
       said.textContent = ok ? "Copied" : target ? "Could not copy. It is selected: press Control or Command C." : "Could not copy.";
       btn.classList.toggle("done", ok);
       clearTimeout(timer);
