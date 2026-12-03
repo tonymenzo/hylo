@@ -267,10 +267,10 @@ def claude_title(request: str, *, timeout_s: float = MODEL_TIMEOUT_S, program: s
         return None
     env = dict(os.environ)
     try:
-        from hylo.engines.claude_agent import _detect_subscription
+        from hylo.engines.claude_agent import _detect_account
 
-        if _detect_subscription() and env.get("ANTHROPIC_API_KEY"):
-            env["ANTHROPIC_API_KEY"] = ""      # as the engine does: the subscription, not a stray key
+        if _detect_account() and env.get("ANTHROPIC_API_KEY"):
+            env["ANTHROPIC_API_KEY"] = ""      # as the engine does: the account, not a stray key
     except Exception:
         pass
     argv = [

@@ -74,7 +74,7 @@ class Env:
             logins=logins, harness=Harness(logins, model_source=source), extensions=list(extensions),
         )
         # These tests are about the form, not the sign-in gate (it has its own test below).
-        self.gate, self.hub._require_signed_in = self.hub._require_signed_in, lambda engine: None
+        self.gate, self.hub._check_access = self.hub._check_access, lambda config, api_key_ok: None
         self.web = HubServer(self.hub, port=0).start()
 
     def sign_in(self, program):
@@ -135,7 +135,7 @@ def test_the_presets_own_engine_is_offered_when_it_is_another(env):
     assert api["label"] == "API keys" and api["login"] is False and api["signed_in"] is None
     assert [m["id"] for m in api["models"]] == ["default/api-model-small", "strong/api-model-large"]
     out = _req(env.web, "GET", "/hub/api/models?preset=custom.yaml")[1]
-    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": [], "more": False, "default_model": None}
+    assert out["engines"][2] == {"id": "scripted-none", "label": "scripted-none", "login": False, "signed_in": None, "models": [], "more": False, "loading": False, "default_model": None}
     assert out["default"] == "scripted-none"
 
 
@@ -535,7 +535,7 @@ def test_a_gateways_model_list_is_fetched_only_for_its_engine(tmp_path):
 
 
 def test_a_session_is_not_started_on_an_engine_that_is_not_signed_in(env):
-    env.hub._require_signed_in = env.gate
+    env.hub._check_access = env.gate
     status, out = env.start("codex")
     assert status == 400 and "Codex is not signed in. Sign in on the setup tab" in out["error"] and not env.backend.configs
     env.sign_in("codex")

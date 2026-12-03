@@ -150,7 +150,7 @@ code, .mono { font-family: var(--mono); }
    pill, a button's border, a badge) keeps its size and place. hylo's own
    nudges, a pixel up for all but the small text, are what its monospace
    face needs at 13px, and are set only where the lines are rounded. */
-#topbar > :is(#session-name, #stats, #hub-version, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
+#topbar > :is(#session-name, #stats, #hub-version, #report, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
   --L: var(--lh, 1.45em); --P: var(--p, 0px); --d: calc(2 * var(--dy, var(--bar-text-dy)));
   line-height: calc(var(--L) - max(var(--d), -1 * var(--d)));
   padding-top: calc(var(--P) + max(0px, var(--d)));
@@ -162,7 +162,7 @@ code, .mono { font-family: var(--mono); }
     --bar-name-dy: -1px; --bar-tab-dy: -1px; --bar-text-dy: -1px;
   }
   #topbar { --bar-in: calc(var(--bar-h) - 1px); }   /* less its bottom border */
-  #topbar > :is(#session-name, #stats, #hub-version, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
+  #topbar > :is(#session-name, #stats, #hub-version, #report, .hub-link, .badge, button:not(#theme-toggle)), #views button, .brand [data-brand] {
     --L: calc(round(var(--lh, 1.45em) - var(--bar-in), 2px) + var(--bar-in));
     --P: round(var(--p, 0px), 1px);
   }

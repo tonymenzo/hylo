@@ -297,7 +297,11 @@ runs on: the engines with a sign-in whose program is installed (Claude Code,
 Codex), plus the preset's own engine when it is another, such as `orchestral`
 on provider API keys. The preset's engine is the default; when the preset
 leaves it open, the first signed-in one. An engine that is not signed in is
-marked and can still be chosen. *Model* lists that engine's models as hylo
+marked and can still be chosen. Codex's list is asked of its program in the
+background the first time (the menu reads "Loading models…" in its place
+until it has it) and again at once after a sign-in or a sign-out, which also
+brings the form up to date when it is returned to from the setup tab, with no
+reload. *Model* lists that engine's models as hylo
 knows them (`hylo.models`: the Claude aliases, Codex's own list, the API models
 of the preset's `llms:`), with the preset's or the engine's default first;
 where hylo lists none it is a plain text field. A model gateway
@@ -390,10 +394,40 @@ and is not changed from the page. Set, Replace and Remove take effect for
 sessions started from then on, without restarting the hub; sessions already
 running keep what they started with. The field a key is typed into is a
 password field that is emptied as it is sent, and no answer from the server
-carries a value. The Anthropic row says when Claude Code is signed in with a
-subscription and so does not use the key, and the OpenAI row that the key is
-never passed to Codex. When an extension limits the Harness row, only keys
-an offered harness can use are listed.
+carries a value. When an extension limits the Harness row, only keys an
+offered harness can use are listed.
+
+**An account first, a key as the fallback.** This is the same for Claude Code
+and Codex. A key can be given for either whether or not it is signed in; the
+Anthropic key serves Claude Code and the OpenAI key serves Codex (one row a
+provider, which the API keys harness reads too). An engine signed in to an
+account always runs on the account, and its key is then withheld from it; only
+an engine that is not signed in to an account runs on its key. Each row says
+which holds in a few words ("set · in use", "set · not used while signed
+in"), with the reason as its tooltip. hylo holds the key in its own `.env` and
+never writes it into an engine's sign-in: Codex is given it for one command at
+a time, as `CODEX_API_KEY` in that command's environment (the variable `codex
+exec` reads), and Claude Code reads `ANTHROPIC_API_KEY`. So that the account
+is seen, each program's status is asked without the key in its environment:
+with one there, the Claude CLI reports the key, and would run on it, even when
+a subscription is signed in.
+
+A session that would run on a key is not started without a yes. The Harness
+row says "API key" with the key's name before the button is pressed, and
+pressing it opens one dialog naming the engine and the key, saying that a key
+is billed per use by the provider and is not covered by a subscription, with
+Start and Cancel. The hub enforces it: `POST /hub/api/sessions` for such a
+session answers 409 with `needs: "api_key_ok"` and the engines and key names
+in `engines`, and starts it only when the request carries `api_key_ok: true`.
+This holds when the engine's state cannot be read and a key is set. The
+engines counted are the root's and the one of the workers' default model when
+that is another; a worker given some other model later is the agent's choice
+at run time and is not asked about, though the same rule, account first,
+applies to it. An engine with neither an account nor a key is refused with
+"Sign in on the setup tab". A key given to Codex's own command outside hylo
+(`codex login --with-api-key`) keeps working: Codex then reads "signed in ·
+API key", the session is asked about as for any key, hylo's own key is set
+aside while it is there, and Sign out removes it.
 
 **Signing in to an engine.** The setup tab also lists the engines that run on
 an account their own program signs in to (Claude Code for `engine:
@@ -415,11 +449,7 @@ to do; any other failure is one plain sentence, and what the program printed
 is never passed on. An extension can add a line of its own under a failed
 sign-in (manifest `signin_hints: {"<engine>": "<one line>"}`).
 
-A key Codex keeps for itself (`codex login --with-api-key`) is given in the
-API keys pane, in a row "Codex · kept by Codex" like the others: Set hands
-the key to that command, Remove is Codex's own sign-out, and the sign-in row
-then reads "signed in · API key". While Codex is signed in to an account the
-row takes no key, since a key would replace that sign-in. The tab
+Keys are given in the API keys pane, not here. The tab
 is shown when there is a doctor command or at least one engine program on
 `PATH`; an engine whose program is missing is listed without controls.
 
@@ -465,6 +495,20 @@ one control per choice and no file names) and put a toolkit's bundles under
 headings in the picker with `bundle_groups`, and say which engines the Harness
 row offers and which it starts on with `harness` (`offer`, and `default`: an
 engine, or `"signed-in"` for the first offered one the user is signed in to).
+With `report` (`{"url": "https://<host>/<path>/issues/new", "label": "Report a
+problem"}`) the hub shows "Report a problem" links: one in the top bar, and
+one after the line that says a session could not start, which carries that
+error. A link opens, in a new tab, the tracker's own page for a new issue with
+a `title` and a `body` filled in: a template for what happened, what was
+expected and the steps, the error if any, and a collapsed "Environment" (the
+extension's name and its toolkits' versions, hylo's version, the browser, the
+hub's platform, the setup check's rows not in place). The hub builds it
+(`hylo/web/report.py`, `POST /hub/api/report`) with file paths, addresses,
+e-mail addresses, keys, tokens and the user's and machine's names taken out,
+never with a session's request, messages or files, and under 6,000
+characters. Nothing is sent from the hub: the user reads the issue there and
+submits it under their own account. The address must be `https` on a public
+host with no credentials, port, query or fragment.
 Extensions work inside the page's Content-Security-Policy:
 same-origin scripts only. The hook runs with the hub's privileges, which is
 why an extension is only ever named on the command line.

@@ -19,6 +19,7 @@
       <button data-view="setup" hidden>setup <span id="setup-flag" class="flag" hidden>!</span></button>
     </nav>
     <div class="spacer"></div>
+    <a id="report" class="report-link small" target="_blank" rel="noopener noreferrer" hidden>Report a problem</a>
     <div id="hub-version" class="dim small"></div>
     <button id="theme-toggle" class="icon" title="Toggle theme" aria-label="Toggle theme"><span class="half-disc" aria-hidden="true"></span></button>
     <span id="conn" class="conn" role="status" title="Connection"><span class="sr-only"></span></span>
@@ -119,7 +120,7 @@
         <div id="composer" class="chat-input pane">
           <div class="chat-input-row"><textarea id="task" rows="1" placeholder="the first request…" aria-label="The session's first request"></textarea></div>
           <div class="hint">
-            <span id="start-status" class="send-status" role="status"></span>
+            <span class="start-say"><span id="start-status" class="send-status" role="status"></span><a id="start-report" class="report-link" target="_blank" rel="noopener noreferrer" hidden>Report a problem</a></span>
             <span class="hint-end">enter to start · shift+enter newline</span>
             <button id="start" type="button" class="start-btn" title="Start the session with no request; it waits for one">Start</button>
           </div>

@@ -421,18 +421,38 @@ def _claude_entries(probe: bool = True) -> list[ModelEntry]:
 
 
 _CODEX_ASKED_AT = 0.0
+# What the CLI last answered. A Codex that is not signed in lists its
+# models without writing its cache, so the answer is kept here.
+_CODEX_ASKED: dict | None = None
+
+
+def forget_codex_models() -> None:
+    """Forget what the CLI was last asked and when, so the next listing
+    asks again at once. For a sign-in or sign-out: the account decides
+    the list, and a refusal from before it must not hold the next one up."""
+    global _CODEX_ASKED_AT, _CODEX_ASKED
+    _CODEX_ASKED_AT, _CODEX_ASKED = 0.0, None
+
+
+def codex_ask_due() -> bool:
+    """Whether asking the CLI now would run it: it is installed, and it
+    did not fail within the last minute."""
+    import time
+
+    return shutil.which("codex") is not None and not (_CODEX_ASKED_AT and time.monotonic() - _CODEX_ASKED_AT < 60)
 
 
 def _codex_ask_models() -> dict | None:
     """Codex's model table from the CLI itself (``codex debug models``, which
-    also writes its cache), for an installation that has not run Codex yet.
-    Asked at most once a minute when it fails, and never for long."""
-    global _CODEX_ASKED_AT
+    also writes its cache when signed in), for an installation that has not
+    run Codex yet. Asked at most once a minute when it fails, and never for
+    long; ``forget_codex_models`` lifts that."""
+    global _CODEX_ASKED_AT, _CODEX_ASKED
     import subprocess
     import time
 
     exe = shutil.which("codex")
-    if exe is None or time.monotonic() - _CODEX_ASKED_AT < 60 and _CODEX_ASKED_AT:
+    if exe is None or not codex_ask_due():
         return None
     _CODEX_ASKED_AT = time.monotonic()
     try:
@@ -444,6 +464,7 @@ def _codex_ask_models() -> dict | None:
         return None
     if isinstance(data, dict) and data.get("models"):
         _CODEX_ASKED_AT = 0.0
+        _CODEX_ASKED = data
         return data
     return None
 
@@ -457,7 +478,7 @@ def _codex_entries(probe: bool = False) -> list[ModelEntry]:
     except (OSError, ValueError):
         # Codex writes that file the first time it runs, so a new installation
         # has none and every Codex model would be unknown: ask the CLI.
-        data = _codex_ask_models() if probe else None
+        data = (_codex_ask_models() if probe else None) or _CODEX_ASKED
         if data is None:
             return []
     default = codex_default_model()

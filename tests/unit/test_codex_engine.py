@@ -43,7 +43,7 @@ import json, os, sys
 with open({str(calls)!r}, "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd(),
         "home": os.environ.get("CODEX_HOME"), "token": os.environ.get("HYLO_MCP_TOKEN"),
-        "openai": os.environ.get("OPENAI_API_KEY")}}) + "\\n")
+        "openai": os.environ.get("OPENAI_API_KEY"), "codex_key": os.environ.get("CODEX_API_KEY")}}) + "\\n")
 home = os.environ["CODEX_HOME"]
 os.makedirs(os.path.join(home, "sessions", "2026"), exist_ok=True)
 with open(os.path.join(home, "sessions", "2026", "rollout-x-thread-123.jsonl"), "w") as f:
@@ -86,6 +86,11 @@ def _engine(tmp_path: Path, **kw):
 
 def test_first_turn_starts_a_thread_and_translates_events(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+    # Signed in to an account, whatever this machine's own Codex holds.
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "auth.json").write_text("{}")
+    monkeypatch.setenv("CODEX_HOME", str(real))
     rt, rec, engine, events, calls = _engine(tmp_path, model="gpt-x", reasoning_effort="high")
     try:
         assert engine.step("hello") == "All done."
@@ -151,6 +156,47 @@ def test_later_turns_resume_the_thread_without_the_system_prompt(tmp_path):
     finally:
         engine.shutdown()
         rt.shutdown()
+
+
+def test_hylos_key_goes_to_codex_only_when_codex_has_no_sign_in(tmp_path, monkeypatch):
+    """Not signed in: the key hylo holds is given to that one command as
+    the variable ``codex exec`` reads, and is written nowhere. Signed in
+    (Codex's own ``auth.json``): every key is withheld."""
+    from hylo.engines.codex import _key_for_codex
+
+    key = "sk-test-held-by-hylo"
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    monkeypatch.delenv("CODEX_API_KEY", raising=False)
+    real = tmp_path / "real-codex"
+    real.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(real))
+    rt, rec, engine, events, calls = _engine(tmp_path)
+    try:
+        assert engine.uses_subscription() is True              # before a turn: nothing is known to be on a key
+        engine.step("hi")
+        call = json.loads(calls.read_text().splitlines()[-1])
+        assert (call["codex_key"], call["openai"]) == (key, None) and key not in " ".join(call["argv"])
+        assert engine.uses_subscription() is False
+        home = tmp_path / "home"
+        assert not (home / "auth.json").exists()
+        assert all(key not in f.read_text(errors="replace") for f in [*home.rglob("*"), *real.rglob("*")] if f.is_file())
+        # Codex signs in to an account meanwhile: from the next turn the key is withheld
+        (real / "auth.json").write_text("{}")
+        engine.step("again")
+        call = json.loads(calls.read_text().splitlines()[-1])
+        assert (call["codex_key"], call["openai"]) == (None, None) and engine.uses_subscription() is True
+    finally:
+        engine.shutdown()
+        rt.shutdown()
+    # the rule on its own
+    env = {"OPENAI_API_KEY": "a", "CODEX_API_KEY": "b", "PATH": "/bin"}
+    assert _key_for_codex(env, signed_in=True) is False and env == {"PATH": "/bin"}
+    env = {"OPENAI_API_KEY": "a", "CODEX_API_KEY": "b"}
+    assert _key_for_codex(env, signed_in=False) is True and env == {"CODEX_API_KEY": "b"}       # one set for Codex itself is left as it is
+    env = {"OPENAI_API_KEY": "a"}
+    assert _key_for_codex(env, signed_in=False) is True and env == {"CODEX_API_KEY": "a"}
+    env = {}
+    assert _key_for_codex(env, signed_in=False) is False and env == {}
 
 
 def test_codex_home_links_auth_and_nothing_else(tmp_path, monkeypatch):

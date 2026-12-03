@@ -72,6 +72,45 @@
     setTimeout(() => el.remove(), 7000);
   }
 
+  // ---------- reporting a problem ----------
+  /** When an extension names where problems are reported (its manifest's
+   *  ``report``): "Report a problem" links that open a new issue there,
+   *  filled in, in a new tab. The hub builds the address (POST
+   *  /hub/api/report; hylo/web/report.py), with paths, keys and session
+   *  content taken out. One link stays in the top bar and carries no
+   *  error; one appears beside a session that could not start and
+   *  carries what went wrong. Nothing is sent from here: the user reads
+   *  the issue on the tracker's page and submits it there. */
+  const Report = {
+    label: null, ranAt: undefined,
+    TIP: "Opens a new issue, filled in, in your browser. Nothing is sent until you submit it there.",
+    /** The browser and the system, as plain names (no version of the system). */
+    client() {
+      const ua = navigator.userAgent || "";
+      const os = /Windows/.test(ua) ? "Windows" : /iPhone|iPad/.test(ua) ? "iOS" : /Macintosh|Mac OS X/.test(ua) ? "macOS"
+        : /Android/.test(ua) ? "Android" : /CrOS/.test(ua) ? "ChromeOS" : /Linux|X11/.test(ua) ? "Linux" : null;
+      const pick = (re, name) => { const m = ua.match(re); return m ? `${name} ${m[1]}` : null; };
+      const browser = pick(/Edg\/(\d+)/, "Edge") || pick(/Firefox\/(\d+)/, "Firefox") || pick(/Chrome\/(\d+)/, "Chrome")
+        || pick(/Version\/(\d+)[\d.]* Safari/, "Safari") || (/AppleWebKit/.test(ua) ? "WebKit" : null);
+      return { os, browser };
+    },
+    async url(where, error = null) {
+      return (await call("report", { method: "POST", body: { where, error, client: this.client() } })).url;
+    },
+    /** The top bar's link, with what the hub knows now (the setup check's rows among it). */
+    async refresh() {
+      if (!this.label) return;
+      try { const a = $("#report"); a.href = await this.url("hub"); a.hidden = false; } catch { /* it stays as it was */ }
+    },
+    boot() {
+      const ext = (S.info.extensions || []).find((e) => e.report);
+      if (!ext) return;
+      this.label = ext.report.label;
+      for (const a of [$("#report"), $("#start-report")]) { a.textContent = this.label; a.title = this.TIP; }
+      this.refresh();
+    },
+  };
+
   // ---------- formatting ----------
   function when(ts) {
     if (!ts) return "—";
@@ -240,9 +279,9 @@
     },
   };
   /** Ask before something that cannot be taken back by the same click. */
-  function confirmDialog({ title, lines, action, onYes, back = null }) {
+  function confirmDialog({ title, lines, action, onYes, back = null, kind = "danger" }) {
     Dialog.open((close) => {
-      const yes = h("button", { type: "button", class: "danger", text: action });
+      const yes = h("button", { type: "button", class: kind, text: action });
       yes.addEventListener("click", async () => {
         yes.disabled = true;
         try { await onYes(); (back || close)(); }
@@ -438,8 +477,7 @@
       ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)]];
     return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
   }
-  /** A preset's facts, closed until asked for. Behind axes the file
-   *  name is left out: the axes are how that preset is named. */
+  /** A preset's facts, closed until asked for (the preset cards). */
   function disclosure(p, file = true) {
     return h("details", { class: "more" }, h("summary", { text: "Details" }), detailsList(p, file));
   }
@@ -478,10 +516,11 @@
         })),
         h("div", { class: "axis-desc", text: picked ? picked.description : "" }));
     });
-    let foot;
-    if (preset) foot = h("div", { class: "axis-foot" }, disclosure(preset, false));
-    else foot = h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
-    fill(box, controls, foot);
+    // Behind axes a preset has no "Details": the rows below (harness, model, tools, advanced)
+    // already say and set what it held. Only a combination that cannot be had says so here.
+    const foot = preset ? null
+      : h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
+    fill(box, controls, ...(foot ? [foot] : []));
   }
   async function loadPresets() {
     let data;
@@ -648,8 +687,11 @@
     if (!data) {
       try { data = await call(`models?preset=${encodeURIComponent(id)}`); } catch { return; }
       // While an engine's own model table is still being fetched, ask again shortly and keep nothing.
-      if (data.probing && (H.probes = (H.probes || 0) + 1) <= 30) setTimeout(() => { if (S.preset === id) loadHarness(); }, 2000);
-      else H.cache.set(id, data);
+      // (A list being asked of an engine's program is short work: sooner.)
+      const wait = data.engines.some((e) => e.loading) ? 700 : 2000;
+      clearTimeout(H.timer);
+      if (data.probing && (H.probes = (H.probes || 0) + 1) <= 40) H.timer = setTimeout(() => { if (S.preset === id) loadHarness(); }, wait);
+      else { H.cache.set(id, data); H.probes = 0; }
     }
     if (S.preset !== id) return;
     H.data = data;
@@ -686,15 +728,17 @@
     fill(seg, d.engines.map((e) => {
       const on = e.id === H.engine;
       const btn = h("button", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", class: on ? "active" : null,
-        title: e.login ? (e.signed_in ? "Signed in" : "Not signed in") : null,
+        title: e.login ? (e.access === "key" ? "API key" : e.signed_in ? "Signed in" : "Not signed in") : null,
         onclick: () => { H.engine = e.id; paintHarness(); loadMore(S.preset); $(`#harness-engine [data-key="${e.id}"]`)?.focus(); } },
-        e.label, e.login && !e.signed_in ? h("span", { class: "quiet-flag", "aria-label": "not signed in", text: "○" }) : null);
+        e.label, e.login && !e.signed_in && e.access !== "key" ? h("span", { class: "quiet-flag", "aria-label": "not signed in", text: "○" }) : null);
       btn.dataset.key = e.id;
       return btn;
     }));
     const row = engineRow();
     const desc = $("#harness-desc");
     if (!row) fill(desc);
+    // On a key and not on an account: said here, before the button is pressed.
+    else if (row.access === "key") fill(desc, `API key: ${row.key}, billed per use.`);
     else if (row.login && !row.signed_in) {
       fill(desc, "Not signed in. ", S.info.engines ? h("button", { type: "button", class: "linkish", text: "Sign in on the setup tab", onclick: () => setView("setup") }) : null);
     } else fill(desc, row.login ? "Signed in." : row.id === "orchestral" ? "Runs on provider API keys." : "The preset's own engine.");
@@ -704,12 +748,17 @@
     const preset = same && d.preset.model ? d.preset.model : null;
     const first = { id: "", label: preset ? `Preset (${preset})` : row && row.default_model ? `Default (${row.default_model})` : "Default" };
     const select = $("#root-model"), text = $("#root-model-text");
-    const free = !row || !row.models.length;
+    // A list on its way keeps the menu, saying so, in the place the list will take.
+    const loading = !!(row && row.loading);
+    const free = !row || (!row.models.length && !loading);
     select.hidden = free; text.hidden = !free;
+    select.disabled = loading;
+    select.setAttribute("aria-busy", loading ? "true" : "false");
     if (free) { text.placeholder = preset || "default"; text.value = H.model[H.engine] || ""; }
+    else if (loading) options(select, [{ id: "", label: "Loading models…" }], "");
     else options(select, [first, ...row.models], H.model[H.engine] || "");
     const picked = row?.models.find((m) => m.id === H.model[H.engine]);
-    $("#model-desc").textContent = free ? "Any model name this engine accepts." : picked ? picked.note : preset ? "As the preset says." : "The engine's own default.";
+    $("#model-desc").textContent = loading ? `Asking ${row.label} for its models.` : free ? "Any model name this engine accepts." : picked ? picked.note : preset ? "As the preset says." : "The engine's own default.";
 
     // workers
     const groups = d.engines.filter((e) => e.models.length).map((e) => ({ group: e.label, items: e.models }));
@@ -793,32 +842,62 @@
       $("#task").readOnly = this.starting;
       $("#composer").classList.toggle("busy", this.starting);
     },
-    say(text, bad = false) {
+    /** ``report``: the address of a new issue about this line, shown as a link after it. */
+    say(text, bad = false, report = null) {
       const el = $("#start-status");
       el.textContent = text; el.title = text;
       el.classList.toggle("bad", bad);
+      const link = $("#start-report");
+      if (report) { link.href = report; link.hidden = false; }
+      else if (!link.hidden) { link.hidden = true; link.removeAttribute("href"); }
     },
     grow() { const t = $("#task"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; },
-    async start() {
+    /** ``accepted``: the user has agreed that the session runs on an API
+     *  key. The hub says when that is needed and starts nothing until then. */
+    async start(accepted = false) {
       if (this.starting || !S.preset) return;
       this.starting = true;
       this.paint(); this.say("starting…");
       try {
         const body = { preset: S.preset, task: this.text(), fields: readFields() };
+        if (accepted) body.api_key_ok = true;
         const adv = readAdvanced();
         if (adv) body.advanced = adv;
         const harness = readHarness();
         if (harness) body.harness = harness;
         const c = curation();
         if (c) body.curation = c;
-        const out = await call("sessions", { method: "POST", body });
+        const res = await call("sessions", { method: "POST", body, raw: true });
+        if (res.status === 409 && res.data.needs === "api_key_ok") {
+          this.starting = false;
+          this.paint(); this.say("");
+          this.askKey(res.data.engines || []);
+          return;
+        }
+        if (!res.ok) throw new Error(res.data.error || "refused");
+        const out = res.data;
         this.say("opening the session…");
         location.assign(out.url);           // the box stays as it is until the page is left
       } catch (e) {
+        const why = String(e.message || e);
+        // The line and its link appear together: the address is asked for first.
+        let report = null;
+        if (Report.label) { try { report = await Report.url("session-start", why); } catch { /* the line alone */ } }
         this.starting = false;
-        this.paint(); this.say(`Could not start: ${e.message || e}`, true);
+        this.paint(); this.say(`Could not start: ${why}`, true, report);
         $("#task").focus();
       }
+    },
+    askKey(engines) {
+      confirmDialog({
+        title: "Start on an API key?", action: "Start", kind: "primary",
+        lines: [
+          ...engines.map((e) => `${e.label} is not signed in to an account, so it runs on ${e.key}.`),
+          "An API key is billed per use by the provider and is not covered by a subscription.",
+        ],
+        // The dialog closes first; the start then goes on as if the button had been pressed.
+        onYes: async () => { setTimeout(() => this.start(true), 0); },
+      });
     },
     wire() {
       const t = $("#task");
@@ -961,6 +1040,8 @@
     $("#doctor-run").disabled = !!d.running;
     clearTimeout(doctorTimer);
     if (d.running || d.ok == null) doctorTimer = setTimeout(() => loadDoctor(), 700);
+    // A finished check changes what a report says about the setup.
+    else if (d.ran_at !== Report.ranAt) { Report.ranAt = d.ran_at; Report.refresh(); }
   }
   async function loadDoctor(again = false) {
     try { paintDoctor(await call("doctor", again ? { method: "POST", body: {} } : {})); }
@@ -1002,9 +1083,7 @@
       try {
         const out = await call(`keys/${action}`, { method: "POST", body: value == null ? { env } : { env, value } });
         this.paint(out);
-        const what = (out.keys.find((k) => k.env === env) || {}).label || env;
-        toast(action === "set" ? (env.startsWith("@") ? `${what} has the key.` : `${env} is stored. ${out.effect}`) : `${env.startsWith("@") ? `${what}'s key` : env} is removed.`);
-        if (env.startsWith("@") && S.info.engines) Engines.load();      // its sign-in row says so too
+        toast(action === "set" ? `${env} is stored. ${out.effect}` : `${env} is removed.`);
       } catch (e) {
         toast(String(e.message || e), true);
         try { this.paint(await call("keys")); } catch { /* the next visit */ }
@@ -1015,12 +1094,15 @@
     row(k) {
       const el = h("div", { class: "engine" });
       el.dataset.env = k.env;
-      const state = h("span", { class: `engine-state key-state ${k.set ? "ok" : "dim"}`, text: k.set ? `set · from ${k.source_text}` : "not set" });
-      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.shown || k.env, title: k.where || "" }), state);
+      // What is in use, in a few words: an engine signed in to an account sets its key aside.
+      const idle = k.set && k.use && k.use !== "in use";
+      const state = h("span", { class: `engine-state key-state ${k.set && !idle ? "ok" : "dim"}`, text: k.set ? (k.use ? `set · ${k.use}` : "set") : "not set",
+        title: k.set ? `${k.why ? `${k.why} ` : ""}From ${k.source_text}.` : null });
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.env }), state);
       const acts = h("span", { class: "key-acts" });
       if (k.editable) {
         const input = h("input", { class: "key-input", type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
-          maxlength: "4096", placeholder: k.set ? "a new key, to replace it" : "paste the key", "aria-label": `${k.set ? "A new key" : "The key"} for ${k.label} (${k.shown || k.env})` });
+          maxlength: "4096", placeholder: k.set ? "a new key, to replace it" : "paste the key", "aria-label": `${k.set ? "A new key" : "The key"} for ${k.label} (${k.env})` });
         const save = h("button", { type: "button", class: "small-btn", text: k.set ? "Replace" : "Set" });
         const go = () => {
           const value = input.value;
@@ -1032,15 +1114,14 @@
         input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
         const remove = h("button", { type: "button", class: "small-btn stop", text: "Remove", "aria-label": `Remove the key for ${k.label} (${k.env})`,
           onclick: () => confirmDialog({
-            title: k.shown ? `Remove ${k.label}'s key?` : `Remove ${k.env}?`, action: "Remove",
-            lines: [k.shown ? `${k.label} forgets the key it keeps (its own sign-out).`
-              : `The key for ${k.label} is removed from hylo's own .env. Sessions started from now on run without it; the ones running keep it until they end.`],
+            title: `Remove ${k.env}?`, action: "Remove",
+            lines: [`The key for ${k.label} is removed from hylo's own .env. Sessions started from now on run without it; the ones running keep it until they end.`],
             onYes: () => this.send("unset", k.env, null, ".key-input"),
           }) });
         remove.disabled = !k.set;
         acts.append(input, save, remove);
       } else {
-        acts.append(h("span", { class: "key-fixed", text: k.shown ? ((k.notes || [])[0] || "checking…") : k.set ? "set outside this page; change it there" : "cannot be stored from this page" }));
+        acts.append(h("span", { class: "key-fixed", text: k.set ? "set outside this page; change it there" : "cannot be stored from this page" }));
       }
       head.append(acts);
       el.append(head);
@@ -1103,7 +1184,7 @@
       this.paint(data.engines);
     },
     paint(rows) {
-      // An engine's own key row (in the API keys pane) follows what its sign-in comes to.
+      // What a key's row says is in use follows what the engine's sign-in comes to.
       const how = JSON.stringify(rows.map((r) => [r.id, r.signed_in, r.how]));
       if (this.how && this.how !== how && S.info.keys) Keys.load();
       this.how = how;
@@ -1251,6 +1332,8 @@
       if (S.info.presets && window.matchMedia("(min-width: 801px)").matches) $("#task").focus({ preventScroll: true });
       // Coming back (from signing in on the setup tab, say): ask again who is signed in.
       if (H.data && S.preset) { H.cache.clear(); loadHarness(); }
+      // What a refused start said may no longer hold (it asked for a sign-in, say).
+      if (!Composer.starting) Composer.say("");
     }
     if (view === "records") loadRecords();
     if (view === "setup" && S.info.engines) Engines.load();
@@ -1302,6 +1385,7 @@
     window.HyloExt.brand(S.info);
     document.title = S.info.name;
     $("#hub-version").textContent = `hylo ${S.info.version}`;
+    Report.boot();
     $("#new-wrap").hidden = !S.info.presets;
     $("#view-sessions").classList.toggle("no-form", !S.info.presets);
     if (S.info.presets) loadPresets();

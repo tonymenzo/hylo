@@ -67,13 +67,13 @@ def test_the_providers_are_listed_with_state_source_and_use_and_never_a_value(hu
     rows = {r["env"]: r for r in out["keys"]}
     assert list(rows)[:4] == PROVIDERS and [rows[n]["label"] for n in PROVIDERS] == ["Anthropic", "OpenAI", "Google", "Groq"]
     assert rows["ANTHROPIC_API_KEY"] | {"uses": None, "notes": None} == {
-        "env": "ANTHROPIC_API_KEY", "label": "Anthropic", "uses": None, "notes": None,
-        "set": False, "source": None, "source_text": "", "editable": True, "stored": False}
-    assert any("Claude Code" in u for u in rows["ANTHROPIC_API_KEY"]["uses"])
-    assert any("Not passed to Codex" in n for n in rows["OPENAI_API_KEY"]["notes"])
+        "env": "ANTHROPIC_API_KEY", "label": "Anthropic", "uses": None, "notes": None, "engine": "claude_agent", "shared": True,
+        "set": False, "use": "", "why": "", "checking": False, "source": None, "source_text": "", "editable": True, "stored": False}
+    assert any("Claude Code" in u for u in rows["ANTHROPIC_API_KEY"]["uses"]) and any("Codex" in u for u in rows["OPENAI_API_KEY"]["uses"])
+    assert not rows["OPENAI_API_KEY"]["notes"]
     assert (rows["GROQ_API_KEY"]["set"], rows["GROQ_API_KEY"]["source"], rows["GROQ_API_KEY"]["editable"]) == (True, "process", False)
     assert (rows["GOOGLE_API_KEY"]["set"], rows["GOOGLE_API_KEY"]["source"], rows["GOOGLE_API_KEY"]["editable"]) == (True, "project", False)
-    assert set(rows["GROQ_API_KEY"]) == {"env", "label", "uses", "notes", "set", "source", "source_text", "editable", "stored"}
+    assert set(rows["GROQ_API_KEY"]) == {"env", "label", "uses", "notes", "engine", "shared", "set", "use", "why", "checking", "source", "source_text", "editable", "stored"}
     # not the value, nor a prefix, a suffix or its length
     text = json.dumps(out)
     assert SECRET not in text and SECRET[:6] not in text and SECRET[-6:] not in text
@@ -113,21 +113,72 @@ def test_the_manifests_keys_are_names_and_one_line_labels(tmp_path, bad):
 
 def test_only_keys_something_offered_can_use_are_listed(userenv):
     """A hub whose harness row offers only engines with their own sign-in
-    lists the one key such an engine can take; an extension can name the
-    list itself, or empty it."""
+    lists the key each falls back on, one row a provider; an extension
+    can name the list itself, or empty it."""
     two = Keys(engines=["claude_agent", "codex"]).listing()["keys"]
-    assert [r["env"] for r in two] == ["ANTHROPIC_API_KEY"] and two[0]["uses"] == ["Claude Code, when it is not signed in with a subscription"]
-    assert [r["env"] for r in Keys(engines=["codex"]).listing()["keys"]] == []
+    assert [r["env"] for r in two] == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert two[0]["uses"] == ["Claude Code, when it is not signed in to an account"]
+    assert two[1]["uses"] == ["Codex, when it is not signed in to an account"] and (two[1]["engine"], two[1]["shared"]) == ("codex", False)
+    assert [r["env"] for r in Keys(engines=["codex"]).listing()["keys"]] == ["OPENAI_API_KEY"]
     assert [r["env"] for r in Keys(engines=["orchestral"]).listing()["keys"]] == PROVIDERS
     assert [r["env"] for r in Keys(offer=["GROQ_API_KEY", "OPENAI_API_KEY", "NOT_KNOWN"]).listing()["keys"]] == ["GROQ_API_KEY", "OPENAI_API_KEY"]
     assert Keys(offer=[]).listing()["keys"] == []
+    # one row serves Codex and the API keys harness: there is no second OpenAI row, and none an engine keeps
+    rows = Keys().listing()["keys"]
+    assert [r["env"] for r in rows].count("OPENAI_API_KEY") == 1 and not [r for r in rows if r["env"].startswith("@")]
+    assert next(r for r in rows if r["env"] == "OPENAI_API_KEY")["uses"] == [
+        "the API keys harness, provider openai", "Codex, when it is not signed in to an account"]
 
 
-def test_a_subscription_is_said_on_the_row_when_it_is_known(userenv):
-    assert not Keys().listing()["keys"][0]["notes"]
-    assert not Keys(subscription=lambda _e: False).listing()["keys"][0]["notes"]
-    row = Keys(subscription=lambda e: e == "claude_agent").listing()["keys"][0]
-    assert row["env"] == "ANTHROPIC_API_KEY" and row["notes"] == ["Not used by Claude Code now: it is signed in with a subscription."]
+def _use(access, *, engines=None, name="OPENAI_API_KEY"):
+    rows = Keys(engines=engines, access=lambda engine: access[engine]).listing()["keys"]
+    row = next(r for r in rows if r["env"] == name)
+    return row["set"], row["use"]
+
+
+def test_each_row_says_in_a_few_words_what_is_in_use(userenv, monkeypatch):
+    """The same for both engines, in the four states: neither, a key
+    only, an account only, both. The account is what is used when both
+    exist; the key is the fallback."""
+    account, none = {"mode": "account"}, {"mode": "none"}
+    for engine, name, label in (("codex", "OPENAI_API_KEY", "Codex"), ("claude_agent", "ANTHROPIC_API_KEY", "Claude Code")):
+        only = ["claude_agent", "codex"]
+        key = {"mode": "key", "key": name}
+        monkeypatch.delenv(name, raising=False)
+        assert _use({engine: none}, engines=only, name=name) == (False, "")                  # neither
+        assert _use({engine: account}, engines=only, name=name) == (False, "")               # an account only
+        monkeypatch.setenv(name, SECRET)
+        assert _use({engine: key}, engines=only, name=name) == (True, "in use")              # a key only
+        assert _use({engine: account}, engines=only, name=name) == (True, "not used while signed in")      # both
+        # where the API keys harness runs on the same key, it says whose account sets it aside
+        assert _use({engine: account}, name=name) == (True, f"not used by {label} now")
+        assert _use({engine: key}, name=name) == (True, "in use")
+        # a key the engine stores itself comes before hylo's
+        assert _use({engine: {"mode": "key", "key": f"the key {label} stores itself"}}, name=name) == (True, f"{label} uses its own key")
+        monkeypatch.delenv(name)
+    # the words fit the pane's column (34 characters with "set · "), and none of this is the key
+    monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    row = next(r for r in Keys(access=lambda e: {"mode": "account"}).listing()["keys"] if r["env"] == "ANTHROPIC_API_KEY")
+    assert row["why"] == ("Claude Code is signed in to an account and runs on that; this key is its fallback. The API keys harness uses it.")
+    for mode in ({"mode": "account"}, {"mode": "key", "key": "x"}, {"mode": "key", "key": "ANTHROPIC_API_KEY"}, {"mode": "none"}, {"mode": "unknown"}):
+        for engines in (None, ["claude_agent", "codex"]):
+            for r in Keys(engines=engines, access=lambda e, mode=mode: mode).listing()["keys"]:
+                assert len(f"set · {r['use']}") <= 34 and SECRET not in json.dumps(r)
+    # a key no engine with a sign-in falls back on says nothing more
+    monkeypatch.setenv("GROQ_API_KEY", SECRET)
+    assert _use({}, name="GROQ_API_KEY") == (True, "")
+
+
+def test_a_key_can_be_given_whether_or_not_the_engine_is_signed_in(hubenv, userenv):
+    web = hubenv["web"]
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        assert _rows(web)[name]["editable"] is True
+        status, out = _req(web, "POST", "/hub/api/keys/set", body={"env": name, "value": SECRET})
+        assert status == 200 and _rows(web)[name]["set"] is True and os.environ[name] == SECRET
+    # the row an engine kept for itself is gone: it is not a name that can be written
+    for route, body in (("set", {"env": "@codex", "value": SECRET}), ("unset", {"env": "@codex"})):
+        assert _req(web, "POST", f"/hub/api/keys/{route}", body=body)[0] == 400
 
 
 # ---------- set, replace, remove ----------
