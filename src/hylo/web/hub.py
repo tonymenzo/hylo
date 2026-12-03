@@ -191,6 +191,20 @@ class HubError(ValueError):
     """A request the hub refuses; the message goes to the browser."""
 
 
+class ApiKeyNotAccepted(HubError):
+    """A session that would run on an API key, asked for without the
+    acknowledgement. ``engines``: ``[{"id", "label", "key"}]``, the
+    engines that would and the name of each one's key (never a value)."""
+
+    def __init__(self, engines: list[dict[str, Any]]) -> None:
+        self.engines = engines
+        names = " and ".join(e["label"] for e in engines)
+        super().__init__(
+            f"{names} would run on an API key, billed per use by the provider and not covered by a subscription. "
+            "Send api_key_ok: true to start it."
+        )
+
+
 # ---------- live sessions: detached daemons ----------
 
 
@@ -724,9 +738,10 @@ class Hub:
             extra=[item for block in offers for item in block["extra"]],
             offer=next((block["offer"] for block in offers if block["offer"] is not None), None),
             preset_keys=self._preset_keys,
-            subscription=self._subscription,
-            engine_keys=self.logins,
+            access=lambda engine: self.logins.access(engine, wait=False),
         )
+        # A sign-in or sign-out changes which models an engine lists.
+        self.logins.on_change.append(self.harness.forget)
         for ext in self.extensions:
             for engine, hint in (ext.signin_hints or {}).items():
                 self.logins.hints.setdefault(engine, []).append(hint)
@@ -795,17 +810,6 @@ class Hub:
                 if isinstance(name, str) and name:
                     out.setdefault(name, (str(entry), []))[1].append(f"the llms entry {str(entry)[:40]} of preset {rel[:60]}")
         return out
-
-    def _subscription(self, engine: str) -> bool | None:
-        """Whether ``engine`` is signed in with a subscription, from what
-        is known now (nothing is run or waited for)."""
-        try:
-            row = self.logins.engine(engine, wait=False)
-        except Exception:
-            return None
-        if row.get("checking") or not row.get("installed"):
-            return None
-        return bool(row.get("signed_in")) and row.get("how") == "subscription"
 
     # ----- info -----
 
@@ -1024,28 +1028,58 @@ class Hub:
         (``engine``: the one the form is on)."""
         return self.harness.options(self._preset_config(preset), engine)
 
-    def _require_signed_in(self, engine: Any) -> None:
-        """Refuse to start a session whose engine could not answer: an
-        engine the sign-in pane knows, installed, and neither signed in
-        nor (Claude Code) given a key. An engine it does not know, or
-        whose state cannot be read, is let through."""
-        if not isinstance(engine, str):
-            return
-        try:
-            row = self.logins.engine(engine)
-        except Exception:
-            return
-        if not row.get("installed") or row.get("signed_in"):
-            return
-        if engine.startswith("claude") and (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
-            return
-        raise HubError(f"{row.get('label') or engine} is not signed in. Sign in on the setup tab, then start the session.")
+    def _engines_of(self, config: dict[str, Any]) -> list[str]:
+        """The engines a session from ``config`` is known to run on when
+        it starts: the root's, then the one of the workers' default model
+        when that is another. A worker given some other model later is
+        the agent's choice at run time and is not known here."""
+        from hylo.engines import resolve_engine_name
+
+        root = config.get("root") if isinstance(config.get("root"), dict) else {}
+        engine = root.get("engine")
+        out: list[str] = []
+        if isinstance(engine, str) and engine:
+            try:
+                out.append(resolve_engine_name(engine))
+            except Exception:
+                out.append(engine)
+        models = config.get("models") if isinstance(config.get("models"), dict) else {}
+        default = models.get("default")
+        if isinstance(default, str):
+            other = self.harness.engine_of(default, config)
+            if other and other not in out:
+                out.append(other)
+        return out
+
+    def _check_access(self, config: dict[str, Any], api_key_ok: Any) -> None:
+        """Refuse to start a session an engine could not answer, or one
+        that would be paid by an API key without that having been
+        accepted. An engine the sign-in pane knows, installed, with
+        neither an account nor a key is refused. One that is not signed
+        in to an account (or whose state cannot be read) and has a key
+        would run on that key, billed per use: started only when the
+        request says ``api_key_ok: true``. An engine signed in to an
+        account never uses a key and nothing is asked; one the pane does
+        not know is let through."""
+        on_key = []
+        for at, engine in enumerate(self._engines_of(config)):
+            try:
+                access = self.logins.access(engine)
+            except Exception:
+                continue          # not an engine with a sign-in
+            if access["mode"] == "none" and at == 0:
+                raise HubError(f"{access['label']} is not signed in. Sign in on the setup tab, then start the session.")
+            if access["mode"] == "key":
+                on_key.append({"id": engine, "label": access["label"], "key": access["key"]})
+        if on_key and api_key_ok is not True:
+            raise ApiKeyNotAccepted(on_key)
 
     def start_session(
         self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
-        harness: Any = None,
+        harness: Any = None, api_key_ok: Any = None,
     ) -> dict[str, Any]:
-        """Start a session from a preset. ``fields`` maps an extension's
+        """Start a session from a preset. ``api_key_ok`` accepts that
+        the session is paid by an API key (see ``_check_access``). ``fields`` maps an extension's
         id to the values of the fields it declared. ``harness`` (the
         engine and the models), ``advanced`` (hylo's own limits) and
         ``curation`` (the tools) are the form's own controls; each is
@@ -1090,7 +1124,7 @@ class Hub:
             raise HubError(f"tools: {exc}") from exc
         name = f"hylo-{uuid.uuid4().hex[:6]}"
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
-        self._require_signed_in(root.get("engine"))
+        self._check_access(config, api_key_ok)
         context = {
             "preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir),
             "engine": root.get("engine"),
@@ -1750,7 +1784,7 @@ class _HubHandler(_Handler):
             if route == "sessions":
                 return self._json(hub.start_session(
                     data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"), data.get("advanced"),
-                    data.get("harness"),
+                    data.get("harness"), data.get("api_key_ok"),
                 ))
             if route == "loadouts":
                 try:
@@ -1793,6 +1827,8 @@ class _HubHandler(_Handler):
             if route.startswith("engines/"):
                 return self._engines_post(route[len("engines/"):], data)
             return self._error(HTTPStatus.NOT_FOUND, "not found")
+        except ApiKeyNotAccepted as exc:
+            return self._json({"ok": False, "error": str(exc), "needs": "api_key_ok", "engines": exc.engines}, HTTPStatus.CONFLICT)
         except (HubError, CurationError, housekeeping.HousekeepingError) as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:

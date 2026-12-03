@@ -16,10 +16,14 @@ key, which is checked (printable ASCII, no whitespace, bounded) and
 written once to the login process's stdin. It is not logged, not
 returned, and not kept.
 
-A key an engine keeps for itself (Codex's ``login --with-api-key``) is
-not a way to sign in to an account, so it is not among an engine's
-sign-in methods: the setup page's "API keys" pane gives it
-(``set_key`` / ``clear_key``), the same rules applying.
+An API key is not a way to sign in to an account, so it is not among an
+engine's sign-in methods, and no key is ever handed to an engine's own
+command that stores one. hylo holds the key (the setup page's "API keys"
+pane, ``hylo.web.keys``) and an engine falls back on it only when it is
+not signed in to an account: ``access`` says which of the two a session
+would run on. So that the account is seen, a status command is run
+without the key in its environment (``Adapter.key_envs``): with one
+there a CLI reports the key and hides the account.
 
 What the page is told is extracted, never relayed: the CLI's output is
 searched for a link and, where the flow has one, a code to type on the
@@ -122,11 +126,13 @@ class Adapter:
     logout_args: tuple[str, ...]
     hosts: frozenset[str]
     methods: tuple[Method, ...]            # ways to sign in to an account
-    # The command that stores an API key with the engine itself, if it has
-    # one (the key on stdin), and the word ``signed_in`` gives for it.
-    key_method: Method | None = None
-    key_how: str = "API key"
-    key_name: str = ""               # what that key is called (the provider's variable), to show
+    # The provider key hylo holds for this engine (a variable in its own
+    # .env), used only when the engine is not signed in to an account.
+    # ``key_envs``: every variable that would make the engine's status
+    # command report a key and not the account; the status is read
+    # without them, so it says what the account is.
+    key_env: str = ""
+    key_envs: tuple[str, ...] = ()
     failures: tuple[Failure, ...] = ()
 
     def explain(self, output: str) -> tuple[str, str] | None:
@@ -146,6 +152,10 @@ class Adapter:
         raise NotImplementedError
 
 
+# ``how`` for an engine whose own sign-in is a key it stores itself, not an account.
+KEY = "API key"
+
+
 class _Claude(Adapter):
     def signed_in(self, code: int, stdout: str, stderr: str) -> tuple[bool, str]:
         try:
@@ -154,7 +164,7 @@ class _Claude(Adapter):
             return False, ""
         if not isinstance(data, dict) or data.get("loggedIn") is not True:
             return False, ""
-        how = {"claude.ai": "subscription", "console": "API billing"}.get(str(data.get("authMethod")), "")
+        how = {"claude.ai": "subscription", "console": "API billing", "api_key": KEY}.get(str(data.get("authMethod")), "")
         return True, how
 
 
@@ -166,7 +176,7 @@ class _Codex(Adapter):
         if "not logged in" in text:
             return False, ""
         # A ChatGPT account is Codex's subscription sign-in; the word matches the other engine's.
-        return True, "subscription" if "chatgpt" in text else "API key" if "api key" in text else ""
+        return True, "subscription" if "chatgpt" in text else KEY if "api key" in text else ""
 
 
 # Keyed by hylo's engine names (``root.engine`` in a config). The
@@ -185,6 +195,8 @@ ADAPTERS: dict[str, Adapter] = {
             # An account too: the Console's own sign-in page, billed by use. No key is typed.
             Method("console", "Anthropic Console account", ("auth", "login", "--console"), needs_code=True),
         ),
+        key_env="ANTHROPIC_API_KEY",
+        key_envs=("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
     ),
     "codex": _Codex(
         engine="codex",
@@ -199,16 +211,13 @@ ADAPTERS: dict[str, Adapter] = {
                 user_code=re.compile(r"(?<![A-Za-z0-9-])([A-Z0-9]{4}-[A-Z0-9]{4,6})(?![A-Za-z0-9-])"),
             ),
         ),
-        key_method=Method(
-            "api-key", "API key", ("login", "--with-api-key"),
-            link=False, needs_code=True, code_label="API key",
-        ),
-        key_name="OPENAI_API_KEY",
+        key_env="OPENAI_API_KEY",
+        key_envs=("OPENAI_API_KEY", "CODEX_API_KEY"),
         failures=(
             Failure(
                 re.compile(r"workspace admin to enable device code auth", re.IGNORECASE),
                 "Please contact your workspace admin to enable device code authentication.",
-                "Ask your ChatGPT workspace admin to enable device code authentication for Codex, or set an API key below.",
+                "Ask your ChatGPT workspace admin to enable device code authentication for Codex, or set an OpenAI API key below.",
             ),
         ),
     ),
@@ -308,6 +317,8 @@ class EngineLogins:
         self._attempts: dict[str, _Attempt] = {}
         self._status: dict[str, tuple[float, tuple[bool, str]]] = {}
         self._checking: set[str] = set()
+        # Called with the engine's name after a sign-in or a sign-out.
+        self.on_change: list[Any] = []
         self._closed = False
         _OPEN.add(self)
 
@@ -325,9 +336,12 @@ class EngineLogins:
     def _check(self, adapter: Adapter, program: str) -> tuple[bool, str]:
         """Run the engine's status command and record what it says."""
         try:
+            # Without the key: with one in the environment a CLI reports the
+            # key and hides the account, and the account is what is asked.
+            env = {k: v for k, v in os.environ.items() if k not in adapter.key_envs}
             done = subprocess.run(
                 [program, *adapter.status_args], stdin=subprocess.DEVNULL, capture_output=True,
-                timeout=STATUS_TIMEOUT_S,
+                timeout=STATUS_TIMEOUT_S, env=env,
             )
             result = adapter.signed_in(
                 done.returncode,
@@ -552,6 +566,15 @@ class EngineLogins:
         _kill_group(attempt.proc)
         with self._lock:
             self._status.pop(attempt.adapter.engine, None)
+        if state == "signed_in":
+            self._changed(attempt.adapter.engine)
+
+    def _changed(self, engine: str) -> None:
+        for call in list(self.on_change):
+            try:
+                call(engine)
+            except Exception:
+                pass
 
     def submit(self, engine: Any, code: Any) -> dict[str, Any]:
         """Write the pasted code (or key) to the login's stdin, once."""
@@ -604,74 +627,40 @@ class EngineLogins:
         with self._lock:
             self._attempts.pop(adapter.engine, None)
             self._status.pop(adapter.engine, None)
+        self._changed(adapter.engine)
         return self.engine(adapter.engine, fresh=True)
 
-    # ----- a key the engine keeps for itself -----
+    # ----- what a session on this engine would run on -----
 
-    def key_engines(self) -> list[dict[str, Any]]:
-        """The installed engines that store an API key of their own, and
-        what is known now: ``{"id", "label", "key_name", "set", "account", "checking"}``
-        (``account``: signed in some other way, so a key is not in use)."""
-        rows = []
-        for adapter in self._adapters.values():
-            program = self._program(adapter)
-            if adapter.key_method is None or program is None:
-                continue
-            known = self._known(adapter, program)
-            signed_in, how = known if known is not None else (False, "")
-            rows.append({
-                "id": adapter.engine, "label": adapter.label, "checking": known is None, "key_name": adapter.key_name,
-                "set": signed_in and how == adapter.key_how, "account": signed_in and how != adapter.key_how,
-            })
-        return rows
-
-    def _key_adapter(self, engine: Any) -> tuple[Adapter, str]:
+    def access(self, engine: Any, *, wait: bool = True) -> dict[str, Any]:
+        """What a session on ``engine`` would be paid by:
+        ``{"mode", "key", "label"}``. ``mode`` is ``account`` (signed in
+        to one: a key is never used), ``key`` (not signed in to an
+        account, or the state could not be read, and a key is set; ``key``
+        names it), ``none`` (neither) or ``unknown`` (not installed, or
+        not read yet and no key)."""
         adapter = self._adapter(engine)
-        program = self._program(adapter)
-        if adapter.key_method is None:
-            raise LoginError("This engine keeps no API key of its own.")
-        if program is None:
-            raise LoginError("This engine's command-line program is not installed.")
-        with self._lock:
-            attempt = self._attempts.get(adapter.engine)
-        if attempt is not None and attempt.state not in TERMINAL:
-            raise LoginError("A sign-in for this engine is under way; cancel it first.", status=409)
-        return adapter, program
-
-    def set_key(self, engine: Any, key: Any) -> None:
-        """Hand ``key`` to the engine's own command that stores one (on
-        its stdin, once). Refused while the engine is signed in to an
-        account: the key would replace that sign-in."""
-        adapter, program = self._key_adapter(engine)
-        if not valid_code(key):
-            raise LoginError("That does not look like a key: it must be plain characters with no spaces.")
-        signed_in, how = self._signed_in(adapter, program, fresh=True)
-        if signed_in and how != adapter.key_how:
-            raise LoginError(f"{adapter.label} is signed in to an account; sign out first to use a key.", status=409)
+        out: dict[str, Any] = {"mode": "unknown", "key": None, "label": adapter.label, "checking": False}
         try:
-            done = subprocess.run(
-                [program, *adapter.key_method.args], input=key.encode("ascii") + b"\n",
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=STATUS_TIMEOUT_S,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise LoginError("The engine's command that stores a key could not be run.", status=500) from exc
-        finally:
-            with self._lock:
-                self._status.pop(adapter.engine, None)
-        if done.returncode != 0:
-            raise LoginError(f"{adapter.label} did not take the key.")
-        if not (self._signed_in(adapter, program, fresh=True) == (True, adapter.key_how)):
-            raise LoginError(f"{adapter.label} took the key but does not report using one.")
-
-    def clear_key(self, engine: Any) -> None:
-        """Remove the key the engine keeps (its sign-out). Nothing is
-        done when the engine is signed in some other way."""
-        adapter, program = self._key_adapter(engine)
-        signed_in, how = self._signed_in(adapter, program, fresh=True)
-        if signed_in and how != adapter.key_how:
-            raise LoginError(f"{adapter.label} is signed in to an account, not with a key.", status=409)
-        if signed_in:
-            self.logout(adapter.engine)
+            row = self.engine(engine, wait=wait)
+        except Exception:
+            row = {"installed": True, "signed_in": False, "how": "", "checking": True}
+        if not row.get("installed"):
+            return out
+        out["checking"] = bool(row.get("checking"))
+        if row.get("signed_in") and row.get("how") != KEY:
+            return {**out, "mode": "account"}
+        if row.get("signed_in"):
+            # A key the engine stores itself (given to its own command, outside hylo).
+            return {**out, "mode": "key", "key": f"the key {adapter.label} stores itself"}
+        held = next((name for name in adapter.key_envs if os.environ.get(name)), None)
+        if held is not None:
+            return {**out, "mode": "key", "key": held}
+        if not row.get("checking") and row.get("attempt") is None:
+            out["mode"] = "none"
+        elif not row.get("checking") and row["attempt"].get("state") in TERMINAL:
+            out["mode"] = "none"
+        return out
 
     def close(self) -> None:
         """Stop every attempt (the hub is closing)."""

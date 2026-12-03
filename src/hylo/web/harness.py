@@ -98,17 +98,18 @@ def start_codex_ask() -> None:
     request waits on it; ``HYLO_MODEL_PROBE=0`` turns it off."""
     import os
 
+    from hylo import models
+
     if os.environ.get("HYLO_MODEL_PROBE", "1") == "0":
         return
     with _PROBE_LOCK:
-        if _CODEX_ASK["running"]:
+        # (Not while it is being left alone after a failure: nothing would be on its way.)
+        if _CODEX_ASK["running"] or not models.codex_ask_due():
             return
         _CODEX_ASK["running"] = True
 
     def run() -> None:
         try:
-            from hylo import models
-
             models._codex_ask_models()  # noqa: SLF001  (the CLI writes its cache)
         except Exception:
             pass
@@ -116,6 +117,22 @@ def start_codex_ask() -> None:
             _CODEX_ASK["running"] = False
 
     threading.Thread(target=run, name="hylo-codex-models", daemon=True).start()
+
+
+def forget_models(engine: str) -> None:
+    """An engine's sign-in changed: what was asked of its program before
+    is no longer the answer, and a refusal from before must not delay the
+    next one. Codex is asked again at once; Claude's table on the next
+    listing."""
+    from hylo import models
+
+    if engine == "codex":
+        models.forget_codex_models()
+        start_codex_ask()
+    elif engine == "claude_agent":
+        with _PROBE_LOCK:
+            if _PROBE["done"]:
+                _PROBE["started"] = _PROBE["done"] = False
 
 
 def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[ModelEntry]:
@@ -202,9 +219,19 @@ class Harness:
             entries = [e for e in self._source(engine, llms) if e.engine == engine]
         except Exception:
             entries = []          # no catalogue: the form falls back to free text
-        with self._lock:
-            self._cache[key] = (now, entries)
+        if entries or engine not in ADAPTERS:
+            # An engine's own list that is still on its way is not kept as "none".
+            with self._lock:
+                self._cache[key] = (now, entries)
         return entries
+
+    def forget(self, engine: str) -> None:
+        """Drop what is kept of ``engine``'s models (its sign-in changed)."""
+        with self._lock:
+            for key in [k for k in self._cache if k.split(":", 1)[0] == engine]:
+                del self._cache[key]
+        if self._source is hylo_models:
+            forget_models(engine)
 
     def _engines(self, config: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str]:
         """``(engine rows, the preset's engine)`` for a preset's config."""
@@ -216,7 +243,12 @@ class Harness:
             # is not made to wait for a status command each time it loads.
             state = self._logins.recent(name, max_age_s=STATE_MAX_AGE_S)
             if state["installed"]:
-                rows.append({"id": name, "label": adapter.label, "login": True, "signed_in": bool(state["signed_in"])})
+                access = self._logins.access(name, wait=False)
+                rows.append({
+                    "id": name, "label": adapter.label, "login": True, "signed_in": bool(state["signed_in"]),
+                    # account | key | none | unknown, and the key's name (never its value)
+                    "access": access["mode"], "key": access["key"],
+                })
         extra = preset
         if preset == "auto" and not rows:
             from hylo.engines import resolve_engine_name
@@ -242,6 +274,19 @@ class Harness:
             else:
                 self._note("harness: none of the engines an extension offers can run here; offering the usual ones")
         return rows, preset
+
+    def engine_of(self, model: str, config: Mapping[str, Any]) -> str | None:
+        """The engine with a sign-in that a model's name stands for, when
+        hylo lists it under one (None for any other model)."""
+        llms = config.get("llms") if isinstance(config.get("llms"), dict) else {}
+        for name in ADAPTERS:
+            try:
+                entries = self._models(name, llms)
+            except Exception:
+                continue
+            if any(model in (e.id, e.model) and e.engine == name for e in entries):
+                return name
+        return None
 
     def _note(self, text: str) -> None:
         if text not in self._noted:
@@ -287,6 +332,8 @@ class Harness:
                 except Exception:
                     row["default_model"] = None
             row["models"] = [_row(e) for e in entries if not (row["id"] == "claude_agent" and e.model == "default")]
+            # Its list is being asked of its program: the form says so and asks again.
+            row["loading"] = row["id"] == "codex" and not entries and _CODEX_ASK["running"]
             row["more"] = row["id"] == "orchestral" and gateways and not ask
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
         models = config.get("models") if isinstance(config.get("models"), dict) else {}
@@ -295,7 +342,7 @@ class Harness:
         return {
             "ok": True,
             "engines": rows,
-            "probing": bool(_PROBE["started"] and not _PROBE["done"]),
+            "probing": bool(_PROBE["started"] and not _PROBE["done"]) or any(r.get("loading") for r in rows),
             "default": default,
             "preset": {
                 "engine": preset,
