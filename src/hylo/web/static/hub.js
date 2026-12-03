@@ -979,9 +979,9 @@
     },
     paint(data) {
       $("#keys-pane").hidden = !data.keys.length;
-      $("#keys-foot").textContent = data.writable
-        ? `Provider keys are saved to ${data.file}.`
-        : "python-dotenv is not installed, so keys cannot be stored from this page.";
+      // Only what cannot be left out: where a key goes is said when one is stored.
+      $("#keys-foot").textContent = data.writable ? "" : "python-dotenv is not installed, so keys cannot be stored from this page.";
+      $("#keys").title = data.writable ? `Provider keys are saved to ${data.file}.` : "";
       fill($("#keys"), data.keys.map((k) => this.row(k)));
       // An engine's own state still being read: ask again shortly.
       clearTimeout(this.timer);
@@ -1035,8 +1035,8 @@
       }
       head.append(acts);
       el.append(head);
-      const uses = k.uses.length ? `Used by ${k.uses.join("; ")}.` : "";
-      el.append(h("div", { class: "key-uses", text: uses || "Nothing here uses it." }));
+      // What uses the key is a tooltip on its name, not a line of its own.
+      head.querySelector(".engine-name").title = k.uses.length ? `Used by ${k.uses.join("; ")}.` : "Nothing here uses it.";
       return el;
     },
   };

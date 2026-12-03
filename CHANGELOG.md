@@ -12,9 +12,15 @@ this file as its notes.
 - The sign-in step on the hub's setup page is one block in the engine's row: "Open sign-in page" with "Copy link", the code to enter set large with a Copy that says "Copied" in the button's own width (the clipboard API, then `execCommand("copy")`, then selecting the code and saying what to press), or a field for a code to bring back, a spinner with the minutes left, and Cancel. An attempt's row carries `expires_in` and `hints`.
 - A sign-in that fails for a reason an engine is known to give (`Adapter.failures`; Codex's device-code sign-in not being enabled for a workspace) shows that reason and one line of what to do. An extension's `signin_hints: {engine: line}` adds a line under a failed sign-in to that engine.
 - A spinner in the hub composer's foot while a session starts.
+- The hub does not start a session on an engine that is installed but not signed in: it says so and names the setup tab. Claude Code with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set is let through, as is an engine whose state cannot be read.
 
 ### Changed
 - The sign-in pane offers account sign-ins only, and no menu when an engine has one. Codex's "API key" method is gone from it (asked for by name it is refused); the key Codex keeps is set and removed in the API keys pane, in a row of its own (`@codex` in `POST /hub/api/keys/set|unset`), and is refused while Codex is signed in to an account. Claude's Console sign-in is labelled "Anthropic Console account".
+- The setup tab's buttons, menus and fields are one height and type size, with one least width for buttons. The API keys pane keeps only each key's name, variable, state and controls: what uses a key is a tooltip on its name, and where keys are saved is said when one is stored.
+
+### Fixed
+- Codex on a new installation: its models are known. Codex writes its model list the first time it runs, so before that every Codex model was "unknown" and no Codex session could start. The list is now asked of the CLI (`codex debug models`) when a session is built, and in the background for the hub's model menu; no page waits on it.
+- Session form: an extension's field sits at the same distance below the model row as every other row.
 
 ## [0.4.2] — 2026-12-02
 
