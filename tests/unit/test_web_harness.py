@@ -73,6 +73,8 @@ class Env:
             store_dir=tmp / "store", presets_dir=self.presets, sessions=self.backend, work_dir=tmp / "work",
             logins=logins, harness=Harness(logins, model_source=source), extensions=list(extensions),
         )
+        # These tests are about the form, not the sign-in gate (it has its own test below).
+        self.gate, self.hub._require_signed_in = self.hub._require_signed_in, lambda engine: None
         self.web = HubServer(self.hub, port=0).start()
 
     def sign_in(self, program):
@@ -185,6 +187,7 @@ def test_hylos_own_listing_starts_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(ca, "_MODEL_MAP", {})
     monkeypatch.setattr(ca, "_probe_models", lambda *a, **kw: pytest.fail("the hub must not start the CLI to list models"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setenv("HYLO_MODEL_PROBE", "0")                           # and nothing in the background either
     assert [e.id for e in hylo_models("claude_agent", {})] == ["claude/default", "claude/opus", "claude/sonnet", "claude/haiku"]
     assert hylo_models("codex", {}) == []                                 # no cached list: free text
     (tmp_path / "models_cache.json").write_text('{"models": [{"slug": "gx-main", "priority": 1}, {"slug": "hidden", "visibility": "hide"}]}')
@@ -529,3 +532,14 @@ def test_a_gateways_model_list_is_fetched_only_for_its_engine(tmp_path):
     cfg = {**config, "root": dict(config["root"])}
     harness.apply(cfg, {"engine": "scripted-none", "workers": {"allow": ["gw/found-by-discovery"]}})
     assert asked[-1] is True and cfg["models"]["allow"] == ["gw/found-by-discovery"]
+
+
+def test_a_session_is_not_started_on_an_engine_that_is_not_signed_in(env):
+    env.hub._require_signed_in = env.gate
+    status, out = env.start("codex")
+    assert status == 400 and "Codex is not signed in. Sign in on the setup tab" in out["error"] and not env.backend.configs
+    env.sign_in("codex")
+    assert env.start("codex")[0] == 200
+    status, out = env.start("claude")
+    assert status == 400 and "Claude Code is not signed in" in out["error"]
+    assert env.start("custom")[0] == 200            # an engine with no sign-in is not held back

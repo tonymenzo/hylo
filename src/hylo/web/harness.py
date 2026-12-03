@@ -89,6 +89,35 @@ def start_claude_probe() -> bool:
     return True
 
 
+_CODEX_ASK = {"running": False}
+
+
+def start_codex_ask() -> None:
+    """Codex's model list, asked of its CLI in the background when it has
+    written none yet (a new installation), so the next listing has it. No
+    request waits on it; ``HYLO_MODEL_PROBE=0`` turns it off."""
+    import os
+
+    if os.environ.get("HYLO_MODEL_PROBE", "1") == "0":
+        return
+    with _PROBE_LOCK:
+        if _CODEX_ASK["running"]:
+            return
+        _CODEX_ASK["running"] = True
+
+    def run() -> None:
+        try:
+            from hylo import models
+
+            models._codex_ask_models()  # noqa: SLF001  (the CLI writes its cache)
+        except Exception:
+            pass
+        finally:
+            _CODEX_ASK["running"] = False
+
+    threading.Thread(target=run, name="hylo-codex-models", daemon=True).start()
+
+
 def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[ModelEntry]:
     """The models hylo knows for ``engine``. No request waits on a
     program: the Claude aliases are listed at once and the account's own
@@ -112,7 +141,10 @@ def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[Mode
             for alias in models._CLAUDE_ALIASES  # noqa: SLF001
         ]
     if engine == "codex":
-        return models._codex_entries()  # noqa: SLF001
+        found = models._codex_entries()  # noqa: SLF001
+        if not found:
+            start_codex_ask()
+        return found
     if engine == "orchestral":
         hub = models.ModelHub(llm_configs=llms, claude=False, codex=False, discover_timeout_s=DISCOVER_TIMEOUT_S)
         return [e for e in hub.entries() if e.engine == "orchestral"]

@@ -140,7 +140,7 @@ button.stop.sure { border-color: var(--red); color: var(--red); }
 }
 #new-form textarea { resize: vertical; }
 .field { margin-top: calc(12 * var(--u)); }
-#ext-fields .axis { margin-top: calc(4 * var(--u)); }
+#ext-fields .axis { margin-top: calc(10 * var(--u)); }      /* the rows' own pitch, as in #axes and #harness */
 #ext-fields .ext-group { border: none; padding: 0; margin: 0; }
 /* The harness and the model: rows of the same grid as the axes. Fixed
    sizes, so choosing an option never moves what is below. */
@@ -245,7 +245,15 @@ button.primary.small { padding: calc(2 * var(--u)) calc(12 * var(--u)); }
 .key-acts button, .key-input { box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; }
 .key-input { background: var(--bg); border: 1px solid var(--faint); border-radius: 6px; padding: calc(3 * var(--u)) calc(8 * var(--u)); width: min(30ch, 100%); font-family: var(--mono); }
 .key-fixed { color: var(--dim); font-size: calc(12 * var(--u)); }
-.key-uses { margin-top: calc(3 * var(--u)); color: var(--dim); font-size: calc(12 * var(--u)); }
+/* The setup tab: one height and one type size for every button, menu and field, and one least
+   width for its buttons, so a row's controls line up with the next row's. */
+#engines button, #engines select, #keys button, #keys .key-input, #doctor-run, #doctor button, #doctor input, #doctor select {
+  box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; }
+#engines button, #keys button, #doctor-run, #doctor button { min-width: 11ch; padding-top: 0; padding-bottom: 0; }
+#engines .copy-btn { min-width: 0; }
+/* The menu's arrow is placed for an 18-unit line; here the menu is 28 high. */
+#hub-main #engines select, #hub-main #doctor select { line-height: calc(26 * var(--u)); background-position: calc(100% - calc(11 * var(--u))) calc(12 * var(--u)), calc(100% - calc(7 * var(--u))) calc(12 * var(--u)); }
+.keys-foot:empty { display: none; }
 .keys-foot { margin: calc(12 * var(--u)) calc(8 * var(--u)) calc(4 * var(--u)); }
 
 @media (max-width: 640px) {
@@ -417,3 +425,30 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .edit-note { flex: 1 1 0; min-width: 0; min-height: 1.45em; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-note.bad { color: var(--red); }
 @media (max-width: 640px) { .edit { flex-wrap: wrap; } .edit-input { flex: 1 1 100%; } }
+
+/* ---------- a sign-in under way ---------- */
+/* One block in the engine's row: what to do, the page to open, the code to
+   enter or to bring back, and that the engine is waiting. The rows above it
+   keep their places; every control in it is one height. */
+.signin { margin: calc(8 * var(--u)) 0 calc(4 * var(--u)); padding: calc(12 * var(--u)) calc(14 * var(--u)); border: 1px solid var(--faint); border-radius: 8px; background: var(--bg-2); display: grid; gap: calc(10 * var(--u)); max-width: calc(560 * var(--u)); }
+.signin-todo { margin: 0; }
+.signin-row { display: flex; align-items: center; gap: calc(8 * var(--u)); flex-wrap: wrap; min-height: calc(28 * var(--u)); }
+.signin-row > a.open, .signin-row > button, .signin-row > .engine-code { box-sizing: border-box; height: calc(28 * var(--u)); font-size: calc(12 * var(--u)); line-height: 1; display: inline-flex; align-items: center; margin: 0; }
+.signin-row > a.open { padding: 0 calc(14 * var(--u)); text-decoration: none; }
+.signin-code { font: 700 calc(22 * var(--u))/1 var(--mono); letter-spacing: .12em; padding: calc(8 * var(--u)) calc(14 * var(--u)); border: 1px solid var(--faint); border-radius: 8px; background: var(--bg); user-select: all; -webkit-user-select: all; }
+.signin-code:focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
+.signin-foot { justify-content: space-between; border-top: 1px solid var(--faint); padding-top: calc(10 * var(--u)); }
+.signin-wait { display: inline-flex; align-items: center; gap: calc(8 * var(--u)); color: var(--dim); font-size: calc(12 * var(--u)); }
+.engine-note.hint { color: var(--fg); }
+/* A small wheel for "something is waited for": the sign-in step, a session starting. */
+.spinner { box-sizing: border-box; width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: 50%; border: 1.5px solid var(--faint); border-top-color: var(--green); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none !important; border-top-color: var(--faint); border-right-color: var(--green); } }
+/* Copy says "Copied" in its own place: the button is as wide as its widest word. */
+.copy-btn, .signin-row > .copy-btn { position: relative; display: inline-grid; justify-items: center; align-items: center; }
+.copy-btn .copy-words { grid-area: 1 / 1; }
+.copy-btn .copy-size { grid-area: 1 / 1; display: grid; visibility: hidden; height: 0; overflow: hidden; }
+.copy-btn.done { border-color: var(--green); color: var(--green); }
+.copy-source { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+/* While a session starts: the same wheel before the composer's words. */
+#composer.busy .send-status::before { content: ""; display: inline-block; vertical-align: -2px; margin-right: calc(7 * var(--u)); box-sizing: border-box; width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: 50%; border: 1.5px solid var(--faint); border-top-color: var(--green); animation: spin .8s linear infinite; }

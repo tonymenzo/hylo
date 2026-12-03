@@ -721,7 +721,11 @@ class Hub:
             offer=next((block["offer"] for block in offers if block["offer"] is not None), None),
             preset_keys=self._preset_keys,
             subscription=self._subscription,
+            engine_keys=self.logins,
         )
+        for ext in self.extensions:
+            for engine, hint in (ext.signin_hints or {}).items():
+                self.logins.hints.setdefault(engine, []).append(hint)
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -1009,6 +1013,23 @@ class Hub:
         (``engine``: the one the form is on)."""
         return self.harness.options(self._preset_config(preset), engine)
 
+    def _require_signed_in(self, engine: Any) -> None:
+        """Refuse to start a session whose engine could not answer: an
+        engine the sign-in pane knows, installed, and neither signed in
+        nor (Claude Code) given a key. An engine it does not know, or
+        whose state cannot be read, is let through."""
+        if not isinstance(engine, str):
+            return
+        try:
+            row = self.logins.engine(engine)
+        except Exception:
+            return
+        if not row.get("installed") or row.get("signed_in"):
+            return
+        if engine.startswith("claude") and (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
+            return
+        raise HubError(f"{row.get('label') or engine} is not signed in. Sign in on the setup tab, then start the session.")
+
     def start_session(
         self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
         harness: Any = None,
@@ -1058,6 +1079,7 @@ class Hub:
             raise HubError(f"tools: {exc}") from exc
         name = f"hylo-{uuid.uuid4().hex[:6]}"
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
+        self._require_signed_in(root.get("engine"))
         context = {
             "preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir),
             "engine": root.get("engine"),

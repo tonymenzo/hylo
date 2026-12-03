@@ -91,6 +91,12 @@ if args == ["login", "status"]:
     print("Not logged in", file=sys.stderr); sys.exit(1)
 if args == ["logout"]:
     (D / "codex.in").unlink(missing_ok=True); sys.exit(0)
+mode = (D / "mode").read_text().strip() if (D / "mode").exists() else "ok"
+if args == ["login", "--device-auth"] and mode == "no-device":
+    print("\nWelcome to Codex\nNOISE\nError: Please contact your workspace admin to enable device code authentication. SECRET-DETAIL", file=sys.stderr)
+    sys.exit(1)
+if args == ["login", "--device-auth"] and mode == "fail":
+    print("Error: something else went wrong SECRET-DETAIL", file=sys.stderr); sys.exit(1)
 if args == ["login", "--device-auth"]:
     print("\nWelcome to Codex [v\x1b[90m0.0.0\x1b[0m]\nNOISE\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n"
           "1. Open this link in your browser and sign in to your account\n   \x1b[94mCODEX_URL\x1b[0m\n\n"
@@ -101,6 +107,8 @@ if args == ["login", "--device-auth"]:
         time.sleep(0.05)
     sys.exit(1)
 if args == ["login", "--with-api-key"]:
+    if mode == "bad-key":
+        sys.stdin.read(); print("Error: invalid key SECRET-DETAIL", file=sys.stderr); sys.exit(1)
     key = sys.stdin.read()
     with (D / "codex.stdin").open("a") as fh:
         fh.write(key)
@@ -225,7 +233,7 @@ def test_engines_are_listed_with_their_state(env):
     claude, codex = out["engines"]
     assert claude == {
         "id": "claude_agent", "label": "Claude Code", "installed": True, "signed_in": False, "how": "", "checking": False,
-        "methods": [{"id": "subscription", "label": "Claude subscription"}, {"id": "console", "label": "Anthropic Console (API billing)"}],
+        "methods": [{"id": "subscription", "label": "Claude subscription"}, {"id": "console", "label": "Anthropic Console account"}],
         "attempt": None,
     }
     assert codex["id"] == "codex" and codex["installed"] and not codex["signed_in"]
@@ -249,9 +257,10 @@ def test_engines_come_from_hylos_engine_names():
 def test_sign_in_with_a_pasted_code(env, caplog):
     caplog.set_level(logging.DEBUG)
     status, row = env.post("login", engine="claude_agent")
+    assert 0 < row["attempt"].pop("expires_in") <= 300
     assert status == 200 and row["attempt"] == {
         "state": "waiting", "method": "subscription", "url": CLAUDE_URL, "user_code": None,
-        "needs_code": True, "code_label": "Code", "error": None,
+        "needs_code": True, "code_label": "Code", "error": None, "hints": [],
     }
     assert env.engine("claude_agent")["attempt"]["url"] == CLAUDE_URL       # polling shows the same
     status, row = env.post("code", engine="claude_agent", code=GOOD_CODE)
@@ -262,7 +271,7 @@ def test_sign_in_with_a_pasted_code(env, caplog):
     assert row["signed_in"] is True and row["how"] == "subscription"
     assert row["attempt"] == {
         "state": "signed_in", "method": "subscription", "url": None, "user_code": None,
-        "needs_code": False, "code_label": "Code", "error": None,
+        "needs_code": False, "code_label": "Code", "error": None, "hints": [], "expires_in": None,
     }
     # The code went to the CLI's stdin, once, and nowhere else.
     assert (env.state / "claude.stdin").read_text() == GOOD_CODE + "\n"
@@ -394,9 +403,10 @@ def test_a_cli_that_never_gives_a_link_is_stopped(tmp_path):
 
 def test_sign_in_with_a_device_code(env):
     status, row = env.post("login", engine="codex")
+    assert 0 < row["attempt"].pop("expires_in") <= 300
     assert status == 200 and row["attempt"] == {
         "state": "waiting", "method": "chatgpt", "url": CODEX_URL, "user_code": "WXYZ-12345",
-        "needs_code": False, "code_label": "Code", "error": None,
+        "needs_code": False, "code_label": "Code", "error": None, "hints": [],
     }
     assert env.post("code", engine="codex", code="WXYZ-12345")[0] == 409     # this flow takes nothing on stdin
     assert env.engine("codex")["signed_in"] is False
@@ -408,20 +418,120 @@ def test_sign_in_with_a_device_code(env):
     assert all(NOISE not in body and "\x1b" not in body for body in env.bodies)
 
 
-def test_sign_in_with_an_api_key(env, caplog):
+def test_an_api_key_is_not_a_way_to_sign_in_it_is_given_in_the_keys_pane(env, caplog):
+    """The sign-in pane is for accounts. A key Codex keeps for itself is
+    set and removed where the other keys are, by the same rules: written
+    once to the CLI's stdin, never returned, never logged."""
     caplog.set_level(logging.DEBUG)
-    status, row = env.post("login", engine="codex", method="api-key")
-    assert status == 200 and row["attempt"] == {
-        "state": "waiting", "method": "api-key", "url": None, "user_code": None,
-        "needs_code": True, "code_label": "API key", "error": None,
-    }
-    assert env.post("code", engine="codex", code=API_KEY)[0] == 200
-    assert _wait(lambda: env.engine("codex")["signed_in"], timeout=10)
-    assert env.engine("codex")["how"] == "API key"
+    assert [m["id"] for m in env.engine("codex")["methods"]] == ["chatgpt"]
+    assert [m["id"] for m in env.engine("claude_agent")["methods"]] == ["subscription", "console"]
+    # asked for by name, the removed method is refused, and nothing is run
+    for engine in ("codex", "claude_agent"):
+        status, out = env.post("login", engine=engine, method="api-key")
+        assert status == 400 and out["error"] == "No such sign-in method."
+    assert [a for a in env.argv() if "status" not in a] == []
+    rows = {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}
+    assert _wait(lambda: not {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]["source"] and
+                 {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]["editable"])
+    row = {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]
+    assert row == {"env": "@codex", "label": "Codex", "shown": "kept by Codex", "uses": ["Codex"], "notes": [],
+                   "set": False, "source": None, "source_text": "", "editable": True, "stored": False, "checking": False}
+    assert "@claude_agent" not in rows                                       # Claude Code reads ANTHROPIC_API_KEY: one row already
+    status, out = env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": f"  {API_KEY}\n"})
+    assert status == 200
+    row = next(r for r in out["keys"] if r["env"] == "@codex")
+    assert (row["set"], row["source_text"], row["editable"]) == (True, "Codex's own sign-in", True)
     assert (env.state / "codex.stdin").read_text() == API_KEY + "\n"
-    # Not the key, and not the part of it the CLI's status line shows.
+    assert ["codex", "login", "--with-api-key"] in env.argv()
+    codex = env.engine("codex")
+    assert codex["signed_in"] and codex["how"] == "API key"                  # the sign-in row says so too
+    # Not the key, and not the part of it the CLI's status line shows: in no answer, no log line
     assert all(API_KEY not in body and "sk-test" not in body for body in env.bodies)
-    assert API_KEY not in caplog.text and API_KEY not in repr(vars(env.logins._attempts["codex"]))
+    assert API_KEY not in caplog.text
+    # removing it is the engine's own sign-out
+    status, out = env.req("POST", "/hub/api/keys/unset", body={"env": "@codex"})
+    assert status == 200 and next(r for r in out["keys"] if r["env"] == "@codex")["set"] is False
+    assert env.engine("codex")["signed_in"] is False and ["codex", "logout"] in env.argv()
+
+
+def test_a_key_is_refused_when_it_is_not_one_or_the_engine_is_on_an_account(env):
+    for bad in ["", "  ", "two words", "a\nb", "a\x00b", "café", "x" * 4097, None, 7, ["k"]]:
+        status, out = env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": bad})
+        assert status == 400 and out["ok"] is False, bad
+    for name in ("@claude_agent", "@nope", "@", "@codex; id", "@../codex"):
+        assert env.req("POST", "/hub/api/keys/set", body={"env": name, "value": API_KEY})[0] == 400, name
+        assert env.req("POST", "/hub/api/keys/unset", body={"env": name})[0] == 400, name
+    assert not (env.state / "codex.stdin").exists()
+    assert env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": API_KEY}, token=False)[0] == 401
+    assert env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": API_KEY}, host="evil.example")[0] == 421
+    # signed in to an account: a key would replace that sign-in, so it is neither set nor removed here
+    (env.state / "codex.in").write_text("Logged in using ChatGPT")
+    env.logins._status.clear()
+    status, out = env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": API_KEY})
+    assert status == 409 and out["error"] == "Codex is signed in to an account; sign out first to use a key."
+    assert env.req("POST", "/hub/api/keys/unset", body={"env": "@codex"})[0] == 409
+    assert _wait(lambda: next(r for r in env.req("GET", "/hub/api/keys")[1]["keys"] if r["env"] == "@codex")["notes"] ==
+                 ["Not in use: Codex is signed in to an account."])
+    row = next(r for r in env.req("GET", "/hub/api/keys")[1]["keys"] if r["env"] == "@codex")
+    assert row["set"] is False and row["editable"] is False
+    assert not (env.state / "codex.stdin").exists() and (env.state / "codex.in").read_text() == "Logged in using ChatGPT"
+    # a key the engine does not take
+    (env.state / "codex.in").unlink()
+    env.logins._status.clear()
+    env.mode("bad-key")
+    status, out = env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": API_KEY})
+    assert status == 400 and out["error"] == "Codex did not take the key." and all(API_KEY not in b for b in env.bodies)
+
+
+# ---------- a failure with a next step ----------
+
+
+def test_a_reason_the_engine_is_known_to_give_is_named_with_what_to_do(env):
+    """The sentence and the next step are hylo's own, chosen by what the
+    CLI's output matched; nothing the CLI printed is passed on."""
+    env.mode("no-device")
+    status, row = env.post("login", engine="codex")
+    assert status == 200 and row["attempt"]["state"] == "failed"
+    assert row["attempt"]["error"] == "Please contact your workspace admin to enable device code authentication."
+    assert row["attempt"]["hints"] == ["Ask your ChatGPT workspace admin to enable device code authentication for Codex, or set an API key below."]
+    assert all("SECRET-DETAIL" not in body and NOISE not in body for body in env.bodies)
+    # any other failure is the one generic sentence, with no hint
+    env.mode("fail")
+    row = env.post("login", engine="codex")[1]
+    assert row["attempt"]["state"] == "failed" and row["attempt"]["error"] in (GENERIC_FAILURE, BAD_OUTPUT) and row["attempt"]["hints"] == []
+    assert all("SECRET-DETAIL" not in body for body in env.bodies)
+    from hylo.web.logins import ADAPTERS
+    assert ADAPTERS["codex"].explain("x\nError: please contact your Workspace Admin to enable device code authentication.\n")
+    assert ADAPTERS["codex"].explain("some other error") is None and ADAPTERS["claude_agent"].explain("workspace admin to enable device code auth") is None
+
+
+def test_an_extension_adds_a_line_under_a_failed_sign_in(tmp_path):
+    from hylo.web.ext import ExtensionError, load_extension
+    from tests.unit.test_web_hub import _make_ext
+
+    ext = load_extension(_make_ext(tmp_path / "x", {"id": "x", "signin_hints": {"codex": "  Or sign in on this computer   and restart. "}}))
+    assert ext.signin_hints == {"codex": "Or sign in on this computer and restart."}
+    for bad in ("text", [], {}, {"codex": ""}, {"codex": "   "}, {"codex": 5}, {"codex": "two\nlines"}, {"codex": "x" * 241},
+                {"codex": "esc\x1b[0m"}, {"Codex!": "x"}, {"../x": "y"}, {str(i): "x" for i in range(17)}):
+        with pytest.raises(ExtensionError):
+            load_extension(_make_ext(tmp_path / "bad", {"id": "bad", "signin_hints": bad}))
+    (tmp_path / "e").mkdir()
+    env = Env(tmp_path / "e")
+    try:
+        hub = Hub(store_dir=tmp_path / "s", sessions=FakeSessions(), work_dir=tmp_path / "w", logins=env.logins, extensions=[ext])
+        env.mode("no-device")
+        row = env.post("login", engine="codex")[1]
+        assert row["attempt"]["hints"] == ["Ask your ChatGPT workspace admin to enable device code authentication for Codex, or set an API key below.",
+                                           "Or sign in on this computer and restart."]
+        env.mode("fail")
+        assert env.post("login", engine="codex")[1]["attempt"]["hints"] == ["Or sign in on this computer and restart."]
+        env.mode("ok")
+        assert env.post("login", engine="claude_agent")[1]["attempt"]["hints"] == []        # another engine, and not a failure
+        env.post("cancel", engine="claude_agent")
+        assert env.engine("claude_agent")["attempt"]["hints"] == []                          # a cancel is not a failure
+        hub.close()
+    finally:
+        env.close()
 
 
 # ---------- ending an attempt ----------

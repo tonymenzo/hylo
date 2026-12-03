@@ -16,9 +16,18 @@ key, which is checked (printable ASCII, no whitespace, bounded) and
 written once to the login process's stdin. It is not logged, not
 returned, and not kept.
 
+A key an engine keeps for itself (Codex's ``login --with-api-key``) is
+not a way to sign in to an account, so it is not among an engine's
+sign-in methods: the setup page's "API keys" pane gives it
+(``set_key`` / ``clear_key``), the same rules applying.
+
 What the page is told is extracted, never relayed: the CLI's output is
 searched for a link and, where the flow has one, a code to type on the
-provider's page. The link must be ``https``, name a host on the
+provider's page. A sign-in that fails is likewise named from a short
+list of reasons each engine is known to give (``Adapter.failures``):
+the sentence and the next step shown are this file's, chosen by what
+the output matched, and a failure that matches nothing is the one
+generic sentence. The link must be ``https``, name a host on the
 engine's list, and carry no credentials; otherwise the attempt fails
 with a generic message. The raw output stays in memory until the
 attempt ends and is never written anywhere.
@@ -93,6 +102,16 @@ class Method:
 
 
 @dataclass(frozen=True)
+class Failure:
+    """A reason a sign-in is known to fail with: what in the CLI's output
+    gives it away, the sentence shown for it, and what the user can do."""
+
+    pattern: re.Pattern[str]
+    message: str
+    hint: str
+
+
+@dataclass(frozen=True)
 class Adapter:
     """An engine's CLI: fixed command lines and the link hosts allowed."""
 
@@ -102,7 +121,20 @@ class Adapter:
     status_args: tuple[str, ...]
     logout_args: tuple[str, ...]
     hosts: frozenset[str]
-    methods: tuple[Method, ...]
+    methods: tuple[Method, ...]            # ways to sign in to an account
+    # The command that stores an API key with the engine itself, if it has
+    # one (the key on stdin), and the word ``signed_in`` gives for it.
+    key_method: Method | None = None
+    key_how: str = "API key"
+    failures: tuple[Failure, ...] = ()
+
+    def explain(self, output: str) -> tuple[str, str] | None:
+        """``(sentence, next step)`` for a failed sign-in whose output
+        matches a known reason; None for any other."""
+        for failure in self.failures:
+            if failure.pattern.search(output):
+                return failure.message, failure.hint
+        return None
 
     def method(self, method_id: Any) -> Method | None:
         return next((m for m in self.methods if m.id == method_id), None)
@@ -149,7 +181,8 @@ ADAPTERS: dict[str, Adapter] = {
         hosts=frozenset({"claude.ai", "platform.claude.com"}),
         methods=(
             Method("subscription", "Claude subscription", ("auth", "login", "--claudeai"), needs_code=True),
-            Method("console", "Anthropic Console (API billing)", ("auth", "login", "--console"), needs_code=True),
+            # An account too: the Console's own sign-in page, billed by use. No key is typed.
+            Method("console", "Anthropic Console account", ("auth", "login", "--console"), needs_code=True),
         ),
     ),
     "codex": _Codex(
@@ -164,9 +197,16 @@ ADAPTERS: dict[str, Adapter] = {
                 "chatgpt", "ChatGPT account", ("login", "--device-auth"),
                 user_code=re.compile(r"(?<![A-Za-z0-9-])([A-Z0-9]{4}-[A-Z0-9]{4,6})(?![A-Za-z0-9-])"),
             ),
-            Method(
-                "api-key", "API key", ("login", "--with-api-key"),
-                link=False, needs_code=True, code_label="API key",
+        ),
+        key_method=Method(
+            "api-key", "API key", ("login", "--with-api-key"),
+            link=False, needs_code=True, code_label="API key",
+        ),
+        failures=(
+            Failure(
+                re.compile(r"workspace admin to enable device code auth", re.IGNORECASE),
+                "Please contact your workspace admin to enable device code authentication.",
+                "Ask your ChatGPT workspace admin to enable device code authentication for Codex, or set an API key below.",
             ),
         ),
     ),
@@ -209,6 +249,8 @@ class _Attempt:
     url: str | None = None
     user_code: str | None = None
     error: str | None = None
+    hints: tuple[str, ...] = ()      # what the user can do about ``error``
+    tail: bytearray = field(default_factory=bytearray)   # the end of the output, to name a failure by
     code_sent: bool = False
     output: bytearray = field(default_factory=bytearray)
     ready: threading.Event = field(default_factory=threading.Event)
@@ -226,6 +268,9 @@ class _Attempt:
             "needs_code": self.method.needs_code and self.state == "waiting" and not self.code_sent,
             "code_label": self.method.code_label,
             "error": self.error,
+            "hints": list(self.hints),
+            # Seconds until the attempt is given up on, while it waits.
+            "expires_in": max(0, round(self.deadline - time.monotonic())) if live else None,
         }
 
 
@@ -249,8 +294,11 @@ class EngineLogins:
         path: str | None = None,
         attempt_timeout_s: float = ATTEMPT_TIMEOUT_S,
         start_timeout_s: float = START_TIMEOUT_S,
+        hints: dict[str, list[str]] | None = None,
     ) -> None:
         self._adapters = dict(ADAPTERS if adapters is None else adapters)
+        # By engine: lines an extension adds under a failed sign-in.
+        self.hints: dict[str, list[str]] = {k: list(v) for k, v in (hints or {}).items()}
         self._path = path
         self._attempt_timeout_s = attempt_timeout_s
         self._start_timeout_s = start_timeout_s
@@ -425,6 +473,8 @@ class EngineLogins:
                 if not chunk:
                     break
                 with attempt.lock:
+                    attempt.tail += chunk
+                    del attempt.tail[:-MAX_OUTPUT]
                     if attempt.state != "starting":
                         continue        # keep draining so the CLI never blocks on a full pipe
                     attempt.output += chunk
@@ -434,12 +484,18 @@ class EngineLogins:
         except OSError:
             pass
         code = attempt.proc.wait()
-        if attempt.state == "starting":
-            self._finish(attempt, "failed", BAD_OUTPUT if code == 0 else GENERIC_FAILURE)
-        elif code == 0:
+        if code == 0 and attempt.state != "starting":
             self._finish(attempt, "signed_in", None)
+            return
+        # A reason the engine is known to give is named, with what to do;
+        # any other failure is the one generic sentence.
+        with attempt.lock:
+            said = _ANSI.sub("", attempt.tail.decode("utf-8", "replace"))
+        known = attempt.adapter.explain(said) if code != 0 else None
+        if known is not None:
+            self._finish(attempt, "failed", known[0], hints=(known[1],))
         else:
-            self._finish(attempt, "failed", GENERIC_FAILURE)
+            self._finish(attempt, "failed", BAD_OUTPUT if code == 0 else GENERIC_FAILURE)
 
     def _parse(self, attempt: _Attempt, text: str) -> None:
         method, adapter = attempt.method, attempt.adapter
@@ -478,15 +534,18 @@ class EngineLogins:
                 return
             time.sleep(0.1)
 
-    def _finish(self, attempt: _Attempt, state: str, error: str | None) -> None:
+    def _finish(self, attempt: _Attempt, state: str, error: str | None, *, hints: tuple[str, ...] = ()) -> None:
         """Move to a final state (once), forget what was read, and make
         sure nothing of the process is left."""
         with attempt.lock:
             if attempt.state in TERMINAL:
                 return
             attempt.state, attempt.error = state, error
+            if state in ("failed", "timed_out"):
+                attempt.hints = (*hints, *self.hints.get(attempt.adapter.engine, ()))
             attempt.url = attempt.user_code = None
             attempt.output.clear()
+            attempt.tail.clear()
         attempt.ready.set()
         _kill_group(attempt.proc)
         with self._lock:
@@ -544,6 +603,73 @@ class EngineLogins:
             self._attempts.pop(adapter.engine, None)
             self._status.pop(adapter.engine, None)
         return self.engine(adapter.engine, fresh=True)
+
+    # ----- a key the engine keeps for itself -----
+
+    def key_engines(self) -> list[dict[str, Any]]:
+        """The installed engines that store an API key of their own, and
+        what is known now: ``{"id", "label", "set", "account", "checking"}``
+        (``account``: signed in some other way, so a key is not in use)."""
+        rows = []
+        for adapter in self._adapters.values():
+            program = self._program(adapter)
+            if adapter.key_method is None or program is None:
+                continue
+            known = self._known(adapter, program)
+            signed_in, how = known if known is not None else (False, "")
+            rows.append({
+                "id": adapter.engine, "label": adapter.label, "checking": known is None,
+                "set": signed_in and how == adapter.key_how, "account": signed_in and how != adapter.key_how,
+            })
+        return rows
+
+    def _key_adapter(self, engine: Any) -> tuple[Adapter, str]:
+        adapter = self._adapter(engine)
+        program = self._program(adapter)
+        if adapter.key_method is None:
+            raise LoginError("This engine keeps no API key of its own.")
+        if program is None:
+            raise LoginError("This engine's command-line program is not installed.")
+        with self._lock:
+            attempt = self._attempts.get(adapter.engine)
+        if attempt is not None and attempt.state not in TERMINAL:
+            raise LoginError("A sign-in for this engine is under way; cancel it first.", status=409)
+        return adapter, program
+
+    def set_key(self, engine: Any, key: Any) -> None:
+        """Hand ``key`` to the engine's own command that stores one (on
+        its stdin, once). Refused while the engine is signed in to an
+        account: the key would replace that sign-in."""
+        adapter, program = self._key_adapter(engine)
+        if not valid_code(key):
+            raise LoginError("That does not look like a key: it must be plain characters with no spaces.")
+        signed_in, how = self._signed_in(adapter, program, fresh=True)
+        if signed_in and how != adapter.key_how:
+            raise LoginError(f"{adapter.label} is signed in to an account; sign out first to use a key.", status=409)
+        try:
+            done = subprocess.run(
+                [program, *adapter.key_method.args], input=key.encode("ascii") + b"\n",
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=STATUS_TIMEOUT_S,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LoginError("The engine's command that stores a key could not be run.", status=500) from exc
+        finally:
+            with self._lock:
+                self._status.pop(adapter.engine, None)
+        if done.returncode != 0:
+            raise LoginError(f"{adapter.label} did not take the key.")
+        if not (self._signed_in(adapter, program, fresh=True) == (True, adapter.key_how)):
+            raise LoginError(f"{adapter.label} took the key but does not report using one.")
+
+    def clear_key(self, engine: Any) -> None:
+        """Remove the key the engine keeps (its sign-out). Nothing is
+        done when the engine is signed in some other way."""
+        adapter, program = self._key_adapter(engine)
+        signed_in, how = self._signed_in(adapter, program, fresh=True)
+        if signed_in and how != adapter.key_how:
+            raise LoginError(f"{adapter.label} is signed in to an account, not with a key.", status=409)
+        if signed_in:
+            self.logout(adapter.engine)
 
     def close(self) -> None:
         """Stop every attempt (the hub is closing)."""
