@@ -41,6 +41,7 @@ web-extension/
 | `api_keys` | `{extra, offer}`: `extra` adds keys of the extension's own to the setup page's "API keys" pane, each `{env, label, purpose}` with `env` a variable name like `LAB_SEARCH_KEY`; `offer` lists the variables the pane shows, in order (`[]` hides it). Left out, the pane shows the provider keys that an offered harness can use |
 | `signin_hints` | `{engine: line}`: one line of plain text shown under a sign-in to that engine that failed, for another way in that this deployment offers |
 | `session_titles` | `"model"` (the default), `"first-request"` or `"off"`: how sessions started from the hub get their titles; the `HYLO_SESSION_TITLES` variable, when set, wins |
+| `report` | `{"url", "label"}`: where problems are reported. `url` is an `https` page on a public host (no user, password, port, query or fragment) that opens a new issue and takes `title` and `body`; `label` (default "Report a problem") is the links' words. The hub then shows the links and builds their addresses, with paths, keys and session content left out |
 | `hook` | a `.py` file in the extension directory defining `build_config` |
 
 Only `id` is required. An unknown key, a file outside the extension directory,

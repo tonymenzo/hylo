@@ -54,6 +54,11 @@ An extension is a directory holding ``manifest.json``:
       "bundle_groups": {                  headings in the tool picker
         "<toolkit>": [{"label": "Lookup", "bundles": ["search", "fetch"]}]
       },
+      "report": {                         where problems are reported: the
+        "url": "https://tracker.example.org/lab/issues/new",
+        "label": "Report a problem"       hub's "Report a problem" links open
+      },                                  this address with ``title`` and
+                                          ``body`` added (hylo.web.report)
       "hook": "hook.py"                   defines build_config(...)
     }
 
@@ -156,6 +161,8 @@ class Extension:
     signin_hints: dict[str, str] | None = None
     # How sessions get their titles: "model", "first-request" or "off" (hylo.titles)
     session_titles: str | None = None
+    # {"url": an https address that takes ``title`` and ``body``, "label": its words}
+    report: dict[str, str] | None = None
     hook: Hook | None = None
 
     @property
@@ -182,6 +189,8 @@ class Extension:
             "preset_axes": self.preset_axes,
             "bundle_groups": self.bundle_groups,
             "toolkits": list(self.toolkits),
+            # The page is told only that there is one, and its words: the hub builds the address.
+            "report": {"label": self.report["label"]} if self.report else None,
         }
 
     def static_file(self, rel: str) -> tuple[bytes, str] | None:
@@ -309,7 +318,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "session_titles", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "session_titles", "report", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -434,6 +443,8 @@ def load_extension(directory: Path | str) -> Extension:
         ext.session_titles = data["session_titles"]
     if data.get("signin_hints") is not None:
         ext.signin_hints = _signin_hints(data["signin_hints"], f"{where}: signin_hints")
+    if data.get("report") is not None:
+        ext.report = _report(data["report"], f"{where}: report")
     if data.get("api_keys") is not None:
         from hylo.web import keys
 
@@ -444,6 +455,51 @@ def load_extension(directory: Path | str) -> Extension:
 
 
 SIGNED_IN = "signed-in"
+
+REPORT_LABEL = "Report a problem"
+MAX_REPORT_URL = 300
+_HOST_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)\Z")
+_URL_PATH = re.compile(r"^(/[A-Za-z0-9._~!$&'()*+,;=:@%-]*)*\Z")
+
+
+def _report(raw: Any, where: str) -> dict[str, str]:
+    """Where the hub's "Report a problem" links go: ``{"url", "label"}``.
+    The address is the page of a public tracker that opens a new issue
+    and takes its ``title`` and ``body`` as query parameters; the hub
+    adds them. It must be ``https``, on a named host (no address, no
+    port, no user or password), with a plain path and no query or
+    fragment of its own. The label is one short line of plain text."""
+    from urllib.parse import urlsplit
+
+    data = _keys(raw, {"url", "label"}, where)
+    url = data.get("url")
+    if not isinstance(url, str) or not url or len(url) > MAX_REPORT_URL or any(not ch.isprintable() or ch.isspace() for ch in url):
+        raise ExtensionError(f"{where}: url must be an https address of at most {MAX_REPORT_URL} characters")
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise ExtensionError(f"{where}: url is not a valid address ({exc})") from exc
+    host = parts.hostname or ""
+    labels = host.split(".")
+    if parts.scheme != "https" or parts.netloc != host or port is not None:
+        raise ExtensionError(f"{where}: url must be https://<host>/..., with no user, password or port")
+    if (
+        len(labels) < 2 or not all(_HOST_LABEL.match(label) for label in labels)
+        or labels[-1].isdigit() or host == "localhost" or host.endswith(".localhost")
+    ):
+        raise ExtensionError(f"{where}: url must name a public host, not {host!r}")
+    if parts.query or parts.fragment or "?" in url or "#" in url:
+        raise ExtensionError(f"{where}: url must have no query or fragment: the hub adds title and body")
+    if not parts.path or not _URL_PATH.match(parts.path):
+        raise ExtensionError(f"{where}: url must have a plain path, such as /owner/project/issues/new")
+    label = data.get("label", REPORT_LABEL)
+    if (
+        not isinstance(label, str) or not label.strip() or len(label) > 40
+        or any(not ch.isprintable() for ch in label) or any(ch in "<>" for ch in label)
+    ):
+        raise ExtensionError(f"{where}: label must be one line of plain text, at most 40 characters")
+    return {"url": url, "label": " ".join(label.split())}
 
 
 def _signin_hints(raw: Any, where: str) -> dict[str, str]:

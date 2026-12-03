@@ -873,7 +873,7 @@ def test_manifest_validation(tmp_path):
     assert ok.public() == {
         "id": "plain", "name": None, "base": "/ext/plain/",
         "theme": {"css": None, "variables": {}, "mark": None}, "panels": [], "fields": [],
-        "preset_axes": None, "bundle_groups": {}, "toolkits": [],
+        "preset_axes": None, "bundle_groups": {}, "toolkits": [], "report": None,
     }
     (tmp_path / "outside.js").write_text("export function mount() {}")
     bad = [
