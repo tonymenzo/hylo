@@ -967,7 +967,7 @@
     cell(r, running, canChoose) {
       const e = r.edit, busy = running || this.saving !== null;
       const input = h("input", { class: "edit-input", type: "text", spellcheck: "false", autocomplete: "off", autocapitalize: "off",
-        maxlength: "4096", placeholder: e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
+        maxlength: "4096", placeholder: e.hint || e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
       input.dataset.key = e.key;
       const save = h("button", { type: "button", class: "small-btn", text: "Save", "aria-label": `Save ${r.name}` });
       const clear = h("button", { type: "button", class: "small-btn", text: "Clear", "aria-label": `Clear ${r.name}` });

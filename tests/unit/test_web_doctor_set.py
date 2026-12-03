@@ -229,7 +229,7 @@ def test_the_page_edits_a_row_in_its_own_place():
     js, css = (static / "hub.js").read_text(), (static / "hub.css").read_text()
     edits = js.split("const Edits = {", 1)[1].split("function paintDoctor", 1)[0]
     assert 'call("doctor/set", { method: "POST", body: { key, value } })' in edits
-    assert 'placeholder: e.kind' in edits and 'if (ev.key === "Enter")' in edits and 'ev.key === "Escape"' in edits
+    assert 'placeholder: e.hint || e.kind' in edits and 'if (ev.key === "Enter")' in edits and 'ev.key === "Escape"' in edits
     assert "innerHTML" not in edits and "toast(" not in edits                 # a refusal is said in the row, as text
     assert "clear.disabled = busy || !e.value" in edits and ".gone" not in css   # Clear keeps its place, unavailable when empty
     assert 'call("doctor/choose", { method: "POST", body: { key: e.key } })' in edits and ".checks.has-edit li {" in css
@@ -301,3 +301,13 @@ def test_choose_answers_with_the_path_and_saves_nothing(env, monkeypatch):
     monkeypatch.setattr(choose, "_tool", lambda: None)
     assert _req(env["web"], "GET", "/hub/api/doctor")[1]["choose"] is False
     assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "solver_path"})[0] == 400
+
+
+def test_an_edit_may_carry_a_hint_for_the_empty_field():
+    rows = parse_doctor_rows(json.dumps([
+        {"name": "a", "ok": False, "edit": {"key": "a_path", "kind": "path", "hint": " path/to/solver (has bin/solve) "}},
+        {"name": "b", "ok": False, "edit": {"key": "b_path", "kind": "path", "hint": "x" * 121}},
+        {"name": "c", "ok": False, "edit": {"key": "c_path", "kind": "path", "hint": "a\nb"}},
+        {"name": "d", "ok": False, "edit": {"key": "d_path", "kind": "path", "hint": 3}},
+    ]))
+    assert [r["edit"].get("hint") for r in rows] == ["path/to/solver (has bin/solve)", None, None, None]

@@ -372,7 +372,8 @@ without a terminal. The row carries
 with another is shown read-only), and the hub is started with
 `--doctor-set COMMAND` beside `--doctor`. The row then shows its value in a
 field, with Save and Clear (Clear unavailable while it has no value); Enter
-saves and Escape puts the saved value back. An edit that also names
+saves and Escape puts the saved value back. An edit's `"hint"` (up to 120
+characters, such as `path/to/solver`) is what the empty field shows. An edit that also names
 `"pick": "file"` or `"folder"` gets Choose…, which opens the file dialog of the
 machine the hub runs on (`osascript` on macOS; `zenity` or `kdialog` on Linux
 with a display) and saves the path chosen: offered only where that dialog

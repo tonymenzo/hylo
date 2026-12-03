@@ -645,6 +645,9 @@ def _edit(raw: Any) -> dict[str, str] | None:
     edit = {"key": key, "value": value, "kind": kind}
     if raw.get("pick") in choose.PICKS:                   # a file or a folder: what "Choose…" opens
         edit["pick"] = raw["pick"]
+    hint = raw.get("hint")                               # what the empty field shows, such as path/to/solver
+    if isinstance(hint, str) and hint.strip() and len(hint) <= 120 and not _has_control(hint):
+        edit["hint"] = hint.strip()
     return edit
 
 
