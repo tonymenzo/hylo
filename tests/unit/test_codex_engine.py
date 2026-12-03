@@ -86,6 +86,11 @@ def _engine(tmp_path: Path, **kw):
 
 def test_first_turn_starts_a_thread_and_translates_events(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+    # Signed in to an account, whatever this machine's own Codex holds.
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "auth.json").write_text("{}")
+    monkeypatch.setenv("CODEX_HOME", str(real))
     rt, rec, engine, events, calls = _engine(tmp_path, model="gpt-x", reasoning_effort="high")
     try:
         assert engine.step("hello") == "All done."
