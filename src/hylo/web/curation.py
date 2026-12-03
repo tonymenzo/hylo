@@ -172,6 +172,12 @@ class Curation:
 
     # ----- catalog -----
 
+    def cached(self) -> Catalog | None:
+        """The catalog last read, without reading it or waiting for a read
+        under way (one attribute, read as a whole): ``None`` when none has
+        been read yet or the last read failed."""
+        return self._catalog
+
     def catalog(self) -> Catalog | None:
         """The project's catalog, re-read at most every
         ``CATALOG_CACHE_S``; ``None`` when there is none to show."""

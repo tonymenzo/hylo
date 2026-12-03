@@ -19,6 +19,7 @@ under a prefix on the hub's port:
   GET  /hub/api/doctor             the setup checklist (cached briefly)
   POST /hub/api/doctor             run the checks again
   POST /hub/api/doctor/set         {key, value} -> apply one row's edit (--doctor-set), then check again
+  POST /hub/api/report             {where, error, client} -> the address of a new issue (an extension's ``report``)
   GET  /hub/api/catalog            toolkits, bundles, tools and skills to pick from
   GET  /hub/api/loadouts           named loadouts of the toolbase project
   GET  /hub/api/loadout?name=      one loadout, as a selection
@@ -101,7 +102,7 @@ from hylo.daemon import (
 )
 from hylo import housekeeping, titles
 from hylo.persistence import JOURNAL_FILENAME
-from hylo.web import files
+from hylo.web import files, report
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
 from hylo.web.harness import Harness, HarnessError
@@ -831,6 +832,74 @@ class Hub:
             "keys": bool(self.keys.listing()["keys"]),
             "extensions": [e.public() for e in self.extensions],
         }
+
+    # ----- reporting a problem -----
+
+    # Where a report link stands, and the title it starts the issue with.
+    REPORT_PLACES = {"hub": "", "session-start": "Could not start a session"}
+
+    def report(self, where: Any, error: Any = None, client: Any = None, *, secrets: tuple[str, ...] = ()) -> dict[str, Any]:
+        """The address of a new issue on the tracker an extension names
+        (``report`` in its manifest): a template for the user, the error
+        when the link stands beside one, and a collapsed environment. See
+        ``hylo.web.report``; ``secrets`` are strings to take out wherever
+        they appear (the hub's token)."""
+        import getpass
+        import platform
+        import socket
+
+        from hylo import __version__
+
+        ext = next((e for e in self.extensions if e.report), None)
+        if ext is None:
+            raise HubError("no extension names where problems are reported")
+        if where not in self.REPORT_PLACES:
+            raise HubError("unknown place for a report")
+        if error is not None and not isinstance(error, str):
+            raise HubError("error must be text")
+        client = client if isinstance(client, dict) else {}
+        hidden = [*secrets, str(Path.home()), str(self.store_dir), str(self.work_dir),
+                  *(str(d) for d in (self.presets_dir, self.records_dir) if d is not None)]
+        own = {"root", "user", "admin", "localhost", "hylo", self.name.lower()}
+        for e in self.extensions:
+            own.update({e.id, (e.name or "").lower(), *(k.lower() for k in e.toolkits)})
+        names = []
+        for name in (getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0]):
+            if name and name.lower() not in own:
+                names.append(name)
+        clean = lambda text, limit=None: report.scrub(text, secrets=hidden, words=names, limit=limit)  # noqa: E731
+
+        environment = []
+        versions = []
+        catalog = self.curation.cached()
+        for kit in ext.toolkits:
+            info = catalog.toolkits.get(kit) if catalog is not None else None
+            if info is not None and info.version:
+                versions.append(f"{kit} {clean(str(info.version))[:40]}")
+        name = re.sub(r"[<>`*_\[\]&]", "", clean(self.name))[:60] or "hub"
+        environment.append(name + (f": {', '.join(versions)}" if versions else ""))
+        environment.append(f"hylo {__version__}")
+        browser, system = report.client_word(client.get("browser")), report.client_word(client.get("os"))
+        if browser or system:
+            environment.append(f"Browser: {browser or 'unknown'} on {system or 'an unknown system'}")
+        environment.append(f"Hub: {platform.system() or 'unknown'} {platform.machine()}, Python {platform.python_version()}".replace("  ", " "))
+        rows: list[str] = []
+        if self.doctor is not None:
+            snap = self.doctor.snapshot()
+            if snap.get("error"):
+                environment.append(f"Setup check: could not run: {report.code_span(clean(snap['error'], limit=report.MAX_DETAIL))}")
+            elif snap.get("ran_at") is None:
+                environment.append("Setup check: not run yet")
+            else:
+                rows = report.doctor_rows(snap.get("rows") or [], clean)
+                if not rows:
+                    environment.append("Setup check: everything in place")
+        error_text = clean(error[:20_000], limit=report.MAX_ERROR).strip() if error else ""
+        first = next((line.strip() for line in error_text.splitlines() if line.strip()), "")
+        prefix = self.REPORT_PLACES[where]
+        title = f"{prefix}: {first}" if prefix and first else prefix or ""
+        url = report.build(ext.report["url"], who=self.name, title=title, error=error_text, environment=environment, rows=rows)
+        return {"ok": True, "url": url, "label": ext.report["label"]}
 
     def extension(self, ext_id: str) -> Extension | None:
         return next((e for e in self.extensions if e.id == ext_id), None)
@@ -1824,6 +1893,8 @@ class _HubHandler(_Handler):
                 return self._json(hub.doctor_result(refresh=True))
             if route == "doctor/set":
                 return self._json(hub.doctor_set(data.get("key"), data.get("value")))
+            if route == "report":
+                return self._json(hub.report(data.get("where"), data.get("error"), data.get("client"), secrets=(self.app.token,)))
             if route.startswith("engines/"):
                 return self._engines_post(route[len("engines/"):], data)
             return self._error(HTTPStatus.NOT_FOUND, "not found")
