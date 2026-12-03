@@ -126,6 +126,7 @@ class Adapter:
     # one (the key on stdin), and the word ``signed_in`` gives for it.
     key_method: Method | None = None
     key_how: str = "API key"
+    key_name: str = ""               # what that key is called (the provider's variable), to show
     failures: tuple[Failure, ...] = ()
 
     def explain(self, output: str) -> tuple[str, str] | None:
@@ -202,6 +203,7 @@ ADAPTERS: dict[str, Adapter] = {
             "api-key", "API key", ("login", "--with-api-key"),
             link=False, needs_code=True, code_label="API key",
         ),
+        key_name="OPENAI_API_KEY",
         failures=(
             Failure(
                 re.compile(r"workspace admin to enable device code auth", re.IGNORECASE),
@@ -608,7 +610,7 @@ class EngineLogins:
 
     def key_engines(self) -> list[dict[str, Any]]:
         """The installed engines that store an API key of their own, and
-        what is known now: ``{"id", "label", "set", "account", "checking"}``
+        what is known now: ``{"id", "label", "key_name", "set", "account", "checking"}``
         (``account``: signed in some other way, so a key is not in use)."""
         rows = []
         for adapter in self._adapters.values():
@@ -618,7 +620,7 @@ class EngineLogins:
             known = self._known(adapter, program)
             signed_in, how = known if known is not None else (False, "")
             rows.append({
-                "id": adapter.engine, "label": adapter.label, "checking": known is None,
+                "id": adapter.engine, "label": adapter.label, "checking": known is None, "key_name": adapter.key_name,
                 "set": signed_in and how == adapter.key_how, "account": signed_in and how != adapter.key_how,
             })
         return rows

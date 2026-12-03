@@ -434,7 +434,7 @@ def test_an_api_key_is_not_a_way_to_sign_in_it_is_given_in_the_keys_pane(env, ca
     assert _wait(lambda: not {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]["source"] and
                  {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]["editable"])
     row = {r["env"]: r for r in env.req("GET", "/hub/api/keys")[1]["keys"]}["@codex"]
-    assert row == {"env": "@codex", "label": "Codex", "shown": "kept by Codex", "uses": ["Codex"], "notes": [],
+    assert row == {"env": "@codex", "label": "Codex", "shown": "OPENAI_API_KEY", "where": "Codex stores this key in its own sign-in, not in hylo's .env.", "uses": ["Codex"], "notes": [],
                    "set": False, "source": None, "source_text": "", "editable": True, "stored": False, "checking": False}
     assert "@claude_agent" not in rows                                       # Claude Code reads ANTHROPIC_API_KEY: one row already
     status, out = env.req("POST", "/hub/api/keys/set", body={"env": "@codex", "value": f"  {API_KEY}\n"})

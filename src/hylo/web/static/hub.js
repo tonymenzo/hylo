@@ -1007,7 +1007,7 @@
       const el = h("div", { class: "engine" });
       el.dataset.env = k.env;
       const state = h("span", { class: `engine-state key-state ${k.set ? "ok" : "dim"}`, text: k.set ? `set · from ${k.source_text}` : "not set" });
-      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.shown || k.env }), state);
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.shown || k.env, title: k.where || "" }), state);
       const acts = h("span", { class: "key-acts" });
       if (k.editable) {
         const input = h("input", { class: "key-input", type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
