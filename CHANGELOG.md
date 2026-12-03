@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
-## [Unreleased]
+## [0.4.5] — 2026-12-03
 
 ### Added
 - "Report a problem", when an extension names where problems are reported (manifest `report: {"url", "label"}`, an `https` page on a public host that takes `title` and `body`). The hub's top bar has the link, and the line saying a session could not start has one that carries the error. `POST /hub/api/report {where, error, client}` answers with the address of a new issue: a template (what happened, what was expected, the steps), the error, and a collapsed environment (the extension's toolkits' versions, hylo's version, the browser, the hub's platform, the setup check's rows not in place), with paths, addresses, e-mail addresses, keys, tokens and the user's and machine's names taken out (`hylo.web.report.scrub`), and under 6,000 characters, the environment shortened first. Nothing is posted: the page opens the address in a new tab. `info` says only that an extension has one, and its label.
