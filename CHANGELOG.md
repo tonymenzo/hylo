@@ -9,6 +9,7 @@ this file as its notes.
 ## [Unreleased]
 
 ### Changed
+- Session form behind axes: the "Details" disclosure under the axes is gone. What it listed (the deepest level, the starting loadout and toolkits) is shown and set by the rows below it. Preset cards keep theirs.
 - Keys and accounts work the same for Claude Code and Codex: a key can be given for either whether or not it is signed in, an engine signed in to an account always runs on the account, and the key is the fallback. hylo holds the OpenAI key in its own `.env` (one `OPENAI_API_KEY` row, serving Codex and the API keys harness) and gives it to Codex for one command at a time as `CODEX_API_KEY`, only when Codex has no sign-in of its own; it is never written into Codex's sign-in. The row an engine kept for itself (`@codex` in `POST /hub/api/keys/set|unset`) and the hub's use of `codex login --with-api-key` are gone; a key stored that way before keeps working, reads "signed in · API key", and is removed by Sign out. Each key's row says what is in use ("set · in use", "set · not used while signed in"); rows carry `engine`, `shared`, `use`, `why` and `checking`.
 - A session that would run on an API key is started only once that is accepted: the hub's form asks in one dialog naming the engine and the key, and `POST /hub/api/sessions` answers 409 with `needs: "api_key_ok"` until the request carries `api_key_ok: true`. The Harness row says "API key" with the key's name beforehand; `GET /hub/api/models` rows carry `access` (`account`, `key`, `none`, `unknown`), `key` and `loading`.
 

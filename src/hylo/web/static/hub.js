@@ -438,8 +438,7 @@
       ["starts with", d.loadout ? `loadout ${d.loadout}` : null], ["starting toolkits", itemsText(d.toolkits, null)]];
     return h("dl", { class: "kv" }, rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
   }
-  /** A preset's facts, closed until asked for. Behind axes the file
-   *  name is left out: the axes are how that preset is named. */
+  /** A preset's facts, closed until asked for (the preset cards). */
   function disclosure(p, file = true) {
     return h("details", { class: "more" }, h("summary", { text: "Details" }), detailsList(p, file));
   }
@@ -478,10 +477,11 @@
         })),
         h("div", { class: "axis-desc", text: picked ? picked.description : "" }));
     });
-    let foot;
-    if (preset) foot = h("div", { class: "axis-foot" }, disclosure(preset, false));
-    else foot = h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
-    fill(box, controls, foot);
+    // Behind axes a preset has no "Details": the rows below (harness, model, tools, advanced)
+    // already say and set what it held. Only a combination that cannot be had says so here.
+    const foot = preset ? null
+      : h("div", { class: "axis-foot unavailable", role: "status", text: entry && entry.unavailable ? entry.unavailable : "This combination is not available." });
+    fill(box, controls, ...(foot ? [foot] : []));
   }
   async function loadPresets() {
     let data;
