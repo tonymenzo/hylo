@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Added
+- Setup tab: Choose… on a row that holds a path. A row's `edit` may name `"pick": "file"` or `"folder"`; the hub then opens the file dialog of the machine it runs on (`osascript` on macOS; `zenity` or `kdialog` on Linux with a display) and the page saves the path chosen. `POST /hub/api/doctor/choose {key}` answers `{path}` (null when the dialog was closed) and saves nothing; `GET /hub/api/doctor` carries `choose`. Not offered in a container, over SSH, without a display, or with `HYLO_FILE_DIALOG=off`.
+
+### Changed
+- Setup tab: Clear is always in its place on an editable row, unavailable while there is no value, where an empty space stood for it.
+
 ## [0.4.5] — 2026-12-03
 
 ### Added

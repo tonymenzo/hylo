@@ -726,7 +726,7 @@ def test_the_doctor_runs_in_the_background_and_routes_answer_at_once(tmp_path):
         t0 = time.monotonic()
         first = _req(web, "GET", "/hub/api/doctor")[1]
         assert time.monotonic() - t0 < 0.4, "the route waited for the doctor"
-        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None, "editable": False}
+        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None, "editable": False, "choose": False}
         done = _doctor(web)
         assert done["ok"] is True and done["running"] is False and [r["name"] for r in done["rows"]] == ["engine", "extras"]
         assert count.read_text() == "x"                                  # warm plus the requests: one run

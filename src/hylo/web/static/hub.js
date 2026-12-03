@@ -964,18 +964,34 @@
    *  repaint. */
   const Edits = {
     draft: new Map(), error: new Map(), saving: null,
-    cell(r, running) {
+    cell(r, running, canChoose) {
       const e = r.edit, busy = running || this.saving !== null;
       const input = h("input", { class: "edit-input", type: "text", spellcheck: "false", autocomplete: "off", autocapitalize: "off",
         maxlength: "4096", placeholder: e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
       input.dataset.key = e.key;
       const save = h("button", { type: "button", class: "small-btn", text: "Save", "aria-label": `Save ${r.name}` });
       const clear = h("button", { type: "button", class: "small-btn", text: "Clear", "aria-label": `Clear ${r.name}` });
-      if (!e.value) clear.classList.add("gone");                 // keeps its place, so nothing moves when a value appears
+      // "Choose…" opens the file dialog of the machine the hub runs on, where it has one.
+      const choose = canChoose && e.pick ? h("button", { type: "button", class: "small-btn", text: "Choose…", "aria-label": `Choose ${r.name}` }) : null;
       const error = this.error.get(e.key);
       const note = h("span", { class: `edit-note${error ? " bad" : ""}`, role: error ? "alert" : null,
         text: error || (running ? "checking…" : r.detail), title: error || r.detail || "" });
-      input.disabled = save.disabled = clear.disabled = busy;
+      input.disabled = save.disabled = busy;
+      clear.disabled = busy || !e.value;                         // always there, so the text after it starts in one place
+      if (choose) {
+        choose.disabled = busy;
+        choose.addEventListener("click", async () => {
+          choose.disabled = true;
+          try {
+            const out = await call("doctor/choose", { method: "POST", body: { key: e.key } });
+            if (out.path) return this.send(e.key, out.path);
+          } catch (err) {
+            this.error.set(e.key, String(err.message || err));
+            note.textContent = this.error.get(e.key); note.classList.add("bad");
+          }
+          choose.disabled = this.saving !== null;
+        });
+      }
       input.addEventListener("input", () => {
         if (input.value === e.value) this.draft.delete(e.key); else this.draft.set(e.key, input.value);
         if (this.error.delete(e.key)) { note.textContent = r.detail; note.title = r.detail || ""; note.classList.remove("bad"); note.removeAttribute("role"); }
@@ -986,7 +1002,7 @@
       });
       save.addEventListener("click", () => this.send(e.key, input.value));
       clear.addEventListener("click", () => this.send(e.key, ""));
-      return h("span", { class: "edit" }, input, save, clear, note);
+      return h("span", { class: "edit" }, input, choose, save, clear, note);
     },
     async send(key, value) {
       if (this.saving !== null) return;
@@ -1015,7 +1031,7 @@
     const item = (r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
       h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : r.required ? "✗" : "–", "aria-label": d.running ? "checking" : r.ok ? "ok" : r.required ? "missing" : "not set up" }),
       h("span", { text: r.name }),
-      r.edit ? Edits.cell(r, d.running) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
+      r.edit ? Edits.cell(r, d.running, d.choose) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
       h("span", { class: "req", text: r.required ? "required" : "" }));
     // Rows that name a group are shown under its heading, with how many of them are in place;
     // groups keep the order they first appear in, and rows without one come first, unheaded.
