@@ -8,6 +8,14 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- The sign-in step on the hub's setup page is one block in the engine's row: "Open sign-in page" with "Copy link", the code to enter set large with a Copy that says "Copied" in the button's own width (the clipboard API, then `execCommand("copy")`, then selecting the code and saying what to press), or a field for a code to bring back, a spinner with the minutes left, and Cancel. An attempt's row carries `expires_in` and `hints`.
+- A sign-in that fails for a reason an engine is known to give (`Adapter.failures`; Codex's device-code sign-in not being enabled for a workspace) shows that reason and one line of what to do. An extension's `signin_hints: {engine: line}` adds a line under a failed sign-in to that engine.
+- A spinner in the hub composer's foot while a session starts.
+
+### Changed
+- The sign-in pane offers account sign-ins only, and no menu when an engine has one. Codex's "API key" method is gone from it (asked for by name it is refused); the key Codex keeps is set and removed in the API keys pane, in a row of its own (`@codex` in `POST /hub/api/keys/set|unset`), and is refused while Codex is signed in to an account. Claude's Console sign-in is labelled "Anthropic Console account".
+
 ## [0.4.2] — 2026-12-02
 
 ### Added

@@ -380,7 +380,23 @@ no terminal and no browser of its own, such as in a container: the hub runs
 the engine's own login command (`claude auth login`, `codex login`), the page
 shows the link that command printed and, for a device-code sign-in, the code
 to type there, and a code the provider hands back is pasted into the page and
-passed to the command. Codex can also be given an API key this way. The tab
+passed to the command. The sign-in pane is for accounts only (Claude: a
+subscription or an Anthropic Console account; Codex: a ChatGPT account). The
+step under way is one block in the engine's row: the page to open, as a button
+with "Copy link" beside it; the code to enter there, set large, with a Copy
+that confirms in place (and falls back to the older copy command, then to
+selecting the code, where a webview refuses the clipboard); or a field for a
+code to bring back; and a spinner with the time left. A sign-in that fails for
+a reason the engine is known to give shows that reason and one line of what
+to do; any other failure is one plain sentence, and what the program printed
+is never passed on. An extension can add a line of its own under a failed
+sign-in (manifest `signin_hints: {"<engine>": "<one line>"}`).
+
+A key Codex keeps for itself (`codex login --with-api-key`) is given in the
+API keys pane, in a row "Codex · kept by Codex" like the others: Set hands
+the key to that command, Remove is Codex's own sign-out, and the sign-in row
+then reads "signed in · API key". While Codex is signed in to an account the
+row takes no key, since a key would replace that sign-in. The tab
 is shown when there is a doctor command or at least one engine program on
 `PATH`; an engine whose program is missing is listed without controls.
 
