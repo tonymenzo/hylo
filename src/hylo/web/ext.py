@@ -46,6 +46,8 @@ An extension is a directory holding ``manifest.json``:
                    "purpose": "the lab's search tool"}],
         "offer": ["ANTHROPIC_API_KEY", "LAB_SEARCH_KEY"]   only these, in
       },                                  this order; [] hides the pane
+      "session_titles": "first-request",  "model" (the default), or "off":
+                                          how a session gets its title
       "signin_hints": {                   a line under a failed sign-in
         "codex": "Or sign in on this computer and restart."
       },
@@ -152,6 +154,8 @@ class Extension:
     api_keys: dict[str, Any] | None = None
     # {engine id: one line shown under a sign-in to that engine that failed}
     signin_hints: dict[str, str] | None = None
+    # How sessions get their titles: "model", "first-request" or "off" (hylo.titles)
+    session_titles: str | None = None
     hook: Hook | None = None
 
     @property
@@ -305,7 +309,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "session_titles", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -424,6 +428,10 @@ def load_extension(directory: Path | str) -> Extension:
         ext.toolkits = list(kits)
     if data.get("harness") is not None:
         ext.harness = _harness(data["harness"], f"{where}: harness")
+    if data.get("session_titles") is not None:
+        if data["session_titles"] not in ("model", "first-request", "off"):
+            raise ExtensionError(f"{where}: session_titles must be \"model\", \"first-request\" or \"off\"")
+        ext.session_titles = data["session_titles"]
     if data.get("signin_hints") is not None:
         ext.signin_hints = _signin_hints(data["signin_hints"], f"{where}: signin_hints")
     if data.get("api_keys") is not None:

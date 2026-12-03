@@ -35,7 +35,8 @@ under a prefix on the hub's port:
   POST /hub/api/keys/set           {env, value}   into hylo's own .env
   POST /hub/api/keys/unset         {env}
   GET  /hub/api/sessions/removal?name=   what deleting it takes and leaves
-  POST /hub/api/sessions/rename    {name, to}     a stopped session
+  POST /hub/api/sessions/title     {name, title}  its display title; running or not
+  POST /hub/api/sessions/rename    {name, to}     a stopped session (its id)
   POST /hub/api/sessions/delete    {name}         a stopped session, to the trash
   POST /hub/api/records/rename     {id, to}
   POST /hub/api/records/delete     {id}           to the records' trash
@@ -98,7 +99,7 @@ from hylo.daemon import (
     pid_path_for,
     stop_daemon,
 )
-from hylo import housekeeping
+from hylo import housekeeping, titles
 from hylo.persistence import JOURNAL_FILENAME
 from hylo.web import files
 from hylo.web.curation import Curation, CurationError, LoadoutExists
@@ -229,6 +230,9 @@ class DaemonSessions:
     """Live sessions as ``hylo web <config> --detach`` daemons, found
     through their PID and URL files under ``~/.hylo/sessions``."""
 
+    # Added to a started session's environment (the hub's own, otherwise).
+    extra_env: dict[str, str] = {}
+
     def running(self) -> dict[str, Endpoint | None]:
         from hylo.web.launch import url_path_for
 
@@ -253,7 +257,7 @@ class DaemonSessions:
         try:
             done = subprocess.run(
                 cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                timeout=START_TIMEOUT_S,
+                timeout=START_TIMEOUT_S, env={**os.environ, **self.extra_env} if self.extra_env else None,
             )
         except subprocess.TimeoutExpired as exc:
             raise HubError(f"the session did not start within {START_TIMEOUT_S:.0f}s") from exc
@@ -726,6 +730,10 @@ class Hub:
         for ext in self.extensions:
             for engine, hint in (ext.signin_hints or {}).items():
                 self.logins.hints.setdefault(engine, []).append(hint)
+        # An extension's choice of how sessions are titled, unless the operator set the variable.
+        chosen = next((e.session_titles for e in self.extensions if e.session_titles), None)
+        if chosen and "HYLO_SESSION_TITLES" not in os.environ and isinstance(self.sessions, DaemonSessions):
+            self.sessions.extra_env = {**self.sessions.extra_env, "HYLO_SESSION_TITLES": chosen}
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None
@@ -964,6 +972,9 @@ class Hub:
         for row in ordered:
             # A session with no web server and no journal here has no page.
             row["url"] = f"/s/{row['name']}/" if row["live"] or row["stored"] else None
+            # Its display title (hylo.titles), apart from the name, which is its id.
+            title = titles.read(base / row["name"])
+            row["title"], row["title_source"] = (title["title"], title["source"]) if title else (None, None)
         return {"ok": True, "sessions": ordered[:MAX_LISTED], "truncated": len(ordered) > MAX_LISTED}
 
     def session_target(self, name: str) -> Endpoint | ReplayCache | None:
@@ -1146,6 +1157,23 @@ class Hub:
         plan = housekeeping.session_files(self.store_dir, name)
         running = name in self._running() or name in self.sessions.running()
         return {"ok": True, **plan, "running": running}
+
+    def set_title(self, name: Any, title: Any) -> dict[str, Any]:
+        """The user's own title for a session of this store, running or
+        not (empty: none). The id, and so the folder and the address,
+        are untouched."""
+        if not isinstance(name, str) or not SESSION_NAME.match(name):
+            raise HubError("bad session name")
+        sdir = self._session_dir(name)
+        if sdir is None or (self.store_dir / "sessions" / name).is_symlink():
+            raise HubError(f"no session named {name}")
+        if not isinstance(title, str) or len(title) > 400 or any(ch in title for ch in "\x00"):
+            raise HubError("a title is a short line of text")
+        try:
+            now = titles.write(sdir, title, "user")
+        except OSError as exc:
+            raise HubError("the title could not be saved") from exc
+        return {"ok": True, "name": name, "title": now["title"] if now else None, "title_source": now["source"] if now else None}
 
     def rename_session(self, name: Any, to: Any) -> dict[str, Any]:
         with self._start_lock:
@@ -1743,6 +1771,8 @@ class _HubHandler(_Handler):
                     return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "the key could not be changed")
             if route == "sessions/stop":
                 return self._json(hub.stop_session(data.get("name")))
+            if route == "sessions/title":
+                return self._json(hub.set_title(data.get("name"), data.get("title")))
             if route == "sessions/rename":
                 return self._json(hub.rename_session(data.get("name"), data.get("to")))
             if route == "sessions/delete":
