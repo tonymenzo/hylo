@@ -983,6 +983,9 @@
         ? `Saved to ${data.file}.`
         : "python-dotenv is not installed, so keys cannot be stored from this page.";
       fill($("#keys"), data.keys.map((k) => this.row(k)));
+      // An engine's own state still being read: ask again shortly.
+      clearTimeout(this.timer);
+      if (data.keys.some((k) => k.checking)) this.timer = setTimeout(() => this.load(), 700);
     },
     async send(action, env, value, focusSel) {
       this.busy = true;
@@ -990,7 +993,9 @@
       try {
         const out = await call(`keys/${action}`, { method: "POST", body: value == null ? { env } : { env, value } });
         this.paint(out);
-        toast(action === "set" ? `${env} is stored. ${out.effect}` : `${env} is removed.`);
+        const what = (out.keys.find((k) => k.env === env) || {}).label || env;
+        toast(action === "set" ? (env.startsWith("@") ? `${what} has the key.` : `${env} is stored. ${out.effect}`) : `${env.startsWith("@") ? `${what}'s key` : env} is removed.`);
+        if (env.startsWith("@") && S.info.engines) Engines.load();      // its sign-in row says so too
       } catch (e) {
         toast(String(e.message || e), true);
         try { this.paint(await call("keys")); } catch { /* the next visit */ }
@@ -1002,11 +1007,11 @@
       const el = h("div", { class: "engine" });
       el.dataset.env = k.env;
       const state = h("span", { class: `engine-state key-state ${k.set ? "ok" : "dim"}`, text: k.set ? `set · from ${k.source_text}` : "not set" });
-      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.env }), state);
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: k.label }), h("span", { class: "key-var", text: k.shown || k.env }), state);
       const acts = h("span", { class: "key-acts" });
       if (k.editable) {
         const input = h("input", { class: "key-input", type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
-          maxlength: "4096", placeholder: k.set ? "a new key, to replace it" : "paste the key", "aria-label": `${k.set ? "A new key" : "The key"} for ${k.label} (${k.env})` });
+          maxlength: "4096", placeholder: k.set ? "a new key, to replace it" : "paste the key", "aria-label": `${k.set ? "A new key" : "The key"} for ${k.label} (${k.shown || k.env})` });
         const save = h("button", { type: "button", class: "small-btn", text: k.set ? "Replace" : "Set" });
         const go = () => {
           const value = input.value;
@@ -1018,14 +1023,15 @@
         input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
         const remove = h("button", { type: "button", class: "small-btn stop", text: "Remove", "aria-label": `Remove the key for ${k.label} (${k.env})`,
           onclick: () => confirmDialog({
-            title: `Remove ${k.env}?`, action: "Remove",
-            lines: [`The key for ${k.label} is removed from hylo's own .env. Sessions started from now on run without it; the ones running keep it until they end.`],
+            title: k.shown ? `Remove ${k.label}'s key?` : `Remove ${k.env}?`, action: "Remove",
+            lines: [k.shown ? `${k.label} forgets the key it keeps (its own sign-out).`
+              : `The key for ${k.label} is removed from hylo's own .env. Sessions started from now on run without it; the ones running keep it until they end.`],
             onYes: () => this.send("unset", k.env, null, ".key-input"),
           }) });
         remove.disabled = !k.set;
         acts.append(input, save, remove);
       } else {
-        acts.append(h("span", { class: "key-fixed", text: k.set ? "set outside this page; change it there" : "cannot be stored from this page" }));
+        acts.append(h("span", { class: "key-fixed", text: k.shown ? ((k.notes || [])[0] || "checking…") : k.set ? "set outside this page; change it there" : "cannot be stored from this page" }));
       }
       head.append(acts);
       el.append(head);
@@ -1034,6 +1040,49 @@
       return el;
     },
   };
+
+  /** Put text on the clipboard: the clipboard API where the browser
+   *  allows it, else a hidden field and the old copy command (a webview
+   *  may refuse the first). False when neither worked. */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+    } catch { /* refused: the older way */ }
+    const ta = h("textarea", { class: "copy-source", readonly: true, "aria-hidden": "true", tabindex: "-1" });
+    ta.value = text;
+    document.body.append(ta);
+    const before = document.activeElement;
+    let done = false;
+    try { ta.focus({ preventScroll: true }); ta.select(); ta.setSelectionRange(0, text.length); done = document.execCommand("copy"); } catch { done = false; }
+    ta.remove();
+    before?.focus?.({ preventScroll: true });
+    return done;
+  }
+  /** A Copy button that says so in its own place: "Copied" for a moment,
+   *  in a width fixed by its longest word, and told to assistive
+   *  technology. When nothing could be copied, what is to be copied is
+   *  selected (``target``) so it can be copied by hand, and it says that. */
+  function copyButton(label, text, target, aria) {
+    const words = h("span", { class: "copy-words", text: label });
+    const said = h("span", { class: "sr-only", role: "status" });
+    const btn = h("button", { type: "button", class: "small-btn copy-btn", "aria-label": aria || label }, words,
+      h("span", { class: "copy-size", "aria-hidden": "true" }, h("span", { text: label }), h("span", { text: "Copied" }), h("span", { text: "Press Ctrl+C" })), said);
+    let timer = null;
+    btn.addEventListener("click", async () => {
+      const ok = await copyText(text);
+      if (!ok && target) {
+        const range = document.createRange(); range.selectNodeContents(target);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        target.focus?.({ preventScroll: true });
+      }
+      words.textContent = ok ? "Copied" : target ? "Press Ctrl+C" : "Not copied";
+      said.textContent = ok ? "Copied" : target ? "Could not copy. It is selected: press Control or Command C." : "Could not copy.";
+      btn.classList.toggle("done", ok);
+      clearTimeout(timer);
+      timer = setTimeout(() => { words.textContent = label; btn.classList.remove("done"); said.textContent = ""; }, ok ? 1600 : 4000);
+    });
+    return btn;
+  }
 
   const Engines = {
     rows: [], timer: null, busy: new Set(), sure: new Set(), method: {},
@@ -1044,18 +1093,29 @@
       this.paint(data.engines);
     },
     paint(rows) {
+      // An engine's own key row (in the API keys pane) follows what its sign-in comes to.
+      const how = JSON.stringify(rows.map((r) => [r.id, r.signed_in, r.how]));
+      if (this.how && this.how !== how && S.info.keys) Keys.load();
+      this.how = how;
       this.rows = rows;
       const box = $("#engines");
       for (const stale of box.querySelectorAll(":scope > :not(.engine)")) stale.remove();
       for (const row of rows) {
         // A row is rebuilt only when what it shows changes, so a
         // refresh never disturbs a field being typed in.
-        const key = JSON.stringify([row, this.busy.has(row.id), this.sure.has(row.id)]);
+        // (The time left is shown in minutes: a second gone by is not a change.)
+        const shown = row.attempt ? { ...row, attempt: { ...row.attempt, expires_in: row.attempt.expires_in == null ? null : Math.ceil(row.attempt.expires_in / 60) } } : row;
+        const key = JSON.stringify([shown, this.busy.has(row.id), this.sure.has(row.id)]);
         let el = box.querySelector(`.engine[data-engine="${row.id}"]`);
         if (el && el.dataset.shape === key) continue;
         const fresh = this.row(row);
         fresh.dataset.shape = key;
+        // A code being typed, and the focus, are carried into the row's new drawing.
+        const typed = el?.querySelector(".engine-code"), field = fresh.querySelector(".engine-code");
+        const focused = el && el.contains(document.activeElement) ? (document.activeElement.className || "").split(" ")[0] : null;
+        if (typed && field) field.value = typed.value;
         if (el) el.replaceWith(fresh); else box.append(fresh);
+        if (focused) fresh.querySelector(`.${CSS.escape(focused)}`)?.focus({ preventScroll: true });
       }
       clearTimeout(this.timer);
       // Keep asking while a sign-in is under way, or a state is still being checked.
@@ -1114,38 +1174,57 @@
       }
       el.append(head);
       if (live) el.append(this.steps(r, a, busy));
-      else if (a && a.error) el.append(h("div", { class: "engine-note bad", role: "alert", text: a.error }));
+      else if (a && a.error) {
+        // What the engine said, then what can be done about it.
+        el.append(h("div", { class: "engine-note bad", role: "alert", text: a.error }));
+        for (const hint of a.hints || []) el.append(h("div", { class: "engine-note hint", text: hint }));
+      }
       else if (a && a.state === "signed_in" && !r.signed_in) el.append(h("div", { class: "engine-note bad", role: "alert", text: "The sign-in command finished, but the engine does not report being signed in." }));
       return el;
     },
+    /** The step a sign-in is at, as one block in the engine's row: the
+     *  page to open (and its link to copy), the code to enter there set
+     *  large with its own Copy, or the field for a code to bring back;
+     *  one line saying what to do; a spinner while the engine waits; and
+     *  Cancel. Every control is one height. */
     steps(r, a, busy) {
-      const steps = [];
-      if (a.url) {
-        let host = "";
-        try { host = new URL(a.url).host; } catch { /* shown without it */ }
-        steps.push(h("li", null, h("a", { class: "open", href: a.url, target: "_blank", rel: "noopener noreferrer", text: "Open the sign-in page" }),
-          host ? h("span", { class: "dim", text: `  ${host}, in a new tab` }) : null));
+      const box = h("div", { class: "signin" });
+      const wait = (text) => h("span", { class: "signin-wait", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), text);
+      if (a.state === "starting") {
+        box.append(h("div", { class: "signin-row" }, wait("Starting…")));
+      } else {
+        const todo = a.user_code ? "Open the page, enter this code, then return here."
+          : a.needs_code ? "Open the page, sign in, then paste the code it gives you."
+          : a.state === "verifying" ? "" : "Open the page and sign in.";
+        if (todo) box.append(h("p", { class: "signin-todo", text: todo }));
+        if (a.url) {
+          box.append(h("div", { class: "signin-row" },
+            h("a", { class: "open signin-open", href: a.url, target: "_blank", rel: "noopener noreferrer", text: "Open sign-in page" }),
+            copyButton("Copy link", a.url, null, `Copy the sign-in link for ${r.label}`)));
+        }
+        if (a.user_code) {
+          const code = h("code", { class: "signin-code", text: a.user_code, tabindex: "0", "aria-label": `Code: ${a.user_code.split("").join(" ")}` });
+          box.append(h("div", { class: "signin-row" }, code, copyButton("Copy", a.user_code, code, "Copy the code")));
+        }
+        if (a.needs_code) {
+          const id = `code-${r.id}`;
+          const input = h("input", { id, type: "password", class: "engine-code", autocomplete: "off", spellcheck: "false", autocapitalize: "off", maxlength: 4096,
+            placeholder: a.code_label.toLowerCase(), "aria-label": `${a.code_label} from the sign-in page` });
+          const send = () => {
+            const code = input.value.trim();
+            input.value = "";                       // not kept on the page
+            if (code) this.act(r.id, "code", { code });
+          };
+          input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+          box.append(h("div", { class: "signin-row" }, input,
+            h("button", { type: "button", class: "small-btn", disabled: busy, text: "Submit", onclick: send })));
+        }
       }
-      if (a.user_code) {
-        steps.push(h("li", null, "Enter this code there: ", h("code", { class: "user-code", text: a.user_code })));
-        steps.push(h("li", { class: "dim", text: "This page updates when the sign-in completes." }));
-      }
-      if (a.needs_code) {
-        const id = `code-${r.id}`;
-        const input = h("input", { id, type: "password", class: "engine-code", autocomplete: "off", spellcheck: "false", autocapitalize: "off", maxlength: 4096 });
-        const send = () => {
-          const code = input.value.trim();
-          input.value = "";                       // not kept on the page
-          if (code) this.act(r.id, "code", { code });
-        };
-        input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
-        steps.push(h("li", null, h("label", { for: id, text: a.url ? `Paste the ${a.code_label.toLowerCase()} it gives you: ` : `${a.code_label}: ` }), input,
-          h("button", { type: "button", class: "small-btn", disabled: busy, text: "Submit", onclick: send })));
-      }
-      if (a.state === "verifying") steps.push(h("li", { class: "dim", role: "status", text: "Checking…" }));
-      if (a.state === "starting") steps.push(h("li", { class: "dim", role: "status", text: "Starting…" }));
-      return h("div", { class: "engine-steps" }, h("ol", null, steps),
-        h("button", { type: "button", class: "small-btn", text: "Cancel", onclick: () => this.act(r.id, "cancel") }));
+      const mins = a.expires_in != null ? Math.max(1, Math.ceil(a.expires_in / 60)) : null;
+      box.append(h("div", { class: "signin-row signin-foot" },
+        a.state === "starting" ? h("span") : wait(a.state === "verifying" ? "Checking…" : `Waiting${mins ? ` · ${mins} min left` : "…"}`),
+        h("button", { type: "button", class: "small-btn", text: "Cancel", onclick: () => this.act(r.id, "cancel") })));
+      return box;
     },
   };
 
