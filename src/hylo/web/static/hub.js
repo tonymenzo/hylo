@@ -156,10 +156,12 @@
   /** Edit a name where it stands: an input laid over the cell (the
    *  cell keeps its size), Enter to save, Escape or leaving to give up.
    *  save(name) rejects with what to tell the user, shown under the input. */
-  function renameInline(cell, current, what, save, after) {
+  function renameInline(cell, current, what, save, after, free = null) {
     if (cell.querySelector(".rename-input")) return;
     const input = h("input", { class: "rename-input", type: "text", value: current, spellcheck: "false", autocomplete: "off",
-      maxlength: "64", "aria-label": `New name for ${what}`, title: `Enter saves, Escape cancels. ${NAME_RULE}.` });
+      maxlength: free ? "80" : "64", "aria-label": free ? `Title of ${what}` : `New name for ${what}`, placeholder: free ? "title" : null,
+      title: free ? "Enter saves, Escape cancels. Empty: no title." : `Enter saves, Escape cancels. ${NAME_RULE}.` });
+    if (free) input.classList.add("free");
     const note = h("div", { class: "rename-note", role: "alert", hidden: true });
     cell.classList.add("renaming");
     cell.append(input);
@@ -186,7 +188,7 @@
       e.preventDefault();
       const name = input.value.trim();
       if (name === current) { finish(true); return; }
-      if (!NAME_RE.test(name)) { say(`A name is ${NAME_RULE}.`); return; }
+      if (!free && !NAME_RE.test(name)) { say(`A name is ${NAME_RULE}.`); return; }
       saving = true; input.readOnly = true;
       try { await save(name); finish(true); }
       catch (err) { saving = false; input.readOnly = false; say(String(err.message || err)); input.focus(); }
@@ -342,19 +344,26 @@
     const facts = [state === "stopped" ? "finished" : state, s.agents != null ? plural(s.agents, "agent") : null,
       s.toolkits && s.toolkits.length ? `toolkits: ${s.toolkits.join(", ")}` : null,
       s.started ? `started ${new Date(s.started * 1000).toLocaleString()}` : null].filter(Boolean).join(" · ");
+    // The title is the entry's main line when there is one, with the id small beneath it,
+    // beside the time and the cost; without a title the id is the main line, as before.
     const lines = [
-      h("span", { class: "sess-line" }, h("span", { class: `sess-dot ${state}`, "aria-hidden": "true" }), h("span", { class: "sess-name", text: s.name }),
+      h("span", { class: "sess-line" }, h("span", { class: `sess-dot ${state}`, "aria-hidden": "true" }), h("span", { class: `sess-name${s.title ? " titled" : ""}`, text: s.title || s.name }),
         h("span", { class: "sr-only", text: `, ${state}` })),
-      h("span", { class: "sess-meta", text: `${when(s.started)} · ${money(s.cost)}${s.url ? "" : " · no web view"}` })];
-    const link = s.url ? h("a", { class: "sess-link", href: s.url, title: `${s.name} · ${facts}` }, lines) : h("div", { class: "sess-link", title: `${s.name} · ${facts}` }, lines);
+      h("span", { class: "sess-meta" }, s.title ? h("span", { class: "sess-id", text: s.name }) : null,
+        `${s.title ? " · " : ""}${when(s.started)} · ${money(s.cost)}${s.url ? "" : " · no web view"}`)];
+    const tip = `${s.title ? `${s.title} · ` : ""}${s.name} · ${facts}`;
+    const link = s.url ? h("a", { class: "sess-link", href: s.url, title: tip }, lines) : h("div", { class: "sess-link", title: tip }, lines);
     const el = h("div", { class: "sess", role: "listitem" }, link);
-    // A running session's folder and address are in use: it is stopped first.
-    const off = running ? "A running session is stopped before it is renamed or deleted." : !s.stored ? "This session has no record in the store." : null;
-    const more = moreButton(`session ${s.name}`, `more:${s.name}`, () => [
+    // A running session's folder and address are in use: it is stopped before its id is changed.
+    const off = running ? "A running session is stopped before its id is changed or it is deleted." : !s.stored ? "This session has no record in the store." : null;
+    const again = async (refocus) => { const key = more.dataset.key; await refreshSessions(); if (refocus) focusKey($("#sessions"), key); };
+    const more = moreButton(`session ${s.title || s.name}`, `more:${s.name}`, () => [
+      { text: "Edit title", off: s.stored || running ? null : "This session has no record in the store.",
+        run: () => renameInline(el, s.title || "", `session ${s.name}`,
+          (title) => call("sessions/title", { method: "POST", body: { name: s.name, title } }), again, true) },
       running ? { text: "Stop…", run: () => stopSession(s.name) } : null,
-      { text: "Rename", off, run: () => renameInline(el, s.name, `session ${s.name}`,
-          (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }),
-          async (refocus) => { const key = more.dataset.key; await refreshSessions(); if (refocus) focusKey($("#sessions"), key); }) },
+      { text: "Rename id…", off, run: () => renameInline(el, s.name, `session ${s.name}`,
+          (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }), again) },
       { text: "Delete…", off, danger: true, run: () => deleteSession(s.name) },
     ].filter(Boolean));
     el.append(more);
@@ -377,7 +386,7 @@
     const top = box.scrollTop;
     const have = new Map([...list.children].map((el) => [el.dataset.name, el]));
     for (const [i, s] of data.sessions.entries()) {
-      const shape = JSON.stringify([s.name, s.state, s.working > 0, s.url, s.started, s.cost, s.agents, s.toolkits, s.stored]);
+      const shape = JSON.stringify([s.name, s.title, s.state, s.working > 0, s.url, s.started, s.cost, s.agents, s.toolkits, s.stored]);
       let el = have.get(s.name);
       have.delete(s.name);
       if (!el || el.dataset.shape !== shape) {

@@ -452,3 +452,10 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .copy-source { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 /* While a session starts: the same wheel before the composer's words. */
 #composer.busy .send-status::before { content: ""; display: inline-block; vertical-align: -2px; margin-right: calc(7 * var(--u)); box-sizing: border-box; width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: 50%; border: 1.5px solid var(--faint); border-top-color: var(--green); animation: spin .8s linear infinite; }
+
+/* ---------- a session's title ---------- */
+/* The title is the entry's main line and the id is small beneath it; an entry
+   with no title keeps the id as its main line, in the monospace face. */
+.sess-name.titled { font-family: var(--ui); }
+.sess-id { font-family: var(--mono); }
+.rename-input.free { font-family: var(--ui); }
