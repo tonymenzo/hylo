@@ -174,6 +174,9 @@ def cli(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-stray")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-stray")
     monkeypatch.delenv("HYLO_SESSION_TITLES", raising=False)
+    (tmp_path / "codex-home").mkdir()                            # a Codex that is signed in
+    (tmp_path / "codex-home" / "auth.json").write_text("{}")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     import hylo.engines.claude_agent as ca
     monkeypatch.setattr(ca, "_detect_subscription", lambda: True)
 
@@ -426,3 +429,8 @@ def test_the_pages_show_a_title_as_text_and_edit_it_in_place():
     title = app.split("const Title = {", 1)[1].split("// ---------- trace", 1)[0]
     assert 'text: this.title || id' in title and "innerHTML" not in title and 'BASE.startsWith("/s/")' in title
     assert 'e.key === "Escape"' in title and 'e.key !== "Enter"' in title
+
+
+def test_codex_is_not_asked_when_it_is_not_signed_in(cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "no-login"))
+    assert titles.codex_title(REQUEST) is None and cli.calls() == []

@@ -304,6 +304,10 @@ def codex_title(request: str, *, timeout_s: float = MODEL_TIMEOUT_S, program: st
     program = program or shutil.which("codex")
     if program is None:
         return None
+    # Not signed in: Codex would try for a quarter of a minute before giving up.
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    if not (home / "auth.json").is_file():
+        return None
     env = dict(os.environ)
     env.pop("OPENAI_API_KEY", None)            # as the engine does
     with tempfile.TemporaryDirectory(prefix="hylo-title-") as tmp:
