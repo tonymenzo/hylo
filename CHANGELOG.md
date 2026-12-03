@@ -6,15 +6,14 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
-## [Unreleased]
+## [0.4.6] — 2026-12-03
 
 ### Added
-- Setup tab: Choose… on a row that holds a path. A row's `edit` may name `"pick": "file"` or `"folder"`; the hub then opens the file dialog of the machine it runs on (`osascript` on macOS; `zenity` or `kdialog` on Linux with a display) and the page saves the path chosen. `POST /hub/api/doctor/choose {key}` answers `{path}` (null when the dialog was closed) and saves nothing; `GET /hub/api/doctor` carries `choose`. Not offered in a container, over SSH, without a display, or with `HYLO_FILE_DIALOG=off`.
-
+- Setup tab: Choose… on a row that holds a path. A row's `edit` may name `"pick": "file"` or `"folder"`; the hub then opens the file dialog of the machine it runs on (an AppKit panel on macOS, in front of the window that asked; `zenity` or `kdialog` on Linux with a display) and the page saves the path chosen. `POST /hub/api/doctor/choose {key}` answers `{path}` (null when the dialog was closed) and saves nothing; `GET /hub/api/doctor` carries `choose`. Not offered in a container, over SSH, without a display, or with `HYLO_FILE_DIALOG=off`.
 - Setup tab: a row's `edit` may carry `"hint"`, shown in the empty field in place of the kind.
 
 ### Changed
-- Top bar: "Report a problem" is in the text's colour and stands clear of the version; while a session is working the dot sends out a ring, where it faded in and out.
+- Top bar: "Report a problem" is in the text's colour and stands clear of the version; while a session is working the dot sends out a ring, where it faded in and out, and takes a theme's `--ok` colour where it took the accent.
 - Setup tab: an editable row has no Save or Clear. Enter, or leaving the field, saves what was typed, and an emptied field clears the value. The text after the field wraps where it was cut off at the pane's edge.
 
 ## [0.4.5] — 2026-12-03
