@@ -72,6 +72,45 @@
     setTimeout(() => el.remove(), 7000);
   }
 
+  // ---------- reporting a problem ----------
+  /** When an extension names where problems are reported (its manifest's
+   *  ``report``): "Report a problem" links that open a new issue there,
+   *  filled in, in a new tab. The hub builds the address (POST
+   *  /hub/api/report; hylo/web/report.py), with paths, keys and session
+   *  content taken out. One link stays in the top bar and carries no
+   *  error; one appears beside a session that could not start and
+   *  carries what went wrong. Nothing is sent from here: the user reads
+   *  the issue on the tracker's page and submits it there. */
+  const Report = {
+    label: null, ranAt: undefined,
+    TIP: "Opens a new issue, filled in, in your browser. Nothing is sent until you submit it there.",
+    /** The browser and the system, as plain names (no version of the system). */
+    client() {
+      const ua = navigator.userAgent || "";
+      const os = /Windows/.test(ua) ? "Windows" : /iPhone|iPad/.test(ua) ? "iOS" : /Macintosh|Mac OS X/.test(ua) ? "macOS"
+        : /Android/.test(ua) ? "Android" : /CrOS/.test(ua) ? "ChromeOS" : /Linux|X11/.test(ua) ? "Linux" : null;
+      const pick = (re, name) => { const m = ua.match(re); return m ? `${name} ${m[1]}` : null; };
+      const browser = pick(/Edg\/(\d+)/, "Edge") || pick(/Firefox\/(\d+)/, "Firefox") || pick(/Chrome\/(\d+)/, "Chrome")
+        || pick(/Version\/(\d+)[\d.]* Safari/, "Safari") || (/AppleWebKit/.test(ua) ? "WebKit" : null);
+      return { os, browser };
+    },
+    async url(where, error = null) {
+      return (await call("report", { method: "POST", body: { where, error, client: this.client() } })).url;
+    },
+    /** The top bar's link, with what the hub knows now (the setup check's rows among it). */
+    async refresh() {
+      if (!this.label) return;
+      try { const a = $("#report"); a.href = await this.url("hub"); a.hidden = false; } catch { /* it stays as it was */ }
+    },
+    boot() {
+      const ext = (S.info.extensions || []).find((e) => e.report);
+      if (!ext) return;
+      this.label = ext.report.label;
+      for (const a of [$("#report"), $("#start-report")]) { a.textContent = this.label; a.title = this.TIP; }
+      this.refresh();
+    },
+  };
+
   // ---------- formatting ----------
   function when(ts) {
     if (!ts) return "—";
@@ -803,10 +842,14 @@
       $("#task").readOnly = this.starting;
       $("#composer").classList.toggle("busy", this.starting);
     },
-    say(text, bad = false) {
+    /** ``report``: the address of a new issue about this line, shown as a link after it. */
+    say(text, bad = false, report = null) {
       const el = $("#start-status");
       el.textContent = text; el.title = text;
       el.classList.toggle("bad", bad);
+      const link = $("#start-report");
+      if (report) { link.href = report; link.hidden = false; }
+      else if (!link.hidden) { link.hidden = true; link.removeAttribute("href"); }
     },
     grow() { const t = $("#task"); t.style.height = "auto"; t.style.height = Math.min(200, t.scrollHeight) + "px"; },
     /** ``accepted``: the user has agreed that the session runs on an API
@@ -836,8 +879,12 @@
         this.say("opening the session…");
         location.assign(out.url);           // the box stays as it is until the page is left
       } catch (e) {
+        const why = String(e.message || e);
+        // The line and its link appear together: the address is asked for first.
+        let report = null;
+        if (Report.label) { try { report = await Report.url("session-start", why); } catch { /* the line alone */ } }
         this.starting = false;
-        this.paint(); this.say(`Could not start: ${e.message || e}`, true);
+        this.paint(); this.say(`Could not start: ${why}`, true, report);
         $("#task").focus();
       }
     },
@@ -993,6 +1040,8 @@
     $("#doctor-run").disabled = !!d.running;
     clearTimeout(doctorTimer);
     if (d.running || d.ok == null) doctorTimer = setTimeout(() => loadDoctor(), 700);
+    // A finished check changes what a report says about the setup.
+    else if (d.ran_at !== Report.ranAt) { Report.ranAt = d.ran_at; Report.refresh(); }
   }
   async function loadDoctor(again = false) {
     try { paintDoctor(await call("doctor", again ? { method: "POST", body: {} } : {})); }
@@ -1336,6 +1385,7 @@
     window.HyloExt.brand(S.info);
     document.title = S.info.name;
     $("#hub-version").textContent = `hylo ${S.info.version}`;
+    Report.boot();
     $("#new-wrap").hidden = !S.info.presets;
     $("#view-sessions").classList.toggle("no-form", !S.info.presets);
     if (S.info.presets) loadPresets();

@@ -495,6 +495,20 @@ one control per choice and no file names) and put a toolkit's bundles under
 headings in the picker with `bundle_groups`, and say which engines the Harness
 row offers and which it starts on with `harness` (`offer`, and `default`: an
 engine, or `"signed-in"` for the first offered one the user is signed in to).
+With `report` (`{"url": "https://<host>/<path>/issues/new", "label": "Report a
+problem"}`) the hub shows "Report a problem" links: one in the top bar, and
+one after the line that says a session could not start, which carries that
+error. A link opens, in a new tab, the tracker's own page for a new issue with
+a `title` and a `body` filled in: a template for what happened, what was
+expected and the steps, the error if any, and a collapsed "Environment" (the
+extension's name and its toolkits' versions, hylo's version, the browser, the
+hub's platform, the setup check's rows not in place). The hub builds it
+(`hylo/web/report.py`, `POST /hub/api/report`) with file paths, addresses,
+e-mail addresses, keys, tokens and the user's and machine's names taken out,
+never with a session's request, messages or files, and under 6,000
+characters. Nothing is sent from the hub: the user reads the issue there and
+submits it under their own account. The address must be `https` on a public
+host with no credentials, port, query or fragment.
 Extensions work inside the page's Content-Security-Policy:
 same-origin scripts only. The hook runs with the hub's privileges, which is
 why an extension is only ever named on the command line.
