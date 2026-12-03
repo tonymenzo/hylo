@@ -313,7 +313,7 @@ class ModelHub:
         if self._claude if self._claude is not None else _claude_available():
             out.extend(_claude_entries(probe))
         if self._codex if self._codex is not None else shutil.which("codex") is not None:
-            out.extend(_codex_entries())
+            out.extend(_codex_entries(probe))
         seen: set[str] = set()
         unique = []
         for e in out:
@@ -448,7 +448,7 @@ def _codex_ask_models() -> dict | None:
     return None
 
 
-def _codex_entries() -> list[ModelEntry]:
+def _codex_entries(probe: bool = False) -> list[ModelEntry]:
     from hylo.engines.codex import codex_default_model
 
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -457,7 +457,7 @@ def _codex_entries() -> list[ModelEntry]:
     except (OSError, ValueError):
         # Codex writes that file the first time it runs, so a new installation
         # has none and every Codex model would be unknown: ask the CLI.
-        data = _codex_ask_models()
+        data = _codex_ask_models() if probe else None
         if data is None:
             return []
     default = codex_default_model()

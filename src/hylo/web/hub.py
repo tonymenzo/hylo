@@ -1026,7 +1026,7 @@ class Hub:
             return
         if not row.get("installed") or row.get("signed_in"):
             return
-        if engine == "claude" and (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
+        if engine.startswith("claude") and (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
             return
         raise HubError(f"{row.get('label') or engine} is not signed in. Sign in on the setup tab, then start the session.")
 

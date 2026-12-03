@@ -19,7 +19,8 @@ def test_models_come_from_the_cli_when_there_is_no_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", _cli(tmp_path, f"[ \"$1 $2\" = \"debug models\" ] && echo '{table}'") + os.pathsep + os.environ["PATH"])
     monkeypatch.setattr(models, "_CODEX_ASKED_AT", 0.0)
-    assert [e.id for e in models._codex_entries()] == ["codex/gx-main"]
+    assert models._codex_entries() == []                    # a listing waits on nothing
+    assert [e.id for e in models._codex_entries(probe=True)] == ["codex/gx-main"]
 
 
 def test_a_cli_that_cannot_say_is_not_asked_again_at_once(tmp_path, monkeypatch):
@@ -27,5 +28,5 @@ def test_a_cli_that_cannot_say_is_not_asked_again_at_once(tmp_path, monkeypatch)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", _cli(tmp_path, f"echo x >> {count}; exit 1") + os.pathsep + os.environ["PATH"])
     monkeypatch.setattr(models, "_CODEX_ASKED_AT", 0.0)
-    assert models._codex_entries() == [] and models._codex_entries() == []
+    assert models._codex_entries(probe=True) == [] and models._codex_entries(probe=True) == []
     assert count.read_text().count("x") == 1

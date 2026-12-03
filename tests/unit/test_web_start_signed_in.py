@@ -22,7 +22,7 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     rows = {
-        "claude": {"installed": True, "signed_in": False},
+        "claude_agent": {"installed": True, "signed_in": False},
         "codex": {"installed": True, "signed_in": True},
         "absent": {"installed": False, "signed_in": False},
     }
@@ -32,8 +32,8 @@ def hub(tmp_path, monkeypatch):
 
 
 def test_an_engine_not_signed_in_is_refused_with_what_to_do(hub):
-    with pytest.raises(HubError, match="Claude is not signed in. Sign in on the setup tab"):
-        hub._require_signed_in("claude")
+    with pytest.raises(HubError, match="Claude_Agent is not signed in. Sign in on the setup tab"):
+        hub._require_signed_in("claude_agent")
 
 
 def test_signed_in_unknown_and_uninstalled_engines_pass(hub):
@@ -43,4 +43,4 @@ def test_signed_in_unknown_and_uninstalled_engines_pass(hub):
 
 def test_claude_with_a_key_passes(hub, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    hub._require_signed_in("claude")
+    hub._require_signed_in("claude_agent")
