@@ -198,7 +198,9 @@ code, .mono { font-family: var(--mono); }
    reduced motion a working dot has a ring instead of a pulse. */
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; position: relative; }
 .conn.ok { background: var(--green); }
-.conn.ok.working { animation: pulse 2s ease-in-out infinite; }
+/* Working: a ring leaves the dot, again and again; connected and idle it is still. */
+.conn.ok.working { animation: conn-ring 1.6s ease-out infinite; }
+@keyframes conn-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 65%, transparent); } 80%, 100% { box-shadow: 0 0 0 7px transparent; } }
 .conn.bad { background: var(--red); }
 /* Text for assistive technology only. Its parent is positioned, so it never widens the page. */
 .sr-only { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

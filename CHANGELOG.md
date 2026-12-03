@@ -14,6 +14,7 @@ this file as its notes.
 - Setup tab: a row's `edit` may carry `"hint"`, shown in the empty field in place of the kind.
 
 ### Changed
+- Top bar: "Report a problem" is in the text's colour and stands clear of the version; while a session is working the dot sends out a ring, where it faded in and out.
 - Setup tab: an editable row has no Save or Clear. Enter, or leaving the field, saves what was typed, and an emptied field clears the value. The text after the field wraps where it was cut off at the pane's edge.
 
 ## [0.4.5] — 2026-12-03

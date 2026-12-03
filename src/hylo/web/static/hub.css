@@ -471,7 +471,8 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .report-link:hover { color: var(--fg); text-decoration-color: currentColor; }
 .report-link:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; border-radius: 2px; }
 .report-link[hidden] { display: none; }
-#topbar > #report { font-family: var(--ui); }
+/* In the bar it is a thing to press, so it is in the text's own colour and stands clear of the version beside it. */
+#topbar > #report { font-family: var(--ui); color: var(--fg); margin-inline: calc(6 * var(--u)) calc(10 * var(--u)); }
 /* The composer's line: what happened, then its link, then the hint at the right. The link takes room the line
    does not use, so nothing after it moves when it appears. */
 #composer .start-say { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: calc(10 * var(--u)); }
