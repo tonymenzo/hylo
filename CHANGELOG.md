@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-02
+
 ### Added
 - The sign-in step on the hub's setup page is one block in the engine's row: "Open sign-in page" with "Copy link", the code to enter set large with a Copy that says "Copied" in the button's own width (the clipboard API, then `execCommand("copy")`, then selecting the code and saying what to press), or a field for a code to bring back, a spinner with the minutes left, and Cancel. An attempt's row carries `expires_in` and `hints`.
 - A sign-in that fails for a reason an engine is known to give (`Adapter.failures`; Codex's device-code sign-in not being enabled for a workspace) shows that reason and one line of what to do. An extension's `signin_hints: {engine: line}` adds a line under a failed sign-in to that engine.
