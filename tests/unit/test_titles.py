@@ -178,7 +178,7 @@ def cli(tmp_path, monkeypatch):
     (tmp_path / "codex-home" / "auth.json").write_text("{}")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     import hylo.engines.claude_agent as ca
-    monkeypatch.setattr(ca, "_detect_subscription", lambda: True)
+    monkeypatch.setattr(ca, "_detect_account", lambda: True)
 
     class Cli:
         state = tmp_path / "state"

@@ -157,8 +157,9 @@ class CodexEngine:
             prompt = f"{system}\n\n---\n\n{prompt}"
         cmd = self._command(prompt)
         env = dict(os.environ)
-        env.pop("OPENAI_API_KEY", None)
-        env["CODEX_HOME"] = str(self._prepare_home())
+        home = self._prepare_home()
+        self._on_key = _key_for_codex(env, signed_in=(home / "auth.json").exists())
+        env["CODEX_HOME"] = str(home)
         env[_TOKEN_ENV] = self._record.token
 
         self._emit({"kind": "thinking_start"})
@@ -283,7 +284,7 @@ class CodexEngine:
                 "token_usage": t}
 
     def uses_subscription(self) -> bool:
-        return True
+        return not getattr(self, "_on_key", False)
 
     def model_name(self) -> str | None:
         return self.model_info()[0]
@@ -473,6 +474,24 @@ class CodexEngine:
             self._emit_fn(event)
         except Exception:
             pass
+
+
+def _key_for_codex(env: dict[str, str], *, signed_in: bool) -> bool:
+    """Settle, in a ``codex exec`` environment, which credential Codex
+    runs on; True when that is an API key. Codex's own sign-in (its
+    ``auth.json``: an account, or a key it stores itself) always comes
+    first, and every key is then withheld. Without one, the provider key
+    hylo holds (``OPENAI_API_KEY``) is given to this one command as
+    ``CODEX_API_KEY``, the variable ``codex exec`` reads; it is never
+    written into a Codex home. ``OPENAI_API_KEY`` itself is not passed
+    on: ``codex exec`` does not read it."""
+    held = env.pop("OPENAI_API_KEY", None)
+    if signed_in:
+        env.pop("CODEX_API_KEY", None)
+        return False
+    if held and not env.get("CODEX_API_KEY"):
+        env["CODEX_API_KEY"] = held
+    return bool(env.get("CODEX_API_KEY"))
 
 
 def codex_default_model(home: Path | None = None) -> str | None:

@@ -966,3 +966,50 @@ def test_a_cli_that_cannot_be_started_is_said_in_plain_words(tmp_path, monkeypat
     assert [s["text"] for s in shown] == [str(exc.value), "authentication_failed: Not logged in · Please run /login", "KeyError: 'boom'"]
     engine.shutdown()
     rt.shutdown()
+
+
+def test_the_account_is_asked_of_the_cli_without_the_key(monkeypatch):
+    """With ANTHROPIC_API_KEY in its environment the CLI's status names
+    the key and hides a signed-in account, and the CLI would run on the
+    key. The status is asked without it, so an account is seen and the
+    key is set aside for the session."""
+    pytest.importorskip("claude_agent_sdk")
+    import json as _json
+    import subprocess
+
+    from hylo.engines import claude_agent as ca
+
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(kw.get("env"))
+        env = kw.get("env") or {}
+        if env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_AUTH_TOKEN"):
+            out = {"loggedIn": True, "authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}
+        else:
+            out = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max"}
+        return subprocess.CompletedProcess(argv, 0, stdout=_json.dumps(out), stderr="")
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-stray")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "stray")
+    monkeypatch.setattr(ca.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(ca.subprocess, "run", run)
+    ca._detect_subscription.cache_clear()
+    ca._detect_account.cache_clear()
+    try:
+        assert ca._detect_subscription() is True and ca._detect_account() is True
+        assert seen and all(env is not None and "ANTHROPIC_API_KEY" not in env and "ANTHROPIC_AUTH_TOKEN" not in env for env in seen)
+        # a Console account is an account too (the key is its fallback), though not a subscription
+        ca._detect_subscription.cache_clear()
+        ca._detect_account.cache_clear()
+        monkeypatch.setattr(ca.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 0, stdout=_json.dumps({"loggedIn": True, "authMethod": "console"}), stderr=""))
+        assert ca._detect_subscription() is False and ca._detect_account() is True
+        ca._detect_subscription.cache_clear()
+        ca._detect_account.cache_clear()
+        monkeypatch.setattr(ca.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 0, stdout=_json.dumps({"loggedIn": False, "authMethod": "none"}), stderr=""))
+        assert ca._detect_subscription() is False and ca._detect_account() is False
+    finally:
+        ca._detect_subscription.cache_clear()
+        ca._detect_account.cache_clear()

@@ -208,6 +208,8 @@ class ClaudeAgentEngine:
         # Summed from each turn's ResultMessage (hylo.provenance.token_usage).
         self._token_usage: dict[str, int] = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
         self._uses_subscription: bool = _detect_subscription()
+        # Signed in to an account of either kind: a key is the fallback, never used beside it.
+        self._has_account: bool = _detect_account()
         # Actual model the SDK reports on the last AssistantMessage —
         # populated lazily from the response stream so we surface the
         # *real* id (e.g. ``claude-haiku-4-5-20251001``) rather than
@@ -390,7 +392,7 @@ class ClaudeAgentEngine:
         # ~/.config/hylo/.env for the orchestral engine) leaks
         # through and the CLI prefers it over the OAuth subscription.
         sdk_env: dict[str, str] = {}
-        if self._uses_subscription and os.environ.get("ANTHROPIC_API_KEY"):
+        if self._has_account and os.environ.get("ANTHROPIC_API_KEY"):
             sdk_env["ANTHROPIC_API_KEY"] = ""
 
         # Split the spec's tool list into "pre-approve at the CLI"
@@ -978,11 +980,22 @@ class ClaudeAPIError(RuntimeError):
 
 
 @functools.cache
+def _detect_account() -> bool:
+    """Whether the CLI is signed in to an account (a subscription or a
+    Console account), going by its status asked without a key."""
+    if _detect_subscription():
+        return True
+    info = _claude_auth_status()
+    return bool(info) and info.get("loggedIn") is True and info.get("authMethod") in ("claude.ai", "console")
+
+
+@functools.cache
 def _detect_subscription() -> bool:
-    # Authoritative probe: ``claude auth status`` reports the actual
-    # auth mode the CLI is using (which is what the SDK delegates to),
-    # not whatever ``ANTHROPIC_API_KEY`` happens to be in env. Cached
-    # for the process lifetime because auth doesn't shift mid-run.
+    # Authoritative probe: ``claude auth status`` says whether the CLI is
+    # signed in to a subscription. It is asked without the API key in
+    # its environment: with one, the CLI reports the key (and would use
+    # it) even when a subscription is signed in, and the subscription is
+    # what hylo runs on when both exist.
     info = _claude_auth_status()
     if info is not None:
         sub = info.get("subscriptionType")
@@ -993,6 +1006,10 @@ def _detect_subscription() -> bool:
         return False
     # CLI couldn't tell us — fall back to the env-var heuristic.
     return not api_key_present("anthropic")
+
+
+# With one of these set the CLI's status names the key, not the account.
+_KEY_ENVS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
 def _claude_auth_status() -> dict[str, Any] | None:
@@ -1007,6 +1024,7 @@ def _claude_auth_status() -> dict[str, Any] | None:
             capture_output=True,
             text=True,
             timeout=3.0,
+            env={k: v for k, v in os.environ.items() if k not in _KEY_ENVS},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
