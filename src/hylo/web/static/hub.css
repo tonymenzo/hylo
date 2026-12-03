@@ -462,3 +462,18 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 .sess-name.titled { font-family: var(--ui); }
 .sess-id { font-family: var(--mono); }
 .rename-input.free { font-family: var(--ui); }
+
+/* ---------- reporting a problem ---------- */
+/* A quiet link in the page's own type and colours: in the top bar before the
+   version, and after the line that says a session could not start. It opens
+   a new tab, so the page stays as it is. */
+.report-link { color: var(--dim); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
+.report-link:hover { color: var(--fg); text-decoration-color: currentColor; }
+.report-link:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; border-radius: 2px; }
+.report-link[hidden] { display: none; }
+#topbar > #report { font-family: var(--ui); }
+/* The composer's line: what happened, then its link, then the hint at the right. The link takes room the line
+   does not use, so nothing after it moves when it appears. */
+#composer .start-say { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: calc(10 * var(--u)); }
+#composer .start-say .send-status { flex: 0 1 auto; }
+#composer .start-say .report-link { flex: none; font-size: calc(11 * var(--u)); }
