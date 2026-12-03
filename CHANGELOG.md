@@ -8,6 +8,12 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- Session titles, apart from ids. A title is kept in `title.json` in the session's folder (`hylo.titles`), shown as the main line of its entry in the hub's column with the id beneath, and in the session page's header. A session takes it from its first request: the opening words at once, then three to six words from the engine's smallest model, asked for outside the session by one run of the engine's own program with no tools (30 s limit; nothing of it in the journal, cost or trace). A title the user types is never replaced: "Edit title" in the entry's menu, or the title in the header, at any time. `POST /hub/api/sessions/title {name, title}` and, on a running session's own server, `POST /api/title {title}`; `title` and `title_source` are in the hub's session rows and in a session's `meta` and `snapshot`. `HYLO_SESSION_TITLES=model|first-request|off`, and a manifest's `session_titles`. An export carries `title.json` (one more file in the record).
+
+### Changed
+- The session entry's "Rename" reads "Rename id…", beside "Edit title".
+
 ## [0.4.3] — 2026-12-02
 
 ### Added

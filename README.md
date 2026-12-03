@@ -223,8 +223,31 @@ own page. Under 800 px the column sits above the form and the page scrolls as
 a document. The hub lists, forwards to and stops only sessions journaled in
 its own store; another project's sessions are not its business.
 
+**Titles.** A session has a title apart from its id. The id (`hylo-92e723`)
+is its folder in the store and part of its address; the title is a few words
+to know it by, kept in `title.json` in that folder, so it goes with the session
+through a rename, the trash and back, and an export. The column shows the title
+as an entry's main line with the id small beneath it, and the session's page
+is headed by it; a session with no title is shown by its id, as before. A
+session takes its title from its first request: at once, the request's opening
+words; shortly after, three to six words written by the smallest model of the
+engine the session runs on, which replace them. That one request is made
+outside the session, by a single run of the engine's own program with no tools
+in an empty folder (`claude -p --model haiku --tools ""`, or `codex exec -s
+read-only --ephemeral`), with a 30 s limit: it is not in the session's
+journal, logs, cost or trace. It is sent the first request's text and a fixed
+instruction that the text is to be titled, not followed, and what comes back
+is kept only as one short line of plain text. If it fails, the opening words
+stay. A title you type is never replaced: "Edit title" in an entry's menu, or
+a click (or Enter) on the title in the session's header, edits it in place at
+any time, running or not; an empty title removes it. `HYLO_SESSION_TITLES`
+chooses how far this goes: `model` (the default), `first-request` (no model
+step) or `off`; an extension can set the same with `session_titles` in its
+manifest, unless the variable is set.
+
 **Renaming and deleting.** Each row of the sessions list and of the records
-list ends in a small button that opens a menu with Rename and Delete. A
+list ends in a small button that opens a menu with Rename (for a session,
+"Rename id…", beside "Edit title") and Delete. A
 session must be stopped first: a running one's folder and address are in use,
 and its menu says so. Rename edits the name where it stands; a name is 1 to 64
 letters, digits, dots, dashes or underscores, and a name in use is refused.
