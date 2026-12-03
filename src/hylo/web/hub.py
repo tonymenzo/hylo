@@ -721,7 +721,11 @@ class Hub:
             offer=next((block["offer"] for block in offers if block["offer"] is not None), None),
             preset_keys=self._preset_keys,
             subscription=self._subscription,
+            engine_keys=self.logins,
         )
+        for ext in self.extensions:
+            for engine, hint in (ext.signin_hints or {}).items():
+                self.logins.hints.setdefault(engine, []).append(hint)
         self._check_axes()
         self._owned: dict[tuple[str, int, str], bool] = {}
         self._own_work_dir = work_dir is None

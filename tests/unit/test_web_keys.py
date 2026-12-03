@@ -70,7 +70,7 @@ def test_the_providers_are_listed_with_state_source_and_use_and_never_a_value(hu
         "env": "ANTHROPIC_API_KEY", "label": "Anthropic", "uses": None, "notes": None,
         "set": False, "source": None, "source_text": "", "editable": True, "stored": False}
     assert any("Claude Code" in u for u in rows["ANTHROPIC_API_KEY"]["uses"])
-    assert any("Never passed to Codex" in n for n in rows["OPENAI_API_KEY"]["notes"])
+    assert any("Not passed to Codex" in n for n in rows["OPENAI_API_KEY"]["notes"])
     assert (rows["GROQ_API_KEY"]["set"], rows["GROQ_API_KEY"]["source"], rows["GROQ_API_KEY"]["editable"]) == (True, "process", False)
     assert (rows["GOOGLE_API_KEY"]["set"], rows["GOOGLE_API_KEY"]["source"], rows["GOOGLE_API_KEY"]["editable"]) == (True, "project", False)
     assert set(rows["GROQ_API_KEY"]) == {"env", "label", "uses", "notes", "set", "source", "source_text", "editable", "stored"}

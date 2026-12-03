@@ -103,7 +103,11 @@ class Keys:
         offer: list[str] | None = None,
         preset_keys: Callable[[], dict[str, tuple[str, list[str]]]] | None = None,
         subscription: Callable[[str], bool | None] | None = None,
+        engine_keys: Any = None,
     ) -> None:
+        # Engines that keep a key of their own (``hylo.web.logins.EngineLogins``):
+        # listed here too, so there is one place a key is given.
+        self._engine_keys = engine_keys
         self.engines = engines          # the harness policy's offer, or None for all
         self.extra = list(extra or [])
         self.offer = offer
@@ -126,7 +130,7 @@ class Keys:
                 if self._subscription("claude_agent"):
                     notes.append("Not used by Claude Code now: it is signed in with a subscription.")
             if pid == "openai" and (self.engines is None or "codex" in self.engines):
-                notes.append("Never passed to Codex, which uses its own sign-in.")
+                notes.append("Not passed to Codex, which keeps a key of its own.")
             if uses or self.offer and name in self.offer:
                 rows[name] = {"env": name, "label": label, "uses": uses, "notes": notes}
         try:
@@ -172,12 +176,59 @@ class Keys:
                 "editable": writable and source in (None, "user"),
                 "stored": row["env"] in stored,
             })
+        rows.extend(self._engine_rows())
         path = str(_env.USER_ENV_PATH)
         home = os.path.expanduser("~")
         if path.startswith(home + os.sep):
             path = "~" + path[len(home):]
         return {"ok": True, "keys": rows, "writable": writable, "file": path,
                 "effect": "Used by sessions started from now on."}
+
+    # ----- a key an engine keeps for itself -----
+
+    def _engine_rows(self) -> list[dict[str, Any]]:
+        """A row per installed engine that stores an API key of its own
+        (Codex), in the same shape as a variable's row. Its id is
+        ``@<engine>``; the key goes to the engine's own command and is
+        kept by the engine, not in hylo's .env."""
+        if self._engine_keys is None or self.offer is not None:
+            return []
+        rows = []
+        try:
+            engines = self._engine_keys.key_engines()
+        except Exception:
+            return []
+        for e in engines:
+            if self.engines is not None and e["id"] not in self.engines:
+                continue
+            rows.append({
+                "env": f"@{e['id']}", "label": e["label"], "shown": f"kept by {e['label']}",
+                "uses": [e["label"]],
+                "notes": [f"Not in use: {e['label']} is signed in to an account."] if e["account"] else [],
+                "set": bool(e["set"]), "source": "engine" if e["set"] else None,
+                "source_text": f"{e['label']}'s own sign-in" if e["set"] else "",
+                "editable": not e["account"] and not e["checking"], "stored": bool(e["set"]),
+                "checking": bool(e["checking"]),
+            })
+        return rows
+
+    def _engine_of(self, name: Any) -> str | None:
+        """The engine an ``@<engine>`` row stands for, when it is listed."""
+        if isinstance(name, str) and name.startswith("@") and name in {r["env"] for r in self._engine_rows()}:
+            return name[1:]
+        return None
+
+    def _engine_write(self, engine: str, value: Any) -> dict[str, Any]:
+        from hylo.web.logins import LoginError
+
+        try:
+            if value is None:
+                self._engine_keys.clear_key(engine)
+            else:
+                self._engine_keys.set_key(engine, value.strip() if isinstance(value, str) else value)
+        except LoginError as exc:      # fixed text: nothing of the key or of what the engine printed
+            raise KeysError(str(exc), exc.status) from None
+        return self.listing()
 
     # ----- the two writes -----
 
@@ -192,6 +243,11 @@ class Keys:
     def set(self, name: Any, value: Any) -> dict[str, Any]:
         """Store ``value`` for ``name`` in hylo's own .env and put it in
         force for sessions started from now on."""
+        engine = self._engine_of(name)
+        if engine is not None:
+            if not isinstance(value, str) or not value.strip():
+                raise KeysError("the key is empty")
+            return self._engine_write(engine, value)
         with self._lock:
             name = self._editable(name)
             if not isinstance(value, str):
@@ -216,6 +272,9 @@ class Keys:
 
     def unset(self, name: Any) -> dict[str, Any]:
         """Remove ``name`` from hylo's own .env and from force."""
+        engine = self._engine_of(name)
+        if engine is not None:
+            return self._engine_write(engine, None)
         with self._lock:
             name = self._editable(name)
             try:
