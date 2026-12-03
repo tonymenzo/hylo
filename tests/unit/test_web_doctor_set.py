@@ -272,10 +272,8 @@ def test_the_dialog_is_offered_only_in_front_of_the_person(monkeypatch):
 def test_the_dialog_commands_take_the_words_as_data(tmp_path):
     from hylo.web import choose
     mac = choose.argv("/usr/bin/osascript", "folder", 'Mad"Graph\\', '/a "b"')
-    assert mac[:3] == ["/usr/bin/osascript", "-e", "tell me to activate"]
-    assert 'choose folder with prompt "Mad\\"Graph\\\\"' in mac[4] and 'POSIX file "/a \\"b\\""' in mac[4]
-    assert "invisibles" not in mac[4] and "package contents" not in mac[4]
-    assert "choose file" in (f := choose.argv("/usr/bin/osascript", "file", "x", "/")[4]) and "showing package contents" in f
+    assert mac[:4] == ["/usr/bin/osascript", "-l", "JavaScript", "-e"] and mac[5:] == ["folder", 'Mad"Graph\\', '/a "b"']
+    assert "Mad" not in mac[4] and "activateIgnoringOtherApps" in mac[4]      # the words are arguments, not script
     assert choose.argv("/usr/bin/zenity", "folder", "x", "/a")[-1] == "--directory"
     assert "--getopenfilename" in choose.argv("/usr/bin/kdialog", "file", "x", "/a")
     inner = tmp_path / "there"
@@ -294,7 +292,7 @@ def test_choose_answers_with_the_path_and_saves_nothing(env, monkeypatch):
     monkeypatch.setattr(choose.subprocess, "run", lambda argv, **kw: seen.append(argv) or type("R", (), {"returncode": 0, "stdout": b"/opt/solver/\n"})())
     assert _req(env["web"], "GET", "/hub/api/doctor")[1]["choose"] is True
     assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "solver_path"}) == (200, {"path": "/opt/solver"})
-    assert "choose folder" in seen[0][4] and _calls(env) == []
+    assert seen[0][5] == "folder" and _calls(env) == []
     # A row with no pick, or one not offered, is refused; a closed dialog is no path.
     assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "render_path"})[0] == 400
     assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "nope"})[0] == 400

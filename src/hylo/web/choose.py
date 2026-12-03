@@ -57,18 +57,31 @@ def _start(current: str) -> str:
     return home
 
 
-def _applescript(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+# The panel is opened by AppKit directly: it comes up at once and in front (a plain
+# ``choose folder`` opens behind the window that asked, and ``activate`` costs two
+# seconds). The pick, the prompt and the start folder are arguments, never script
+# text. A program can sit inside an application's bundle, so a file panel opens
+# bundles as folders.
+_MAC_PANEL = """ObjC.import("AppKit");
+function run(argv) {
+  var folder = argv[0] === "folder";
+  var app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  var p = $.NSOpenPanel.openPanel;
+  p.canChooseDirectories = folder; p.canChooseFiles = !folder;
+  p.allowsMultipleSelection = false; p.treatsFilePackagesAsDirectories = !folder;
+  p.message = argv[1]; p.prompt = "Choose";
+  p.directoryURL = $.NSURL.fileURLWithPath(argv[2]);
+  app.activateIgnoringOtherApps(true);
+  p.makeKeyAndOrderFront(null);
+  return p.runModal() == 1 ? p.URL.path.js : "";
+}"""
 
 
 def argv(tool: str, pick: str, prompt: str, start: str) -> list[str]:
     name = Path(tool).name
     if name == "osascript":
-        # A program can sit inside an application's bundle, so a file dialog opens bundles as folders.
-        what, inside = ("folder", "") if pick == "folder" else ("file", " with showing package contents")
-        return [tool, "-e", "tell me to activate", "-e",
-                f"POSIX path of (choose {what} with prompt {_applescript(prompt)} "
-                f"default location (POSIX file {_applescript(start)}){inside})"]
+        return [tool, "-l", "JavaScript", "-e", _MAC_PANEL, pick, prompt, start]
     if name == "zenity":
         out = [tool, "--file-selection", f"--title={prompt}", f"--filename={start.rstrip('/')}/"]
         return out + ["--directory"] if pick == "folder" else out
