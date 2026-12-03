@@ -60,11 +60,18 @@ def _start(current: str) -> str:
 # The panel is opened by AppKit directly: it comes up at once and in front (a plain
 # ``choose folder`` opens behind the window that asked, and ``activate`` costs two
 # seconds). The pick, the prompt and the start folder are arguments, never script
-# text. A program can sit inside an application's bundle, so a file panel opens
-# bundles as folders.
-_MAC_PANEL = """ObjC.import("AppKit");
+# text. It is centred on the front window of the application that was in front
+# when it was asked for (the one showing the page). A program can sit inside an
+# application's bundle, so a file panel opens bundles as folders.
+_MAC_PANEL = """ObjC.import("AppKit"); ObjC.import("CoreGraphics");
 function run(argv) {
   var folder = argv[0] === "folder";
+  var over = null;
+  try {
+    var pid = $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    var ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+    for (var i = 0; i < ws.length && !over; i++) if (ws[i].kCGWindowOwnerPID == pid && ws[i].kCGWindowLayer == 0) over = ws[i].kCGWindowBounds;
+  } catch (e) {}
   var app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   var p = $.NSOpenPanel.openPanel;
@@ -72,6 +79,10 @@ function run(argv) {
   p.allowsMultipleSelection = false; p.treatsFilePackagesAsDirectories = !folder;
   p.message = argv[1]; p.prompt = "Choose";
   p.directoryURL = $.NSURL.fileURLWithPath(argv[2]);
+  if (over) {
+    var H = $.NSScreen.screens.objectAtIndex(0).frame.size.height, f = p.frame;
+    p.setFrameOrigin($.NSMakePoint(over.X + (over.Width - f.size.width) / 2, H - over.Y - over.Height + (over.Height - f.size.height) / 2));
+  }
   app.activateIgnoringOtherApps(true);
   p.makeKeyAndOrderFront(null);
   return p.runModal() == 1 ? p.URL.path.js : "";
