@@ -420,6 +420,34 @@ def _claude_entries(probe: bool = True) -> list[ModelEntry]:
     return out
 
 
+_CODEX_ASKED_AT = 0.0
+
+
+def _codex_ask_models() -> dict | None:
+    """Codex's model table from the CLI itself (``codex debug models``, which
+    also writes its cache), for an installation that has not run Codex yet.
+    Asked at most once a minute when it fails, and never for long."""
+    global _CODEX_ASKED_AT
+    import subprocess
+    import time
+
+    exe = shutil.which("codex")
+    if exe is None or time.monotonic() - _CODEX_ASKED_AT < 60 and _CODEX_ASKED_AT:
+        return None
+    _CODEX_ASKED_AT = time.monotonic()
+    try:
+        done = subprocess.run(
+            [exe, "debug", "models"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        )
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if isinstance(data, dict) and data.get("models"):
+        _CODEX_ASKED_AT = 0.0
+        return data
+    return None
+
+
 def _codex_entries() -> list[ModelEntry]:
     from hylo.engines.codex import codex_default_model
 
@@ -427,7 +455,11 @@ def _codex_entries() -> list[ModelEntry]:
     try:
         data = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        # Codex writes that file the first time it runs, so a new installation
+        # has none and every Codex model would be unknown: ask the CLI.
+        data = _codex_ask_models()
+        if data is None:
+            return []
     default = codex_default_model()
     out = []
     for m in sorted(
