@@ -231,7 +231,8 @@ def test_the_page_edits_a_row_in_its_own_place():
     assert 'call("doctor/set", { method: "POST", body: { key, value } })' in edits
     assert 'placeholder: e.hint || e.kind' in edits and 'if (ev.key === "Enter")' in edits and 'ev.key === "Escape"' in edits
     assert "innerHTML" not in edits and "toast(" not in edits                 # a refusal is said in the row, as text
-    assert "clear.disabled = busy || !e.value" in edits and ".gone" not in css   # Clear keeps its place, unavailable when empty
+    assert 'text: "Save"' not in edits and 'text: "Clear"' not in edits and ".gone" not in css   # Enter or leaving the field saves
+    assert 'input.addEventListener("change"' in edits and "text-overflow" not in css.split(".edit-note {", 1)[1].split("}", 1)[0]
     assert 'call("doctor/choose", { method: "POST", body: { key: e.key } })' in edits and ".checks.has-edit li {" in css
 
 
@@ -273,7 +274,8 @@ def test_the_dialog_commands_take_the_words_as_data(tmp_path):
     mac = choose.argv("/usr/bin/osascript", "folder", 'Mad"Graph\\', '/a "b"')
     assert mac[:3] == ["/usr/bin/osascript", "-e", "tell me to activate"]
     assert 'choose folder with prompt "Mad\\"Graph\\\\"' in mac[4] and 'POSIX file "/a \\"b\\""' in mac[4]
-    assert "choose file" in choose.argv("/usr/bin/osascript", "file", "x", "/")[4]
+    assert "invisibles" not in mac[4] and "package contents" not in mac[4]
+    assert "choose file" in (f := choose.argv("/usr/bin/osascript", "file", "x", "/")[4]) and "showing package contents" in f
     assert choose.argv("/usr/bin/zenity", "folder", "x", "/a")[-1] == "--directory"
     assert "--getopenfilename" in choose.argv("/usr/bin/kdialog", "file", "x", "/a")
     inner = tmp_path / "there"

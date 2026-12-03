@@ -14,7 +14,7 @@ this file as its notes.
 - Setup tab: a row's `edit` may carry `"hint"`, shown in the empty field in place of the kind.
 
 ### Changed
-- Setup tab: Clear is always in its place on an editable row, unavailable while there is no value, where an empty space stood for it.
+- Setup tab: an editable row has no Save or Clear. Enter, or leaving the field, saves what was typed, and an emptied field clears the value. The text after the field wraps where it was cut off at the pane's edge.
 
 ## [0.4.5] — 2026-12-03
 

@@ -64,10 +64,11 @@ def _applescript(text: str) -> str:
 def argv(tool: str, pick: str, prompt: str, start: str) -> list[str]:
     name = Path(tool).name
     if name == "osascript":
-        what = "folder" if pick == "folder" else "file"
+        # A program can sit inside an application's bundle, so a file dialog opens bundles as folders.
+        what, inside = ("folder", "") if pick == "folder" else ("file", " with showing package contents")
         return [tool, "-e", "tell me to activate", "-e",
                 f"POSIX path of (choose {what} with prompt {_applescript(prompt)} "
-                f"default location (POSIX file {_applescript(start)}) with invisibles and showing package contents)"]
+                f"default location (POSIX file {_applescript(start)}){inside})"]
     if name == "zenity":
         out = [tool, "--file-selection", f"--title={prompt}", f"--filename={start.rstrip('/')}/"]
         return out + ["--directory"] if pick == "folder" else out
