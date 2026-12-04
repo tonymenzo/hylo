@@ -378,6 +378,10 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 #new-wrap { margin: 0; min-width: 0; min-height: 0; }
 #new-form { height: 100%; display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(10 * var(--u)); }
 #form-body { flex: 1; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; padding: 0 calc(8 * var(--u)) calc(14 * var(--u)) calc(2 * var(--u)); }
+/* Settings shorter than the form sit in its middle; taller ones start at the top and scroll. */
+#form-body { display: flex; flex-direction: column; }
+#form-body > * { flex: none; }
+#form-body::before, #form-body::after { content: ""; flex: 1 0 0; }
 #form-body .pk-summary { top: 0; }
 #composer { flex: none; margin: calc(8 * var(--u)) 0 0; }
 #new-form #composer textarea { display: block; width: 100%; border: none; border-radius: 0; background: transparent; outline: none; resize: none; padding: 0; min-height: calc(22 * var(--u)); max-height: 200px; font: var(--fs)/1.45 var(--chat); }
@@ -401,7 +405,7 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
   .side-toggle .chev { transform: translateY(1px) rotate(135deg); }
   html[data-side="closed"] .side-toggle .chev { transform: translateY(-2px) rotate(-45deg); }
   #new-form { height: auto; display: block; }
-  #form-body { overflow: visible; padding: 0; }
+  #form-body { display: block; overflow: visible; padding: 0; }
   #form-body .pk-summary { top: var(--bar-h); }
   #composer .hint-end { display: none; }
 }
