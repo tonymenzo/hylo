@@ -35,7 +35,9 @@ a.open:hover, button.primary:hover { background: var(--green); color: var(--bg);
 button.stop:hover { border-color: var(--red); color: var(--red); }
 button:disabled { opacity: .5; cursor: default; }
 
-#new-form h3 { margin: calc(16 * var(--u)) 0 calc(6 * var(--u)); font-size: calc(12 * var(--u)); color: var(--green-mid); font-weight: 700; }
+/* A section's heading: a small label with a rule to the edge, apart from the rows' own labels. */
+#new-form h3 { margin: calc(16 * var(--u)) 0 calc(12 * var(--u)); font-size: calc(11 * var(--u)); color: var(--dim); font-weight: 600; letter-spacing: .09em; text-transform: uppercase; display: flex; align-items: center; gap: calc(10 * var(--u)); }
+#new-form h3::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 #new-form h3:first-of-type { margin-top: calc(4 * var(--u)); }
 #presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(230 * var(--u)), 1fr)); gap: calc(8 * var(--u)); align-items: start; }
 .preset { border: 1px solid var(--faint); border-radius: 8px; padding: calc(7 * var(--u)) calc(10 * var(--u)) calc(5 * var(--u)); }
@@ -378,10 +380,10 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
 #new-wrap { margin: 0; min-width: 0; min-height: 0; }
 #new-form { height: 100%; display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(10 * var(--u)); }
 #form-body { flex: 1; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; padding: 0 calc(8 * var(--u)) calc(14 * var(--u)) calc(2 * var(--u)); }
-/* Settings shorter than the form sit in its middle; taller ones start at the top and scroll. */
+/* Settings shorter than the form sit at its foot, on the composer; taller ones start at the top and scroll. */
 #form-body { display: flex; flex-direction: column; }
 #form-body > * { flex: none; }
-#form-body::before, #form-body::after { content: ""; flex: 1 0 0; }
+#form-body::before { content: ""; flex: 1 0 0; }
 #form-body .pk-summary { top: 0; }
 #composer { flex: none; margin: calc(8 * var(--u)) 0 0; }
 #new-form #composer textarea { display: block; width: 100%; border: none; border-radius: 0; background: transparent; outline: none; resize: none; padding: 0; min-height: calc(22 * var(--u)); max-height: 200px; font: var(--fs)/1.45 var(--chat); }
