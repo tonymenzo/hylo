@@ -19,6 +19,7 @@ under a prefix on the hub's port:
   GET  /hub/api/doctor             the setup checklist (cached briefly)
   POST /hub/api/doctor             run the checks again
   POST /hub/api/doctor/set         {key, value} -> apply one row's edit (--doctor-set), then check again
+  POST /hub/api/doctor/choose      {key} -> {path}: this machine's file dialog, for a row whose edit names a pick
   POST /hub/api/report             {where, error, client} -> the address of a new issue (an extension's ``report``)
   GET  /hub/api/catalog            toolkits, bundles, tools and skills to pick from
   GET  /hub/api/loadouts           named loadouts of the toolbase project
@@ -102,7 +103,7 @@ from hylo.daemon import (
 )
 from hylo import housekeeping, titles
 from hylo.persistence import JOURNAL_FILENAME
-from hylo.web import files, report
+from hylo.web import choose, files, report
 from hylo.web.curation import Curation, CurationError, LoadoutExists
 from hylo.web.ext import Extension, ExtensionError
 from hylo.web.harness import Harness, HarnessError
@@ -641,7 +642,13 @@ def _edit(raw: Any) -> dict[str, str] | None:
     value = "" if value is None else value
     if not isinstance(value, str) or len(value) > DOCTOR_VALUE_MAX or _has_control(value):
         return None
-    return {"key": key, "value": value, "kind": kind}
+    edit = {"key": key, "value": value, "kind": kind}
+    if raw.get("pick") in choose.PICKS:                   # a file or a folder: what "Choose…" opens
+        edit["pick"] = raw["pick"]
+    hint = raw.get("hint")                               # what the empty field shows, such as path/to/solver
+    if isinstance(hint, str) and hint.strip() and len(hint) <= 120 and not _has_control(hint):
+        edit["hint"] = hint.strip()
+    return edit
 
 
 def _has_control(text: str) -> bool:
@@ -1466,7 +1473,24 @@ class Hub:
         snap = self.doctor.snapshot()
         if self.doctor_setter is None:
             snap = {**snap, "rows": [{k: v for k, v in row.items() if k != "edit"} for row in snap["rows"]]}
-        return {**snap, "editable": self.doctor_setter is not None}
+        return {**snap, "editable": self.doctor_setter is not None,
+                "choose": self.doctor_setter is not None and choose.available()}
+
+    def doctor_choose(self, key: Any) -> dict[str, Any]:
+        """Open this machine's file dialog for one editable row and
+        answer with the path chosen (None when it was closed). Nothing
+        is saved: the page saves it as it would a typed value."""
+        if self.doctor is None or self.doctor_setter is None:
+            raise HubError("this hub cannot change its setup: it was started without --doctor-set")
+        rows = {row["edit"]["key"]: row for row in self.doctor.snapshot()["rows"] if "edit" in row}
+        row = rows.get(key) if isinstance(key, str) else None
+        if row is None or "pick" not in row["edit"]:
+            raise HubError("not a setting this page can choose a path for")
+        try:
+            path = choose.choose(row["edit"]["pick"], row["name"], row["edit"]["value"])
+        except choose.ChooseError as exc:
+            raise HubError(str(exc)) from None
+        return {"path": path}
 
     def doctor_set(self, key: Any, value: Any) -> dict[str, Any]:
         """Apply one edit of a setup row through the operator's
@@ -1891,6 +1915,8 @@ class _HubHandler(_Handler):
             if route == "doctor":
                 # The body is read and dropped: the command is the hub's.
                 return self._json(hub.doctor_result(refresh=True))
+            if route == "doctor/choose":
+                return self._json(hub.doctor_choose(data.get("key")))
             if route == "doctor/set":
                 return self._json(hub.doctor_set(data.get("key"), data.get("value")))
             if route == "report":

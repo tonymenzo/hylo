@@ -726,7 +726,7 @@ def test_the_doctor_runs_in_the_background_and_routes_answer_at_once(tmp_path):
         t0 = time.monotonic()
         first = _req(web, "GET", "/hub/api/doctor")[1]
         assert time.monotonic() - t0 < 0.4, "the route waited for the doctor"
-        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None, "editable": False}
+        assert first == {"ok": None, "configured": True, "running": True, "ran_at": None, "rows": [], "error": None, "editable": False, "choose": False}
         done = _doctor(web)
         assert done["ok"] is True and done["running"] is False and [r["name"] for r in done["rows"]] == ["engine", "extras"]
         assert count.read_text() == "x"                                  # warm plus the requests: one run
@@ -1683,7 +1683,7 @@ def test_the_bars_tokens_default_to_hylos_look_and_the_page_draws_the_rest():
     supports = css.split("@supports (line-height: round(1.45em, 1px)) {", 1)[1].split("\n}\n", 1)[0]
     assert "--bar-name-dy: -1px; --bar-tab-dy: -1px; --bar-text-dy: -1px;" in supports and "--bar-small-dy" not in supports
     assert "font: var(--fs-tab)/1.45 var(--font-bar);" in css
-    assert ".conn.ok.working { animation: pulse" in css
+    assert ".conn.ok.working { animation: conn-ring" in css
     reduced = css.split("@media (prefers-reduced-motion: reduce) {", 1)[1].split("\n}", 1)[0]
     assert "animation: none !important" in reduced and ".conn.ok.working { outline:" in reduced
     assert "url(" not in css.split(".brand .dot.mark", 1)[1].split("}", 2)[0]      # the mark's address comes from the page

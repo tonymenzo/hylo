@@ -957,25 +957,25 @@
   let doctorTimer = null;
   /** A row the hub can change (it carries ``edit`` and the hub was
    *  started with --doctor-set): its value in a field where the detail
-   *  is, Save, and Clear when there is a value. Enter saves, Escape puts
-   *  the saved value back. The row's parts keep their places whatever
-   *  it is doing: the detail, or why a save was refused, is the text
-   *  after the buttons. What is typed and not yet saved survives a
-   *  repaint. */
+   *  is, and Choose… where the hub can open a file dialog. Enter, or
+   *  leaving the field, saves what was typed; an emptied field clears
+   *  the value; Escape puts the saved value back. The row's parts keep
+   *  their places whatever it is doing: the detail, or why a save was
+   *  refused, is the text after them. What is typed and not yet saved
+   *  survives a repaint. */
   const Edits = {
     draft: new Map(), error: new Map(), saving: null,
-    cell(r, running) {
+    cell(r, running, canChoose) {
       const e = r.edit, busy = running || this.saving !== null;
       const input = h("input", { class: "edit-input", type: "text", spellcheck: "false", autocomplete: "off", autocapitalize: "off",
-        maxlength: "4096", placeholder: e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
+        maxlength: "4096", placeholder: e.hint || e.kind, "aria-label": `${r.name}: ${e.kind}`, value: this.draft.has(e.key) ? this.draft.get(e.key) : e.value });
       input.dataset.key = e.key;
-      const save = h("button", { type: "button", class: "small-btn", text: "Save", "aria-label": `Save ${r.name}` });
-      const clear = h("button", { type: "button", class: "small-btn", text: "Clear", "aria-label": `Clear ${r.name}` });
-      if (!e.value) clear.classList.add("gone");                 // keeps its place, so nothing moves when a value appears
+      // "Choose…" opens the file dialog of the machine the hub runs on, where it has one.
+      const choose = canChoose && e.pick ? h("button", { type: "button", class: "small-btn", text: "Choose…", "aria-label": `Choose ${r.name}` }) : null;
       const error = this.error.get(e.key);
       const note = h("span", { class: `edit-note${error ? " bad" : ""}`, role: error ? "alert" : null,
         text: error || (running ? "checking…" : r.detail), title: error || r.detail || "" });
-      input.disabled = save.disabled = clear.disabled = busy;
+      input.disabled = busy;
       input.addEventListener("input", () => {
         if (input.value === e.value) this.draft.delete(e.key); else this.draft.set(e.key, input.value);
         if (this.error.delete(e.key)) { note.textContent = r.detail; note.title = r.detail || ""; note.classList.remove("bad"); note.removeAttribute("role"); }
@@ -984,11 +984,26 @@
         if (ev.key === "Enter") { ev.preventDefault(); this.send(e.key, input.value); }
         else if (ev.key === "Escape") { ev.preventDefault(); input.value = e.value; this.draft.delete(e.key); input.dispatchEvent(new Event("input")); }
       });
-      save.addEventListener("click", () => this.send(e.key, input.value));
-      clear.addEventListener("click", () => this.send(e.key, ""));
-      return h("span", { class: "edit" }, input, save, clear, note);
+      // Leaving the field with something new in it saves it (a refused value is not sent twice).
+      input.addEventListener("change", () => { if (input.value !== e.value && !this.error.has(e.key)) this.send(e.key, input.value, false); });
+      if (choose) {
+        choose.disabled = busy;
+        choose.addEventListener("click", async () => {
+          if (this.saving !== null) return;
+          choose.disabled = true;
+          try {
+            const out = await call("doctor/choose", { method: "POST", body: { key: e.key } });
+            if (out.path) return this.send(e.key, out.path);
+          } catch (err) {
+            this.error.set(e.key, String(err.message || err));
+            note.textContent = this.error.get(e.key); note.classList.add("bad");
+          }
+          choose.disabled = this.saving !== null;
+        });
+      }
+      return h("span", { class: "edit" }, input, choose, note);
     },
-    async send(key, value) {
+    async send(key, value, refocus = true) {
       if (this.saving !== null) return;
       this.saving = key;
       for (const el of document.querySelectorAll("#doctor .edit input, #doctor .edit button")) el.disabled = true;
@@ -1001,7 +1016,7 @@
       }
       this.saving = null;
       if (out) paintDoctor(out); else await loadDoctor();
-      document.querySelector(`#doctor .edit-input[data-key="${CSS.escape(key)}"]`)?.focus();
+      if (refocus) document.querySelector(`#doctor .edit-input[data-key="${CSS.escape(key)}"]`)?.focus();
     },
   };
   function paintDoctor(d) {
@@ -1015,7 +1030,7 @@
     const item = (r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
       h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : r.required ? "✗" : "–", "aria-label": d.running ? "checking" : r.ok ? "ok" : r.required ? "missing" : "not set up" }),
       h("span", { text: r.name }),
-      r.edit ? Edits.cell(r, d.running) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
+      r.edit ? Edits.cell(r, d.running, d.choose) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
       h("span", { class: "req", text: r.required ? "required" : "" }));
     // Rows that name a group are shown under its heading, with how many of them are in place;
     // groups keep the order they first appear in, and rows without one come first, unheaded.

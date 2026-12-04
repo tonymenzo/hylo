@@ -371,8 +371,14 @@ without a terminal. The row carries
 (`key` a lowercase name like `solver_path`; `path` is the only kind, and a row
 with another is shown read-only), and the hub is started with
 `--doctor-set COMMAND` beside `--doctor`. The row then shows its value in a
-field, with Save, and Clear when it has a value; Enter saves and Escape puts
-the saved value back. To apply an edit the hub runs `COMMAND <key> <value>`:
+field; Enter, or leaving the field, saves what was typed (an emptied field
+clears the value) and Escape puts the saved value back. An edit's `"hint"` (up to 120
+characters, such as `path/to/solver`) is what the empty field shows. An edit that also names
+`"pick": "file"` or `"folder"` gets Choose…, which opens the file dialog of the
+machine the hub runs on (an AppKit panel through `osascript` on macOS; `zenity` or `kdialog` on Linux
+with a display) and saves the path chosen: offered only where that dialog
+would appear in front of you, so not in a container, over SSH or with
+`HYLO_FILE_DIALOG=off`. To apply an edit the hub runs `COMMAND <key> <value>`:
 the command is split once when the hub starts and the key and the value are
 added as two arguments, with no shell, so nothing typed is interpreted. An
 empty value means clear. The command prints `{"ok": true}` and exits 0 when it

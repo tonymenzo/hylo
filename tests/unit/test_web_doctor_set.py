@@ -229,6 +229,85 @@ def test_the_page_edits_a_row_in_its_own_place():
     js, css = (static / "hub.js").read_text(), (static / "hub.css").read_text()
     edits = js.split("const Edits = {", 1)[1].split("function paintDoctor", 1)[0]
     assert 'call("doctor/set", { method: "POST", body: { key, value } })' in edits
-    assert 'placeholder: e.kind' in edits and 'if (ev.key === "Enter")' in edits and 'ev.key === "Escape"' in edits
+    assert 'placeholder: e.hint || e.kind' in edits and 'if (ev.key === "Enter")' in edits and 'ev.key === "Escape"' in edits
     assert "innerHTML" not in edits and "toast(" not in edits                 # a refusal is said in the row, as text
-    assert ".edit button.gone { visibility: hidden; }" in css and ".checks.has-edit li {" in css
+    assert 'text: "Save"' not in edits and 'text: "Clear"' not in edits and ".gone" not in css   # Enter or leaving the field saves
+    assert 'input.addEventListener("change"' in edits and "text-overflow" not in css.split(".edit-note {", 1)[1].split("}", 1)[0]
+    assert 'call("doctor/choose", { method: "POST", body: { key: e.key } })' in edits and ".checks.has-edit li {" in css
+
+
+# ---------- Choose…: this machine's file dialog ----------
+
+def test_an_edit_may_name_what_choose_opens():
+    rows = parse_doctor_rows(json.dumps([
+        {"name": "a", "ok": False, "edit": {"key": "a_path", "kind": "path", "pick": "folder"}},
+        {"name": "b", "ok": False, "edit": {"key": "b_path", "kind": "path", "pick": "file"}},
+        {"name": "c", "ok": False, "edit": {"key": "c_path", "kind": "path", "pick": "socket"}},
+    ]))
+    assert [r["edit"].get("pick") for r in rows] == ["folder", "file", None]
+
+
+def test_the_dialog_is_offered_only_in_front_of_the_person(monkeypatch):
+    from hylo.web import choose
+    for name in ("SSH_CONNECTION", "SSH_TTY", "HYLO_FILE_DIALOG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(choose.sys, "platform", "darwin")
+    monkeypatch.setattr(choose.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(choose.Path, "exists", lambda self: False)
+    assert choose.available()
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+    assert not choose.available()
+    monkeypatch.delenv("SSH_CONNECTION")
+    monkeypatch.setenv("HYLO_FILE_DIALOG", "off")
+    assert not choose.available()
+    monkeypatch.delenv("HYLO_FILE_DIALOG")
+    monkeypatch.setattr(choose.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert not choose.available()
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert choose.available()
+
+
+def test_the_dialog_commands_take_the_words_as_data(tmp_path):
+    from hylo.web import choose
+    mac = choose.argv("/usr/bin/osascript", "folder", 'Mad"Graph\\', '/a "b"')
+    assert mac[:4] == ["/usr/bin/osascript", "-l", "JavaScript", "-e"] and mac[5:] == ["folder", 'Mad"Graph\\', '/a "b"']
+    assert "Mad" not in mac[4] and "activateIgnoringOtherApps" in mac[4]      # the words are arguments, not script
+    assert choose.argv("/usr/bin/zenity", "folder", "x", "/a")[-1] == "--directory"
+    assert "--getopenfilename" in choose.argv("/usr/bin/kdialog", "file", "x", "/a")
+    inner = tmp_path / "there"
+    inner.mkdir()
+    assert choose._start(str(inner / "gone" / "bin")) == str(inner)
+
+
+def test_choose_answers_with_the_path_and_saves_nothing(env, monkeypatch):
+    from hylo.web import choose
+    doctor = env["doctor"]
+    doctor.write_text(doctor.read_text().replace("kind='path')),\n        dict(name='render'", "kind='path', pick='folder')),\n        dict(name='render'"))
+    env["hub"].doctor.start()
+    env["hub"].doctor.result()
+    seen = []
+    monkeypatch.setattr(choose, "_tool", lambda: "/usr/bin/osascript")
+    monkeypatch.setattr(choose.subprocess, "run", lambda argv, **kw: seen.append(argv) or type("R", (), {"returncode": 0, "stdout": b"/opt/solver/\n"})())
+    assert _req(env["web"], "GET", "/hub/api/doctor")[1]["choose"] is True
+    assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "solver_path"}) == (200, {"path": "/opt/solver"})
+    assert seen[0][5] == "folder" and _calls(env) == []
+    # A row with no pick, or one not offered, is refused; a closed dialog is no path.
+    assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "render_path"})[0] == 400
+    assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "nope"})[0] == 400
+    monkeypatch.setattr(choose.subprocess, "run", lambda argv, **kw: type("R", (), {"returncode": 1, "stdout": b""})())
+    assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "solver_path"}) == (200, {"path": None})
+    monkeypatch.setattr(choose, "_tool", lambda: None)
+    assert _req(env["web"], "GET", "/hub/api/doctor")[1]["choose"] is False
+    assert _req(env["web"], "POST", "/hub/api/doctor/choose", body={"key": "solver_path"})[0] == 400
+
+
+def test_an_edit_may_carry_a_hint_for_the_empty_field():
+    rows = parse_doctor_rows(json.dumps([
+        {"name": "a", "ok": False, "edit": {"key": "a_path", "kind": "path", "hint": " path/to/solver (has bin/solve) "}},
+        {"name": "b", "ok": False, "edit": {"key": "b_path", "kind": "path", "hint": "x" * 121}},
+        {"name": "c", "ok": False, "edit": {"key": "c_path", "kind": "path", "hint": "a\nb"}},
+        {"name": "d", "ok": False, "edit": {"key": "d_path", "kind": "path", "hint": 3}},
+    ]))
+    assert [r["edit"].get("hint") for r in rows] == ["path/to/solver (has bin/solve)", None, None, None]
