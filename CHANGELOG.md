@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.7] — 2026-12-04
+
+### Changed
+- Hub: a new session's settings sit at the foot of the form, directly above the request, where they were at its top with the space below them empty. Settings taller than the form (Advanced or the tool picker open) start at the top and scroll, as before.
+- Hub: the form's section heading ("Configuration") is a small uppercase label with a rule to the edge, apart from the rows' own labels.
+
 ## [0.4.6] — 2026-12-03
 
 ### Added
