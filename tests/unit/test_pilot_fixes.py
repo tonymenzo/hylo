@@ -107,3 +107,37 @@ def test_claude_engine_tells_the_agent_about_a_live_grant(tmp_path):
     finally:
         patcher.stop()
         rt.shutdown()
+
+
+def test_prompt_lists_the_bundles_an_agent_holds_but_is_not_served():
+    from hylo.prompts import build_system_prompt
+    from hylo.toolbase import held_brief
+
+    hub = _hub(FakeServers())
+    rt = Runtime(toolbase=hub)
+    root = rt.record_for(rt.root(AgentSpec(role_prompt="r")))
+    brief = held_brief(hub, rt, root)
+    assert "## Tool bundles you hold" in brief
+    assert "- `hep/llp`: " in brief and "Pythia" in brief and "MadGraph" in brief
+    assert brief in build_system_prompt(root, rt, "orchestral")
+    # A bundle the toolkit describes is listed by that description, not its tools.
+    hub.catalog().get("hep").bundle_descriptions["llp"] = "Long-lived particle yields."
+    described = held_brief(hub, rt, root)
+    assert "- `hep/llp`: Long-lived particle yields." in described and "- `hep/mg5`: MadGraph" in described
+    # A worker is served all it holds, so it gets no list.
+    kid = rt.record_for(rt._spawn(parent=root.addr, spec=AgentSpec(role_prompt="c", toolkits=parse_toolkits(["hep/llp"]))))
+    assert held_brief(hub, rt, kid) == ""
+    assert "## Tool bundles you hold" not in build_system_prompt(kid, rt, "orchestral")
+    rt.shutdown()
+
+
+def test_bundle_descriptions_are_read_from_the_manifest():
+    from hylo.toolbase import bundle_descriptions
+
+    manifest = {"bundles": {
+        "llp": {"deps": [], "description": " Long-lived particle yields. "},
+        "mg5": {"description": "Parton-level events.\nMore."},
+        "bare": {}, "bad": None, "empty": {"description": ""}, "n": {"description": 3},
+    }}
+    assert bundle_descriptions(manifest) == {"llp": "Long-lived particle yields.", "mg5": "Parton-level events."}
+    assert bundle_descriptions({}) == {} and bundle_descriptions({"bundles": ["x"]}) == {}

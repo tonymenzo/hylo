@@ -257,6 +257,8 @@ class ToolkitInfo:
     # keys each one needs. Granting them is allowed (the tools will
     # simply not appear); the catalog flags them so a curator can tell.
     unavailable_bundles: dict[str, list[str]] = field(default_factory=dict)
+    # One line per bundle, where the manifest gives one (``bundles.<name>.description``).
+    bundle_descriptions: dict[str, str] = field(default_factory=dict)
     # The installed toolkit's directory (skills are read from it).
     path: Path | None = None
 
@@ -1062,6 +1064,44 @@ def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def held_brief(hub: "ToolbaseHub", runtime: "Runtime", record: "AgentRecord") -> str:
+    """System-prompt section listing the bundles an agent holds, each with
+    its description (or, where the toolkit gives none, its tools), when it
+    holds tools it isn't served. An agent that starts
+    with few tools has otherwise no sign the rest exist until it calls
+    ``ToolCatalog``. Empty when it is served all it holds."""
+    try:
+        catalog = hub.catalog()
+        authority = hub.authority_of(runtime, record.addr)
+        held = servable_tools(authority, catalog)
+        served = servable_tools(hub.toolset_of(record.spec), catalog)
+    except Exception:
+        return ""
+    if not any(set(names) - set(served.get(kit, ())) for kit, names in held.items()):
+        return ""
+    lines = ["", "## Tool bundles you hold", ""]
+    lines.append(
+        "These are yours to take. Grant a whole bundle as `<toolkit>/<bundle>`, "
+        "or one tool as `<toolkit>__<tool>`; `ToolCatalog(toolkit=\"x\")` "
+        "describes each tool."
+    )
+    lines.append("")
+    for kit, names in held.items():
+        info = catalog.get(kit)
+        mine, listed = set(names), set()
+        # Only bundles held in full: a bundle that shares a tool with one
+        # the agent holds isn't its to grant.
+        for bundle, tools in info.bundles.items():
+            if tools and set(tools) <= mine:
+                about = info.bundle_descriptions.get(bundle) or ", ".join(tools)
+                lines.append(f"- `{kit}/{bundle}`: {about}")
+                listed.update(tools)
+        loose = sorted(mine - listed)
+        if loose:
+            lines.append(f"- `{kit}` (single tools): " + ", ".join(loose))
+    return "\n".join(lines) + "\n"
+
+
 def describe_catalog(
     catalog: Catalog,
     authority: Toolset,
@@ -1207,6 +1247,7 @@ def load_toolbase_catalog(
             description=str(manifest.get("description") or ""),
             path=Path(disc.path),
         )
+        info.bundle_descriptions = bundle_descriptions(manifest)
         for entry in manifest.get("tools") or []:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 continue
@@ -1241,6 +1282,18 @@ def load_toolbase_catalog(
         )
         catalog.toolkits[info.name] = info
     return catalog
+
+
+def bundle_descriptions(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """One line per bundle from a toolkit manifest, where its entry gives
+    a ``description`` (toolbase 0.18.1 and later accept the key)."""
+    out: dict[str, str] = {}
+    declared = manifest.get("bundles")
+    for bundle, entry in (declared.items() if isinstance(declared, dict) else ()):
+        text = entry.get("description") if isinstance(entry, dict) else None
+        if isinstance(text, str) and text.strip():
+            out[str(bundle)] = _first_line(text)
+    return out
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
