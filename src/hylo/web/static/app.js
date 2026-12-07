@@ -995,6 +995,36 @@
       if (call) (this.run || (this.run = [])).push(el);
       return el;
     }
+    /** What the agent can call changed. Each announcement carries the whole set, most of it
+     *  what the last one said: the line says what was added or taken away, and opens to the
+     *  whole. The first one, with nothing to compare with, gives the counts. */
+    toolkitsLine(tools, skills) {
+      const before = this.kits;
+      this.kits = { tools: new Set(tools), skills: new Set(skills) };
+      const short = (names) => names.map(toolName).join(", ");
+      const delta = (now, was) => ({ added: now.filter((n) => !was.has(n)), gone: [...was].filter((n) => !now.includes(n)) });
+      const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      const parts = [];
+      if (!before) parts.push(h("span", null, `${plural(tools.length, "tool")}, ${plural(skills.length, "skill")}`));
+      else {
+        const t = delta(tools, before.tools), k = delta(skills, before.skills);
+        if (t.added.length) parts.push(h("span", null, `+${plural(t.added.length, "tool")} `, h("span", { class: "kits", text: short(t.added) })));
+        if (t.gone.length) parts.push(h("span", null, `−${plural(t.gone.length, "tool")} `, h("span", { class: "kits", text: short(t.gone) })));
+        if (k.added.length) parts.push(h("span", null, `+${plural(k.added.length, "skill")} `, h("span", { class: "kits", text: k.added.join(", ") })));
+        if (k.gone.length) parts.push(h("span", null, `−${plural(k.gone.length, "skill")} `, h("span", { class: "kits", text: k.gone.join(", ") })));
+        if (!parts.length) parts.push(h("span", null, "unchanged"));
+      }
+      // Opened: everything held now, tools under the toolkit they come from.
+      const byKit = new Map();
+      for (const n of tools) { const p = toolParts(n); const key = p.kit || ""; byKit.set(key, [...(byKit.get(key) || []), p.tool]); }
+      const whole = h("div", { class: "kits-all" },
+        [...byKit].map(([kit, names]) => h("div", null, kit ? h("span", { class: "kit", text: `${kit} ` }) : null, names.join(", "))),
+        skills.length ? h("div", null, h("span", { class: "kit", text: "skills " }), skills.join(", ")) : null,
+        !tools.length && !skills.length ? h("div", { text: "(none)" }) : null);
+      return h("details", { class: "metablk kitsline" },
+        h("summary", null, h("span", { class: "what", text: "⚒ toolkits" }), parts.flatMap((p, i) => (i ? [h("span", { class: "sep", text: "·" }), p] : [p]))),
+        whole);
+    }
     /** The calls since the last text are over: a long run of them becomes one line that opens,
      *  so the conversation reads through. A short run stays as it is, and so does the run the
      *  agent is still working on. */
@@ -1075,9 +1105,7 @@
             text: `⟳ LLM call failed (${(ev.error || "").split(":")[0] || "error"}); retry ${ev.attempt}/${ev.max} in ${Math.round(ev.delay_s || 0)}s` }), ev.ts);
           return;
         case "toolkits":
-          this.block(h("div", { class: "metablk" }, "⚒ toolkits now: ",
-            h("span", { class: "kits", text: (ev.tools || []).join(", ") || "(none)" }),
-            ev.skills?.length ? h("div", null, "✦ skills: ", h("span", { class: "kits", text: ev.skills.join(", ") })) : null), ev.ts);
+          this.block(this.toolkitsLine(ev.tools || [], ev.skills || []), ev.ts);
           return;
         default: return; // user (driver-wrapped prompt), perm_probe, spawned, unknown
       }

@@ -378,6 +378,17 @@ code, .mono { font-family: var(--mono); }
 /* What the agent says stands apart from what it runs: room above and below its text. */
 .blk.resp { margin-top: 18px; margin-bottom: 18px; }
 .blk.resp:first-child { margin-top: 0; }
+/* What the agent can call changed: one line saying what was added, which opens to all it holds. */
+.kitsline > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; border-radius: 4px; }
+.kitsline > summary::-webkit-details-marker { display: none; }
+.kitsline > summary:hover { background: var(--bg-2); }
+.kitsline > summary > span { flex: none; }
+.kitsline > summary > span:last-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kitsline > summary .sep { color: var(--faint); }
+.kitsline > summary::after { content: "▸"; margin-left: auto; color: var(--faint); flex: none; padding: 0 4px; }
+.kitsline[open] > summary::after { content: "▾"; }
+.kitsline .kits-all { margin: 4px 0 2px 18px; display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
+.kitsline .kits-all .kit { color: var(--fg); }
 /* A long run of tool calls, folded to one line (app.js, foldRun): it reads as a call does, and opens to the calls. */
 .callrun > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; border-radius: 4px; }
 .callrun > summary::-webkit-details-marker { display: none; }
