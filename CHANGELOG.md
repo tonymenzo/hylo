@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.8] — 2026-12-06
+
+### Added
+- An agent that holds tools it is not served is told so in its system prompt: a section lists each bundle it holds in full, by the one-line `description` the toolkit gives the bundle in `toolkit.yaml` (toolbase 0.18.1 accepts the key) or, without one, by its tools. A root that starts with few tools had no sign the rest existed until it called `ToolCatalog`. The list is made when the agent starts, from what it holds in that session.
+
 ## [0.4.7] — 2026-12-04
 
 ### Changed
