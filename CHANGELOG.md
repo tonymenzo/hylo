@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.9] — 2026-12-07
+
+### Changed
+- Hub: the Claude model menu lists every model the account offers. After the aliases come the models it lists by their own names (earlier versions), which were left out. Until the account's own list is known the menu says "Loading models…", as Codex's does; it used to open on a fixed list of aliases and change a few seconds later. That fallback list now includes `fable`.
+
+### Added
+- Hub: a setup row may carry `url`, an https address its name then links to (a program's home page). Anything that is not a plain https address is dropped.
+
 ## [0.4.8] — 2026-12-06
 
 ### Added
