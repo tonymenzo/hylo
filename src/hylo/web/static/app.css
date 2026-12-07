@@ -1218,9 +1218,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 #side-toggle, #side-open { border: none; padding: 0; background: none; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 #side-toggle { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
 #side-toggle:hover, #side-open:hover { color: var(--green); }
-#side-toggle .chev, #side-open .chev { display: block; width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; }
-#side-toggle .chev { transform: translateX(2px) rotate(45deg); }
-#side-open .chev { transform: translateX(-2px) rotate(225deg); }
+#side-toggle svg, #side-open svg { display: block; flex: none; }
 #side-open { display: none; position: absolute; left: 4px; top: 14px; width: 18px; height: 24px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); z-index: 3; }
 :root[data-panel="closed"] #side-open { display: inline-flex; }
 :root[data-panel="closed"] #app { grid-template-columns: 0 0 1fr; }
