@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Changed
+- Session page: what an agent says stands apart from what it runs. Its text has more room above and below it.
+- Session page: a tool is shown by its own name. `mcp__toolbase__heptapod__MadGraph` reads `MadGraph`, with its toolkit (`heptapod`) small and dim after it; the full name is the name's tooltip. The engine's own tools and hylo's carry no such tag, so a toolkit's tool can be told from a shell command at a glance. Records and the trace keep the full names.
+- Session page: six or more tool calls in a row, with no text between them, fold to one line once the agent has moved on: how many calls, which tools with their counts, and how many failed. It opens to the calls as they were. A shorter run, and the run the agent is working on, stay as they are.
+
 ## [0.4.9] — 2026-12-07
 
 ### Changed

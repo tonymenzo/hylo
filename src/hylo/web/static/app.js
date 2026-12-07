@@ -147,8 +147,20 @@
     }[src];
     return h("span", { class: `chip model ${src}`, title }, withEngine && engine ? `${engine} · ` : "", h("b", { text: label }));
   }
-  const MCP_PREFIX = /^mcp__(hylo|spawn)__/;
-  const toolName = (n) => String(n || "?").replace(MCP_PREFIX, "");
+  // How a tool reaches the agent is plumbing (mcp__toolbase__, mcp__hylo__): a tool is shown by
+  // its own name, and the toolkit or server it comes from is kept beside it, not in it.
+  const MCP_PREFIX = /^mcp__(hylo|spawn|toolbase)__/;
+  /** ``{tool, kit, full}``: the name to show, where the tool comes from (a toolbase toolkit, or
+   *  another MCP server; null for the engine's own and hylo's), and the name as the engine has it. */
+  function toolParts(n) {
+    const full = String(n || "?");
+    const rest = full.replace(MCP_PREFIX, "");
+    const m = /^mcp__(.+?)__(.+)$/.exec(rest) || /^([A-Za-z0-9][A-Za-z0-9_-]*?)__(.+)$/.exec(rest);
+    return m ? { tool: m[2], kit: m[1], full } : { tool: rest, kit: null, full };
+  }
+  const toolName = (n) => toolParts(n).tool;
+  /** A run of this many tool calls or more, with no text between them, folds to one line. */
+  const LONG_RUN = 6;
   function now() {
     if (!S.live) return S.at ?? S.meta?.last_event ?? Date.now() / 1000;
     return Date.now() / 1000;
@@ -455,6 +467,21 @@
     return "ok";
   }
 
+  /** A folded run's line: how many calls, which tools (each once, with its count), and how many failed. */
+  function paintRun(box) {
+    const calls = [...box.querySelectorAll(":scope > .toolcall")];
+    const counts = new Map();
+    for (const c of calls) {
+      const n = c.querySelector(":scope > summary .name")?.textContent.trim() || "tool";
+      counts.set(n, (counts.get(n) || 0) + 1);
+    }
+    const failed = calls.filter((c) => c.classList.contains("failed")).length;
+    const line = box.querySelector(":scope > summary");
+    line.querySelector(".count").textContent = `${calls.length} tool calls`;
+    line.querySelector(".names").textContent = [...counts].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ");
+    line.querySelector(".bad").textContent = failed ? `${failed} failed` : "";
+  }
+
   // Tool calls: one summary line (the command, file or target); the
   // code, diff or output (code.js) one click away.
   function toolCallBlock(name, original, roots, schemas) {
@@ -477,9 +504,11 @@
     if (sum) { sum.text = named(sum.text); sum.extra = named(sum.extra); }
     // The summary: the call's line, and under it while collapsed a
     // line or two of what it writes or says.
+    const from = toolParts(name);
     const line = h("span", { class: "callhead" },
       h("span", { class: "glyph", text: "⏺ " }),
-      h("span", { class: "name", text: label }),
+      h("span", { class: "name", text: label, title: from.kit ? from.full : null }),
+      from.kit ? h("span", { class: "kit", text: from.kit }) : null,
       sum
         ? [h("span", { class: "target" + (kind === "shell" ? " cmd" : "") + (sum.dim ? " dimmed" : ""), text: `${sum.prefix ? sum.prefix + " " : ""}${sum.text}` }),
            sum.extra ? h("span", { class: "args", text: sum.extra }) : null]
@@ -958,8 +987,27 @@
       el.classList.add("blk");
       if (sub) el.classList.add("follow");
       if (ts) el.dataset.ts = ts;
+      const call = el.classList.contains("toolcall") || el.classList.contains("toolres");
+      // Anything that is not a call ends the run of calls before it. (Text still arriving does
+      // not, yet: it may turn out empty; finishStream decides.)
+      if (!call && !el.classList.contains("streaming")) this.foldRun();
       this.c.append(el);
+      if (call) (this.run || (this.run = [])).push(el);
       return el;
+    }
+    /** The calls since the last text are over: a long run of them becomes one line that opens,
+     *  so the conversation reads through. A short run stays as it is, and so does the run the
+     *  agent is still working on. */
+    foldRun() {
+      const run = (this.run || []).filter((el) => el.parentElement === this.c);
+      this.run = null;
+      if (run.filter((el) => el.classList.contains("toolcall")).length < LONG_RUN) return;
+      const box = h("details", { class: "callrun blk" },
+        h("summary", null, h("span", { class: "glyph", text: "⏺ " }), h("span", { class: "count" }), h("span", { class: "names" }), h("span", { class: "bad" })));
+      if (run[0].dataset.ts) box.dataset.ts = run[0].dataset.ts;
+      run[0].before(box);
+      box.append(...run);
+      paintRun(box);
     }
     apply(ev) {
       const k = ev.kind;
@@ -1041,6 +1089,7 @@
       this.paintTurn();
     }
     endTurn(ts, errored = false) {
+      this.foldRun();
       this.turn.done = true;
       this.turn.end = ts;
       this.turn.errored = errored;
@@ -1086,6 +1135,7 @@
         st.el.classList.remove("streaming");
         st.el.replaceChildren(renderMarkdown(st.text));
         if (!st.text.trim()) st.el.remove();
+        else this.foldRun();          // the agent said something: the calls before it are a finished run
       }
       this.toolCalls(toolCalls, ts);
     }
@@ -1122,6 +1172,7 @@
           const summary = target.querySelector(":scope > summary");
           (summary.querySelector(":scope > .callhead") || summary).append(h("span", { class: "res-chip" + (res.bad ? " bad" : ""), text: res.chip }));
           if (res.bad) target.classList.add("failed");
+          if (res.bad && target.parentElement?.classList.contains("callrun")) paintRun(target.parentElement);
           if (res.body) target.append(h("div", { class: "resbody" }, res.body));
           const foot = target.querySelector(":scope > .call-foot");
           if (foot) target.append(foot);   // the id and the trace link stay last
