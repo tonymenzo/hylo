@@ -1029,7 +1029,8 @@
     else head = h("div", { class: `doctor-head ${d.ok ? "ok" : "bad"}`, text: d.ok ? "Everything required is in place." : "Something required is missing." });
     const item = (r) => h("li", { class: d.running ? "pending" : `${r.ok ? "ok" : "bad"}${r.required ? "" : " optional"}` },
       h("span", { class: "mark", text: d.running ? "·" : r.ok ? "✓" : r.required ? "✗" : "–", "aria-label": d.running ? "checking" : r.ok ? "ok" : r.required ? "missing" : "not set up" }),
-      h("span", { text: r.name }),
+      r.url ? h("span", {}, h("a", { class: "row-link", href: r.url, target: "_blank", rel: "noopener noreferrer", text: r.name, title: r.url }))
+            : h("span", { text: r.name }),
       r.edit ? Edits.cell(r, d.running, d.choose) : h("span", { class: "detail", text: d.running ? "checking…" : r.detail }),
       h("span", { class: "req", text: r.required ? "required" : "" }));
     // Rows that name a group are shown under its heading, with how many of them are in place;

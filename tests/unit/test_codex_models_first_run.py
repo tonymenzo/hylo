@@ -141,3 +141,36 @@ def test_a_changed_sign_in_asks_codex_again_at_once(tmp_path, monkeypatch):
     assert count.read_text().count("x") == 2
     row, probing = _codex_row(h)
     assert [m["id"] for m in row["models"]] == ["codex/gx-main"] and not probing
+
+
+def test_claude_lists_the_accounts_own_models_after_its_aliases(monkeypatch):
+    from hylo import models
+    from hylo.engines import claude_agent as ca
+
+    monkeypatch.setenv("HYLO_MODEL_PROBE", "0")
+    monkeypatch.setattr(ca, "_MODEL_MAP", {})
+    # Before the account's table is known: the aliases, the newest family among them.
+    assert [e.model for e in models._claude_entries()] == ["default", "opus", "fable", "sonnet", "haiku"]
+    ca._record_models({"models": [
+        {"value": "default", "resolvedModel": "claude-opus-9"}, {"value": "opus", "resolvedModel": "claude-opus-9"},
+        {"value": "fable", "resolvedModel": "claude-fable-9"}, {"value": "claude-fable-8", "resolvedModel": "claude-fable-8"},
+        {"value": "claude-opus-8", "resolvedModel": "claude-opus-8"},
+    ]})
+    entries = models._claude_entries()
+    # An alias's own model is not listed twice; one the account names itself comes after the aliases.
+    assert [e.model for e in entries] == ["default", "opus", "fable", "claude-fable-8", "claude-opus-8"]
+    assert [e.resolves_to for e in entries][:3] == ["claude-opus-9", "claude-opus-9", "claude-fable-9"]
+
+
+def test_the_form_waits_for_claudes_own_table(monkeypatch):
+    monkeypatch.setattr(harness, "start_claude_probe", lambda: True)
+    monkeypatch.setattr(harness, "start_codex_ask", lambda: None)
+    h = harness.Harness(_Logins())
+    claude = lambda out: next(r for r in out["engines"] if r["id"] == "claude_agent")  # noqa: E731
+    monkeypatch.setitem(harness._PROBE, "started", True)
+    monkeypatch.setitem(harness._PROBE, "done", False)
+    out = h.options({"root": {"engine": "claude_agent"}})
+    assert claude(out)["loading"] is True and out["probing"] is True
+    monkeypatch.setitem(harness._PROBE, "done", True)
+    out = h.options({"root": {"engine": "claude_agent"}})
+    assert claude(out)["loading"] is False and out["probing"] is False

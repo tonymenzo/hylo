@@ -188,7 +188,7 @@ def test_hylos_own_listing_starts_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(ca, "_probe_models", lambda *a, **kw: pytest.fail("the hub must not start the CLI to list models"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     monkeypatch.setenv("HYLO_MODEL_PROBE", "0")                           # and nothing in the background either
-    assert [e.id for e in hylo_models("claude_agent", {})] == ["claude/default", "claude/opus", "claude/sonnet", "claude/haiku"]
+    assert [e.id for e in hylo_models("claude_agent", {})] == ["claude/default", "claude/opus", "claude/fable", "claude/sonnet", "claude/haiku"]
     assert hylo_models("codex", {}) == []                                 # no cached list: free text
     (tmp_path / "models_cache.json").write_text('{"models": [{"slug": "gx-main", "priority": 1}, {"slug": "hidden", "visibility": "hide"}]}')
     assert [e.id for e in hylo_models("codex", {})] == ["codex/gx-main"]
