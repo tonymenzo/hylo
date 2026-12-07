@@ -6,6 +6,27 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.10] — 2026-12-07
+
+### Fixed
+- Session page: a chat pane's top edge is level with the agents pane and with a document opened beside it. It sat 6px lower.
+- Session page: the files view's panes are level with the side panel's; they sat 8px lower.
+- Session page: math in a short field of a message between agents is typeset. A value under 100 characters was shown as code, so `$\Gamma = 5\times10^{-8}$ GeV` stayed raw; longer text and plain-text messages were already typeset.
+- Session page: the arrows that open folders in the file tree are a little larger.
+
+### Added
+- Session page: the side panel folds away, from the arrow at the head of its agents pane, and comes back from a small tab at the page's left edge. It stays as you left it.
+- Hub: the list of sessions folds with the same control: the same arrow at the head of the pane, and the same tab once it is folded. Its arrow was drawn a different way and sat off-centre in its box.
+- Session page: the side panel's lower pane shows the activity feed or the files of the selected agent's workspace: its title is the two names, and a click on the other one switches. A folder opens in place; a file opens in the document panel beside the chat. The listing is asked for again every few seconds while a run is live.
+- Session page: the document panel's left edge drags to resize it, and it keeps the width. The chat always keeps room of its own.
+
+### Changed
+- Hub: the records tab is shown only when the records directory holds an export to replay. A project with none had a tab that led to an empty page.
+- Session page: what an agent says stands apart from what it runs. Its text has more room above and below it.
+- Session page: a tool is shown by its own name. `mcp__toolbase__heptapod__MadGraph` reads `MadGraph`, with its toolkit (`heptapod`) small and dim after it; the full name is the name's tooltip. The engine's own tools and hylo's carry no such tag, so a toolkit's tool can be told from a shell command at a glance. Records and the trace keep the full names.
+- Session page: six or more tool calls in a row, with no text between them, fold to one line once the agent has moved on: how many calls, which tools with their counts, and how many failed. It opens to the calls as they were. A shorter run, and the run the agent is working on, stay as they are.
+- Session page: when the tools an agent can call change, one line says what was added or taken away (`⚒ toolkits · +9 tools …`), and opens to everything it holds, tools under their toolkits. Each change used to list the whole set again, skills included, most of it unchanged from the time before.
+
 ## [0.4.9] — 2026-12-07
 
 ### Changed

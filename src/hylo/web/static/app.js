@@ -147,8 +147,20 @@
     }[src];
     return h("span", { class: `chip model ${src}`, title }, withEngine && engine ? `${engine} · ` : "", h("b", { text: label }));
   }
-  const MCP_PREFIX = /^mcp__(hylo|spawn)__/;
-  const toolName = (n) => String(n || "?").replace(MCP_PREFIX, "");
+  // How a tool reaches the agent is plumbing (mcp__toolbase__, mcp__hylo__): a tool is shown by
+  // its own name, and the toolkit or server it comes from is kept beside it, not in it.
+  const MCP_PREFIX = /^mcp__(hylo|spawn|toolbase)__/;
+  /** ``{tool, kit, full}``: the name to show, where the tool comes from (a toolbase toolkit, or
+   *  another MCP server; null for the engine's own and hylo's), and the name as the engine has it. */
+  function toolParts(n) {
+    const full = String(n || "?");
+    const rest = full.replace(MCP_PREFIX, "");
+    const m = /^mcp__(.+?)__(.+)$/.exec(rest) || /^([A-Za-z0-9][A-Za-z0-9_-]*?)__(.+)$/.exec(rest);
+    return m ? { tool: m[2], kit: m[1], full } : { tool: rest, kit: null, full };
+  }
+  const toolName = (n) => toolParts(n).tool;
+  /** A run of this many tool calls or more, with no text between them, folds to one line. */
+  const LONG_RUN = 6;
   function now() {
     if (!S.live) return S.at ?? S.meta?.last_event ?? Date.now() / 1000;
     return Date.now() / 1000;
@@ -455,6 +467,21 @@
     return "ok";
   }
 
+  /** A folded run's line: how many calls, which tools (each once, with its count), and how many failed. */
+  function paintRun(box) {
+    const calls = [...box.querySelectorAll(":scope > .toolcall")];
+    const counts = new Map();
+    for (const c of calls) {
+      const n = c.querySelector(":scope > summary .name")?.textContent.trim() || "tool";
+      counts.set(n, (counts.get(n) || 0) + 1);
+    }
+    const failed = calls.filter((c) => c.classList.contains("failed")).length;
+    const line = box.querySelector(":scope > summary");
+    line.querySelector(".count").textContent = `${calls.length} tool calls`;
+    line.querySelector(".names").textContent = [...counts].map(([n, k]) => (k > 1 ? `${n} ×${k}` : n)).join(", ");
+    line.querySelector(".bad").textContent = failed ? `${failed} failed` : "";
+  }
+
   // Tool calls: one summary line (the command, file or target); the
   // code, diff or output (code.js) one click away.
   function toolCallBlock(name, original, roots, schemas) {
@@ -477,9 +504,11 @@
     if (sum) { sum.text = named(sum.text); sum.extra = named(sum.extra); }
     // The summary: the call's line, and under it while collapsed a
     // line or two of what it writes or says.
+    const from = toolParts(name);
     const line = h("span", { class: "callhead" },
       h("span", { class: "glyph", text: "⏺ " }),
-      h("span", { class: "name", text: label }),
+      h("span", { class: "name", text: label, title: from.kit ? from.full : null }),
+      from.kit ? h("span", { class: "kit", text: from.kit }) : null,
       sum
         ? [h("span", { class: "target" + (kind === "shell" ? " cmd" : "") + (sum.dim ? " dimmed" : ""), text: `${sum.prefix ? sum.prefix + " " : ""}${sum.text}` }),
            sum.extra ? h("span", { class: "args", text: sum.extra }) : null]
@@ -924,6 +953,7 @@
     if (S.view === "graph") { Graph.select(addr); }
     if (S.view === "timeline") Timeline.render();
     if (S.view === "files") Files.open(addr);
+    SideFiles.show();
   }
   function renderTreeSelection() {
     for (const el of document.querySelectorAll("#tree .node")) {
@@ -958,8 +988,57 @@
       el.classList.add("blk");
       if (sub) el.classList.add("follow");
       if (ts) el.dataset.ts = ts;
+      const call = el.classList.contains("toolcall") || el.classList.contains("toolres");
+      // Anything that is not a call ends the run of calls before it. (Text still arriving does
+      // not, yet: it may turn out empty; finishStream decides.)
+      if (!call && !el.classList.contains("streaming")) this.foldRun();
       this.c.append(el);
+      if (call) (this.run || (this.run = [])).push(el);
       return el;
+    }
+    /** What the agent can call changed. Each announcement carries the whole set, most of it
+     *  what the last one said: the line says what was added or taken away, and opens to the
+     *  whole. The first one, with nothing to compare with, gives the counts. */
+    toolkitsLine(tools, skills) {
+      const before = this.kits;
+      this.kits = { tools: new Set(tools), skills: new Set(skills) };
+      const short = (names) => names.map(toolName).join(", ");
+      const delta = (now, was) => ({ added: now.filter((n) => !was.has(n)), gone: [...was].filter((n) => !now.includes(n)) });
+      const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      const parts = [];
+      if (!before) parts.push(h("span", null, `${plural(tools.length, "tool")}, ${plural(skills.length, "skill")}`));
+      else {
+        const t = delta(tools, before.tools), k = delta(skills, before.skills);
+        if (t.added.length) parts.push(h("span", null, `+${plural(t.added.length, "tool")} `, h("span", { class: "kits", text: short(t.added) })));
+        if (t.gone.length) parts.push(h("span", null, `−${plural(t.gone.length, "tool")} `, h("span", { class: "kits", text: short(t.gone) })));
+        if (k.added.length) parts.push(h("span", null, `+${plural(k.added.length, "skill")} `, h("span", { class: "kits", text: k.added.join(", ") })));
+        if (k.gone.length) parts.push(h("span", null, `−${plural(k.gone.length, "skill")} `, h("span", { class: "kits", text: k.gone.join(", ") })));
+        if (!parts.length) parts.push(h("span", null, "unchanged"));
+      }
+      // Opened: everything held now, tools under the toolkit they come from.
+      const byKit = new Map();
+      for (const n of tools) { const p = toolParts(n); const key = p.kit || ""; byKit.set(key, [...(byKit.get(key) || []), p.tool]); }
+      const whole = h("div", { class: "kits-all" },
+        [...byKit].map(([kit, names]) => h("div", null, kit ? h("span", { class: "kit", text: `${kit} ` }) : null, names.join(", "))),
+        skills.length ? h("div", null, h("span", { class: "kit", text: "skills " }), skills.join(", ")) : null,
+        !tools.length && !skills.length ? h("div", { text: "(none)" }) : null);
+      return h("details", { class: "metablk kitsline" },
+        h("summary", null, h("span", { class: "what", text: "⚒ toolkits" }), parts.flatMap((p, i) => (i ? [h("span", { class: "sep", text: "·" }), p] : [p]))),
+        whole);
+    }
+    /** The calls since the last text are over: a long run of them becomes one line that opens,
+     *  so the conversation reads through. A short run stays as it is, and so does the run the
+     *  agent is still working on. */
+    foldRun() {
+      const run = (this.run || []).filter((el) => el.parentElement === this.c);
+      this.run = null;
+      if (run.filter((el) => el.classList.contains("toolcall")).length < LONG_RUN) return;
+      const box = h("details", { class: "callrun blk" },
+        h("summary", null, h("span", { class: "glyph", text: "⏺ " }), h("span", { class: "count" }), h("span", { class: "names" }), h("span", { class: "bad" })));
+      if (run[0].dataset.ts) box.dataset.ts = run[0].dataset.ts;
+      run[0].before(box);
+      box.append(...run);
+      paintRun(box);
     }
     apply(ev) {
       const k = ev.kind;
@@ -1027,9 +1106,7 @@
             text: `⟳ LLM call failed (${(ev.error || "").split(":")[0] || "error"}); retry ${ev.attempt}/${ev.max} in ${Math.round(ev.delay_s || 0)}s` }), ev.ts);
           return;
         case "toolkits":
-          this.block(h("div", { class: "metablk" }, "⚒ toolkits now: ",
-            h("span", { class: "kits", text: (ev.tools || []).join(", ") || "(none)" }),
-            ev.skills?.length ? h("div", null, "✦ skills: ", h("span", { class: "kits", text: ev.skills.join(", ") })) : null), ev.ts);
+          this.block(this.toolkitsLine(ev.tools || [], ev.skills || []), ev.ts);
           return;
         default: return; // user (driver-wrapped prompt), perm_probe, spawned, unknown
       }
@@ -1041,6 +1118,7 @@
       this.paintTurn();
     }
     endTurn(ts, errored = false) {
+      this.foldRun();
       this.turn.done = true;
       this.turn.end = ts;
       this.turn.errored = errored;
@@ -1086,6 +1164,7 @@
         st.el.classList.remove("streaming");
         st.el.replaceChildren(renderMarkdown(st.text));
         if (!st.text.trim()) st.el.remove();
+        else this.foldRun();          // the agent said something: the calls before it are a finished run
       }
       this.toolCalls(toolCalls, ts);
     }
@@ -1122,6 +1201,7 @@
           const summary = target.querySelector(":scope > summary");
           (summary.querySelector(":scope > .callhead") || summary).append(h("span", { class: "res-chip" + (res.bad ? " bad" : ""), text: res.chip }));
           if (res.bad) target.classList.add("failed");
+          if (res.bad && target.parentElement?.classList.contains("callrun")) paintRun(target.parentElement);
           if (res.body) target.append(h("div", { class: "resbody" }, res.body));
           const foot = target.querySelector(":scope > .call-foot");
           if (foot) target.append(foot);   // the id and the trace link stay last
@@ -1848,6 +1928,79 @@
   document.addEventListener("click", (e) => { docFromEvent(e); }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.classList.contains("doclink")) docFromEvent(e); }, true);
 
+  // ---------- the side panel's file tree ----------
+  /** The workspace of the selected agent as a tree, in the side panel's lower pane when
+   *  "files" is chosen there. A folder opens in place; a file opens in the document panel,
+   *  beside the chat. Listings are asked for as folders are opened and again while a run is live. */
+  const SideFiles = {
+    on: false, ws: null, workspaces: [], open: new Set([""]), cache: new Map(), seq: 0, timer: null,
+    box: () => document.getElementById("side-files"),
+    async show() {
+      if (!this.on) return;
+      const seq = ++this.seq;
+      try { this.workspaces = (await api("files/workspaces")).workspaces || []; } catch { /* keep the last list */ }
+      if (seq !== this.seq) return;
+      const mine = (addr) => this.workspaces.find((w) => (w.agents || []).some((a) => a.addr === addr));
+      const ws = mine(S.selected) || (S.snap?.tree && mine(S.snap.tree.addr)) || this.workspaces[0] || null;
+      if ((ws?.id || null) !== this.ws) { this.ws = ws?.id || null; this.open = new Set([""]); this.cache = new Map(); }
+      if (!ws) return fill(this.box(), h("div", { class: "fs-empty", text: "no workspace in this run" }));
+      if (!ws.exists) return fill(this.box(), h("div", { class: "fs-empty", text: S.live ? "nothing written yet" : "not in this copy of the run" }));
+      await Promise.all([...this.open].map((dir) => this.list(dir)));
+      if (seq === this.seq) this.paint();
+    },
+    async list(dir) {
+      try { this.cache.set(dir, (await api("files/list", { addr: this.ws, hidden: "", path: dir })).entries || []); }
+      catch (err) { this.cache.set(dir, { error: err.message }); }
+    },
+    rows(dir, depth, out) {
+      const entries = this.cache.get(dir);
+      if (!entries) return out;
+      if (entries.error) { out.push(h("div", { class: "frow note err", style: `--depth: ${depth}`, text: entries.error })); return out; }
+      for (const e of entries) {
+        const open = e.dir && this.open.has(e.path);
+        out.push(h("div", {
+          class: `frow${e.dir ? " dir" : ""}`, role: "treeitem", tabindex: "0", "aria-expanded": e.dir ? String(open) : null,
+          style: `--depth: ${depth}`, dataset: { path: e.path, dir: e.dir ? "1" : "" }, title: e.path,
+        },
+        h("span", { class: "chev", text: e.dir ? (open ? "▾" : "▸") : "" }),
+        h("span", { class: "fname" }, h("span", { class: "nm", text: e.name + (e.dir ? "/" : "") }))));
+        if (open) this.rows(e.path, depth + 1, out);
+      }
+      if (!entries.length && dir) out.push(h("div", { class: "frow note", style: `--depth: ${depth}`, text: "empty" }));
+      return out;
+    },
+    paint() {
+      const rows = this.rows("", 0, []);
+      fill(this.box(), rows.length ? rows : h("div", { class: "fs-empty", text: "no files yet" }));
+    },
+    async act(row) {
+      const path = row.dataset.path;
+      if (!row.dataset.dir) return Viewer.open(this.ws, path);
+      if (this.open.has(path)) this.open.delete(path);
+      else { this.open.add(path); if (!this.cache.has(path)) await this.list(path); }
+      this.paint();
+      this.box().querySelector(`.frow[data-path="${CSS.escape(path)}"]`)?.focus();
+    },
+    /** Which of the two the lower pane shows; kept for next time. */
+    choose(which) {
+      this.on = which === "files";
+      store.set("hylo-side-tab", this.on ? "files" : "activity");
+      for (const b of document.querySelectorAll(".side-tabs button")) b.setAttribute("aria-selected", String(b.dataset.side === (this.on ? "files" : "activity")));
+      document.getElementById("activity").hidden = this.on;
+      document.querySelector("#activity-pane .act-filters").hidden = this.on;
+      this.box().hidden = !this.on;
+      clearInterval(this.timer);
+      if (this.on) { this.show(); this.timer = setInterval(() => { if (S.live && !document.hidden) this.show(); }, 5000); }
+    },
+    wire() {
+      for (const b of document.querySelectorAll(".side-tabs button")) b.addEventListener("click", () => this.choose(b.dataset.side));
+      const on = (e) => { const row = e.target instanceof Element && e.target.closest(".frow[data-path]"); if (row) { e.preventDefault(); this.act(row); } };
+      this.box().addEventListener("click", on);
+      this.box().addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") on(e); });
+      this.choose(store.get("hylo-side-tab") === "files" ? "files" : "activity");
+    },
+  };
+
   const Files = window.HyloFiles({
     h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
     isLive: () => S.live,
@@ -2495,6 +2648,35 @@
       } else tip.style.display = "none";
     });
     window.addEventListener("mouseup", () => { drag = null; wrap.classList.remove("dragging"); setTimeout(() => (Timeline.dragged = false), 0); });
+
+    // the side panel: folded away or shown, and its lower pane's two faces
+    const flipSide = () => {
+      const closed = document.documentElement.dataset.panel === "closed";
+      if (closed) delete document.documentElement.dataset.panel; else document.documentElement.dataset.panel = "closed";
+      store.set("hylo-side-panel", closed ? "open" : "closed");
+      if (S.view === "timeline") Timeline.render();
+      // The button pressed is gone with its panel, or hidden with its tab: the focus goes to the other.
+      (closed ? $("#side-toggle") : $("#side-open")).focus();
+    };
+    $("#side-toggle").addEventListener("click", flipSide);
+    $("#side-open").addEventListener("click", flipSide);
+    SideFiles.wire();
+
+    // the document panel's width: drag its left edge
+    const doc = $("#doc"), grip = $("#doc-grip");
+    let dz = false;
+    grip.addEventListener("mousedown", (e) => { dz = true; doc.classList.add("resizing"); e.preventDefault(); });
+    window.addEventListener("mousemove", (e) => {
+      if (!dz) return;
+      const main = $("#main").getBoundingClientRect();
+      const w = Math.round(Math.min(main.width - 330, Math.max(280, main.right - 10 - e.clientX)));
+      if (w >= 280) document.documentElement.style.setProperty("--doc-w", `${w}px`);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dz) return;
+      dz = false; doc.classList.remove("resizing");
+      store.set("hylo-doc-w", document.documentElement.style.getPropertyValue("--doc-w").trim());
+    });
 
     // sidebar resize
     const saved = store.get("hylo-sidebar");

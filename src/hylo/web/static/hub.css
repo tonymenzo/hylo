@@ -341,21 +341,21 @@ dl.kv dd, #hub-version { font-size: 11px; }
   display: grid; grid-template-columns: var(--side-w, calc(280 * var(--u))) minmax(0, 1fr); gap: calc(18 * var(--u));
   height: calc(100vh - var(--bar-h) - 52 * var(--u)); min-height: calc(420 * var(--u));
 }
-html[data-side="closed"] #view-sessions.active { --side-w: calc(30 * var(--u)); }
+/* Folded: the tab alone, as near the pane beside it as the session page's is to its chat. */
+html[data-side="closed"] #view-sessions.active { --side-w: 18px; gap: 8px; }
 #view-sessions.no-form.active { grid-template-columns: minmax(0, 1fr); }
 #side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: calc(6 * var(--u)); padding-right: calc(6 * var(--u)); }
 #sessions { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
 #side .pane-foot { flex: none; padding: 0 calc(4 * var(--u)); }
 #side .pane-tools { right: calc(8 * var(--u)); padding: 0 calc(2 * var(--u)); }
-.side-toggle { border: none; width: calc(20 * var(--u)); height: calc(18 * var(--u)); padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--dim); vertical-align: middle; }
-.side-toggle:hover { color: var(--green); }
-.side-toggle .chev { width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateX(1px) rotate(45deg); }
 /* Folded: a rail with the control alone. */
 html[data-side="closed"] #side { border-color: transparent; padding: 0; }
 html[data-side="closed"] #side > :not(.pane-tools) { display: none; }
 html[data-side="closed"] #side .pane-tools { position: static; padding: 0; background: none; text-align: center; }
-html[data-side="closed"] .side-toggle { border: 1px solid var(--faint); border-radius: 6px; width: calc(26 * var(--u)); height: calc(24 * var(--u)); }
-html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate(225deg); }
+/* The control is the session page's own (app.css, .fold-btn and .fold-tab): its arrow while the list
+   is shown, its tab while it is folded, the arrow turned to point the way it will go. */
+html[data-side="closed"] .side-toggle { width: 18px; height: 24px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); }
+html[data-side="closed"] .side-toggle svg { transform: rotate(180deg); }
 #view-sessions.no-form .pane-tools { display: none; }
 
 .sess { position: relative; border-radius: 6px; }
@@ -406,9 +406,9 @@ html[data-side="closed"] .side-toggle .chev { transform: translateX(-1px) rotate
   html[data-side="closed"] #side { border-color: var(--border); padding: calc(12 * var(--u)) calc(6 * var(--u)) calc(2 * var(--u)); }
   html[data-side="closed"] #side > .pane-title { display: block; }
   html[data-side="closed"] #side .pane-tools { position: absolute; background: var(--bg); padding: 0 calc(2 * var(--u)); }
-  html[data-side="closed"] .side-toggle { border: none; width: calc(20 * var(--u)); height: calc(18 * var(--u)); }
-  .side-toggle .chev { transform: translateY(1px) rotate(135deg); }
-  html[data-side="closed"] .side-toggle .chev { transform: translateY(-2px) rotate(-45deg); }
+  html[data-side="closed"] .side-toggle { border: none; width: calc(16 * var(--u)); height: calc(16 * var(--u)); background: none; }
+  .side-toggle svg { transform: rotate(90deg); }
+  html[data-side="closed"] .side-toggle svg { transform: rotate(-90deg); }
   #new-form { height: auto; display: block; }
   #form-body { display: block; overflow: visible; padding: 0; }
   #form-body .pk-summary { top: var(--bar-h); }
