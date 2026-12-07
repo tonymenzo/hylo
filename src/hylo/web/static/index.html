@@ -12,7 +12,6 @@
 <body>
 <div id="app">
   <header id="topbar">
-    <button id="side-toggle" class="icon" title="Hide the side panel" aria-label="Hide the side panel" aria-expanded="true"><span class="chev" aria-hidden="true"></span></button>
     <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
     <div id="session-name" class="dim"></div>
     <span id="mode-badge" class="badge"></span>
@@ -36,6 +35,7 @@
       <h2 class="pane-title">agents <span id="agent-count" class="dim"></span></h2>
       <div class="pane-tools">
         <label class="toggle small" title="Show internal agents (combinator workers)"><input type="checkbox" id="show-internal"> internal</label>
+        <button id="side-toggle" title="Hide the side panel" aria-label="Hide the side panel" aria-expanded="true"><span class="chev" aria-hidden="true"></span></button>
       </div>
       <div id="tree" tabindex="0"></div>
     </section>
@@ -55,6 +55,7 @@
   <div id="resizer" title="Drag to resize"></div>
 
   <main id="main">
+    <button id="side-open" title="Show the side panel" aria-label="Show the side panel" aria-expanded="false"><span class="chev" aria-hidden="true"></span></button>
     <section id="view-chat" class="view active">
       <div id="chat-columns"></div>
     </section>

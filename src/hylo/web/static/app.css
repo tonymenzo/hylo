@@ -1212,12 +1212,20 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .ext-body { flex: 1; min-height: 0; overflow: auto; padding: calc(6 * var(--u)) calc(4 * var(--u)); }
 
 /* ---------- the side panel: folded away, and what its lower pane shows ---------- */
-#side-toggle { margin-right: calc(2 * var(--u)); }
-#side-toggle .chev { display: block; width: calc(7 * var(--u)); height: calc(7 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateX(2px) rotate(45deg); }
-:root[data-panel="closed"] #side-toggle .chev { transform: translateX(-2px) rotate(225deg); }
+/* Folding it is asked for on the panel itself, at the head of its first pane; with the panel away,
+   a small tab at the page's left edge brings it back. Neither is in the top bar, which a hub fills. */
+#tree-pane .pane-tools { display: flex; align-items: center; gap: calc(6 * var(--u)); }
+#side-toggle, #side-open { border: none; padding: 0; background: none; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+#side-toggle { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+#side-toggle:hover, #side-open:hover { color: var(--green); }
+#side-toggle .chev, #side-open .chev { display: block; width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; }
+#side-toggle .chev { transform: translateX(2px) rotate(45deg); }
+#side-open .chev { transform: translateX(-2px) rotate(225deg); }
+#side-open { display: none; position: absolute; left: 4px; top: 14px; width: 18px; height: 24px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); z-index: 3; }
+:root[data-panel="closed"] #side-open { display: inline-flex; }
 :root[data-panel="closed"] #app { grid-template-columns: 0 0 1fr; }
 :root[data-panel="closed"] #sidebar, :root[data-panel="closed"] #resizer { display: none; }
-:root[data-panel="closed"] #main { padding-left: 10px; }
+:root[data-panel="closed"] #main { padding-left: 30px; }
 /* The lower pane's title is its two names: the one shown, and the one a click away. */
 .side-tabs { display: flex; gap: calc(10 * var(--u)); }
 .side-tabs button { border: none; padding: 0; font: inherit; color: var(--faint); background: none; cursor: pointer; }

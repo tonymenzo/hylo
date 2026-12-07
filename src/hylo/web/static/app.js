@@ -2650,20 +2650,16 @@
     window.addEventListener("mouseup", () => { drag = null; wrap.classList.remove("dragging"); setTimeout(() => (Timeline.dragged = false), 0); });
 
     // the side panel: folded away or shown, and its lower pane's two faces
-    const sideToggle = $("#side-toggle");
-    const paintSide = () => {
-      const closed = document.documentElement.dataset.panel === "closed";
-      const say = closed ? "Show the side panel" : "Hide the side panel";
-      sideToggle.title = say; sideToggle.setAttribute("aria-label", say); sideToggle.setAttribute("aria-expanded", String(!closed));
-    };
-    sideToggle.addEventListener("click", () => {
+    const flipSide = () => {
       const closed = document.documentElement.dataset.panel === "closed";
       if (closed) delete document.documentElement.dataset.panel; else document.documentElement.dataset.panel = "closed";
       store.set("hylo-side-panel", closed ? "open" : "closed");
-      paintSide();
       if (S.view === "timeline") Timeline.render();
-    });
-    paintSide();
+      // The button pressed is gone with its panel, or hidden with its tab: the focus goes to the other.
+      (closed ? $("#side-toggle") : $("#side-open")).focus();
+    };
+    $("#side-toggle").addEventListener("click", flipSide);
+    $("#side-open").addEventListener("click", flipSide);
     SideFiles.wire();
 
     // the document panel's width: drag its left edge

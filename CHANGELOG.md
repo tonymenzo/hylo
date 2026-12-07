@@ -15,7 +15,7 @@ this file as its notes.
 - Session page: the arrows that open folders in the file tree are a little larger.
 
 ### Added
-- Session page: the side panel folds away (the button at the left of the top bar), and stays as you left it.
+- Session page: the side panel folds away, from the arrow at the head of its agents pane, and comes back from a small tab at the page's left edge. It stays as you left it.
 - Session page: the side panel's lower pane shows the activity feed or the files of the selected agent's workspace: its title is the two names, and a click on the other one switches. A folder opens in place; a file opens in the document panel beside the chat. The listing is asked for again every few seconds while a run is live.
 - Session page: the document panel's left edge drags to resize it, and it keeps the width. The chat always keeps room of its own.
 
