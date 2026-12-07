@@ -129,3 +129,14 @@ def test_prompt_lists_the_bundles_an_agent_holds_but_is_not_served():
     assert held_brief(hub, rt, kid) == ""
     assert "## Tool bundles you hold" not in build_system_prompt(kid, rt, "orchestral")
     rt.shutdown()
+
+
+def test_bundle_descriptions_are_read_from_the_manifest():
+    from hylo.toolbase import bundle_descriptions
+
+    manifest = {
+        "bundles": {"llp": {"deps": []}, "mg5": {"description": "Parton-level events.\nMore."}, "bad": None},
+        "bundle_descriptions": {"llp": " Long-lived particle yields. ", "empty": "", "n": 3},
+    }
+    assert bundle_descriptions(manifest) == {"mg5": "Parton-level events.", "llp": "Long-lived particle yields."}
+    assert bundle_descriptions({}) == {} and bundle_descriptions({"bundle_descriptions": ["x"]}) == {}

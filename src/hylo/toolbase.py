@@ -257,7 +257,7 @@ class ToolkitInfo:
     # keys each one needs. Granting them is allowed (the tools will
     # simply not appear); the catalog flags them so a curator can tell.
     unavailable_bundles: dict[str, list[str]] = field(default_factory=dict)
-    # One line per bundle, where the manifest gives one (``bundles.<name>.description``).
+    # One line per bundle, where the manifest gives one (``bundle_descriptions``).
     bundle_descriptions: dict[str, str] = field(default_factory=dict)
     # The installed toolkit's directory (skills are read from it).
     path: Path | None = None
@@ -1247,11 +1247,7 @@ def load_toolbase_catalog(
             description=str(manifest.get("description") or ""),
             path=Path(disc.path),
         )
-        declared = manifest.get("bundles")
-        for bundle, entry in (declared.items() if isinstance(declared, dict) else ()):
-            text = entry.get("description") if isinstance(entry, dict) else None
-            if isinstance(text, str) and text.strip():
-                info.bundle_descriptions[str(bundle)] = _first_line(text)
+        info.bundle_descriptions = bundle_descriptions(manifest)
         for entry in manifest.get("tools") or []:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 continue
@@ -1286,6 +1282,24 @@ def load_toolbase_catalog(
         )
         catalog.toolkits[info.name] = info
     return catalog
+
+
+def bundle_descriptions(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """One line per bundle from a toolkit manifest: the top-level
+    ``bundle_descriptions`` map, or a ``description`` in a bundle's own
+    entry (toolbase 0.18 rejects that key there, so the map is the one
+    that installs today)."""
+    out: dict[str, str] = {}
+    declared = manifest.get("bundles")
+    for bundle, entry in (declared.items() if isinstance(declared, dict) else ()):
+        text = entry.get("description") if isinstance(entry, dict) else None
+        if isinstance(text, str) and text.strip():
+            out[str(bundle)] = _first_line(text)
+    flat = manifest.get("bundle_descriptions")
+    for bundle, text in (flat.items() if isinstance(flat, dict) else ()):
+        if isinstance(text, str) and text.strip():
+            out[str(bundle)] = _first_line(text)
+    return out
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
