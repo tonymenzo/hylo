@@ -120,6 +120,10 @@ def test_prompt_lists_the_bundles_an_agent_holds_but_is_not_served():
     assert "## Tool bundles you hold" in brief
     assert "- `hep/llp`: " in brief and "Pythia" in brief and "MadGraph" in brief
     assert brief in build_system_prompt(root, rt, "orchestral")
+    # A bundle the toolkit describes is listed by that description, not its tools.
+    hub.catalog().get("hep").bundle_descriptions["llp"] = "Long-lived particle yields."
+    described = held_brief(hub, rt, root)
+    assert "- `hep/llp`: Long-lived particle yields." in described and "- `hep/mg5`: MadGraph" in described
     # A worker is served all it holds, so it gets no list.
     kid = rt.record_for(rt._spawn(parent=root.addr, spec=AgentSpec(role_prompt="c", toolkits=parse_toolkits(["hep/llp"]))))
     assert held_brief(hub, rt, kid) == ""

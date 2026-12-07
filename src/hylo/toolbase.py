@@ -257,6 +257,8 @@ class ToolkitInfo:
     # keys each one needs. Granting them is allowed (the tools will
     # simply not appear); the catalog flags them so a curator can tell.
     unavailable_bundles: dict[str, list[str]] = field(default_factory=dict)
+    # One line per bundle, where the manifest gives one (``bundles.<name>.description``).
+    bundle_descriptions: dict[str, str] = field(default_factory=dict)
     # The installed toolkit's directory (skills are read from it).
     path: Path | None = None
 
@@ -1064,7 +1066,8 @@ def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
 
 def held_brief(hub: "ToolbaseHub", runtime: "Runtime", record: "AgentRecord") -> str:
     """System-prompt section listing the bundles an agent holds, each with
-    its tools, when it holds tools it isn't served. An agent that starts
+    its description (or, where the toolkit gives none, its tools), when it
+    holds tools it isn't served. An agent that starts
     with few tools has otherwise no sign the rest exist until it calls
     ``ToolCatalog``. Empty when it is served all it holds."""
     try:
@@ -1090,7 +1093,8 @@ def held_brief(hub: "ToolbaseHub", runtime: "Runtime", record: "AgentRecord") ->
         # the agent holds isn't its to grant.
         for bundle, tools in info.bundles.items():
             if tools and set(tools) <= mine:
-                lines.append(f"- `{kit}/{bundle}`: " + ", ".join(tools))
+                about = info.bundle_descriptions.get(bundle) or ", ".join(tools)
+                lines.append(f"- `{kit}/{bundle}`: {about}")
                 listed.update(tools)
         loose = sorted(mine - listed)
         if loose:
@@ -1243,6 +1247,11 @@ def load_toolbase_catalog(
             description=str(manifest.get("description") or ""),
             path=Path(disc.path),
         )
+        declared = manifest.get("bundles")
+        for bundle, entry in (declared.items() if isinstance(declared, dict) else ()):
+            text = entry.get("description") if isinstance(entry, dict) else None
+            if isinstance(text, str) and text.strip():
+                info.bundle_descriptions[str(bundle)] = _first_line(text)
         for entry in manifest.get("tools") or []:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 continue
