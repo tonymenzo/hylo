@@ -311,3 +311,12 @@ def test_an_edit_may_carry_a_hint_for_the_empty_field():
         {"name": "d", "ok": False, "edit": {"key": "d_path", "kind": "path", "hint": 3}},
     ]))
     assert [r["edit"].get("hint") for r in rows] == ["path/to/solver (has bin/solve)", None, None, None]
+
+
+def test_a_rows_name_may_link_to_an_https_address_and_nothing_else():
+    [row] = parse_doctor_rows(json.dumps([{"name": "Pythia 8", "ok": True, "url": "https://pythia.org/"}]))
+    assert row["url"] == "https://pythia.org/"
+    for bad in ["http://pythia.org/", "javascript:alert(1)", "https://pythia.org/ x", "https://", "file:///etc/passwd",
+                "https://a.example/\"onmouseover=", 7, None, "https://user:pw@a.example/"]:
+        [row] = parse_doctor_rows(json.dumps([{"name": "n", "ok": True, "url": bad}]))
+        assert "url" not in row, bad

@@ -390,7 +390,7 @@ def _claude_available() -> bool:
     return _claude_agent_available()
 
 
-_CLAUDE_ALIASES = ("default", "opus", "sonnet", "haiku")
+_CLAUDE_ALIASES = ("default", "opus", "fable", "sonnet", "haiku")
 _CATALOG_ENGINES = frozenset({"orchestral", "claude_agent", "codex"})
 
 
@@ -407,6 +407,10 @@ def _claude_entries(probe: bool = True) -> list[ModelEntry]:
             pass
     table = dict(ca._MODEL_MAP)
     aliases = [a for a in table if table.get(a) and a != table.get(a)] or list(_CLAUDE_ALIASES)
+    # After the aliases, every model the account lists by its own name (an earlier
+    # version, say) that no alias already stands for.
+    stood_for = {table.get(a) for a in aliases}
+    aliases += [m for m in table if m == table.get(m) and m not in stood_for]
     out = []
     for alias in aliases:
         out.append(

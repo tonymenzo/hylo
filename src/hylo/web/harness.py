@@ -333,7 +333,11 @@ class Harness:
                     row["default_model"] = None
             row["models"] = [_row(e) for e in entries if not (row["id"] == "claude_agent" and e.model == "default")]
             # Its list is being asked of its program: the form says so and asks again.
-            row["loading"] = row["id"] == "codex" and not entries and _CODEX_ASK["running"]
+            row["loading"] = (row["id"] == "codex" and not entries and _CODEX_ASK["running"]) or (
+                # Claude's aliases are known at once, the account's own table a few seconds
+                # later: until then the list is not the one to choose from.
+                row["id"] == "claude_agent" and self._source is hylo_models and bool(_PROBE["started"] and not _PROBE["done"])
+            )
             row["more"] = row["id"] == "orchestral" and gateways and not ask
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
         models = config.get("models") if isinstance(config.get("models"), dict) else {}

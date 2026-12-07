@@ -598,7 +598,8 @@ def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
     """Rows ``{name, ok, detail, required, group}`` from a JSON array, or
     from one JSON object per line. ``required`` defaults to true. ``group``
     is optional: rows that name one are shown under that heading, in the
-    order the groups first appear."""
+    order the groups first appear. ``url`` is optional too: an https
+    address the row's name links to; one that is anything else is dropped."""
     text = text.strip()
     if not text:
         return []
@@ -626,7 +627,14 @@ def parse_doctor_rows(text: str) -> list[dict[str, Any]]:
         edit = _edit(row.get("edit"))
         if edit is not None:
             rows[-1]["edit"] = edit
+        url = row.get("url")
+        if isinstance(url, str) and ROW_URL.match(url):
+            rows[-1]["url"] = url
     return rows
+
+
+# A row's ``url``: where its name leads (a program's home page). https only, and plain.
+ROW_URL = re.compile(r"https://[A-Za-z0-9.-]{1,120}(?:/[A-Za-z0-9._~%/#?=&+@-]{0,200})?\Z")
 
 
 def _edit(raw: Any) -> dict[str, str] | None:
