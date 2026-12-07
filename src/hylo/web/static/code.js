@@ -714,6 +714,8 @@
 
   /** Arguments as labelled fields: short values inline, multi-line
    *  strings as code (or prose), objects as highlighted JSON. */
+  /** Whether a string holds LaTeX math: $…$, $$…$$, \(…\) or \[…\]. */
+  const HAS_MATH = /\$\$[\s\S]+?\$\$|\$(?=[^\s$])(?:\\\$|[^$])*?[^\s\\$]\$(?!\d)|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/;
   function fields(args, { renderMarkdown, prose = false, depth = 0 } = {}) {
     if (!args || typeof args !== "object") return codeBlock(String(args ?? ""), {});
     const box = h("div", { class: "fields" });
@@ -723,7 +725,7 @@
       // A message (``prose``): text reads as text, a list of sentences
       // as a list, a nested record as fields; only code keys stay code.
       if (prose && renderMarkdown && Array.isArray(v) && v.length && v.every((x) => typeof x === "string")) {
-        const short = v.every((x) => x.length <= 40 && !x.includes("\n"));
+        const short = v.every((x) => x.length <= 40 && !x.includes("\n") && !HAS_MATH.test(x));
         box.append(short && v.length <= 6
           ? h("div", { class: "field" }, h("span", { class: "fkey", text: k }), h("span", { class: "fval-list" }, v.map((x) => h("code", { class: "fval", text: x }))))
           : h("div", { class: "field block" }, h("span", { class: "fkey", text: k }),
@@ -749,6 +751,9 @@
         } else {
           box.append(h("div", { class: "field block" }, h("span", { class: "fkey", text: k }), codeBlock(json, { lang: "json" })));
         }
+      } else if (prose && renderMarkdown && typeof v === "string" && !(k in CODE_KEYS) && HAS_MATH.test(v)) {
+        // A short value with math in it is typeset, on the key's own line, not shown as code.
+        box.append(h("div", { class: "field" }, h("span", { class: "fkey", text: k }), h("div", { class: "prose inline" }, renderMarkdown(v))));
       } else {
         box.append(h("div", { class: "field" }, h("span", { class: "fkey", text: k }), h("code", { class: "fval", text: String(v) })));
       }
