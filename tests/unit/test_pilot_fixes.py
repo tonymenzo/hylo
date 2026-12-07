@@ -107,3 +107,21 @@ def test_claude_engine_tells_the_agent_about_a_live_grant(tmp_path):
     finally:
         patcher.stop()
         rt.shutdown()
+
+
+def test_prompt_lists_the_bundles_an_agent_holds_but_is_not_served():
+    from hylo.prompts import build_system_prompt
+    from hylo.toolbase import held_brief
+
+    hub = _hub(FakeServers())
+    rt = Runtime(toolbase=hub)
+    root = rt.record_for(rt.root(AgentSpec(role_prompt="r")))
+    brief = held_brief(hub, rt, root)
+    assert "## Tool bundles you hold" in brief
+    assert "- `hep/llp`: " in brief and "Pythia" in brief and "MadGraph" in brief
+    assert brief in build_system_prompt(root, rt, "orchestral")
+    # A worker is served all it holds, so it gets no list.
+    kid = rt.record_for(rt._spawn(parent=root.addr, spec=AgentSpec(role_prompt="c", toolkits=parse_toolkits(["hep/llp"]))))
+    assert held_brief(hub, rt, kid) == ""
+    assert "## Tool bundles you hold" not in build_system_prompt(kid, rt, "orchestral")
+    rt.shutdown()

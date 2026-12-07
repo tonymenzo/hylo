@@ -138,10 +138,11 @@ def build_system_prompt(record: "AgentRecord", runtime: "Runtime", engine: str) 
     prompt = _for_capability(prompt, spawn, root)
     hub = getattr(runtime, "toolbase", None)
     if hub is not None:
-        from hylo.toolbase import TOOLKIT_GUIDANCE, toolkit_brief
+        from hylo.toolbase import TOOLKIT_GUIDANCE, held_brief, toolkit_brief
 
         prompt += "\n" + _for_capability(TOOLKIT_GUIDANCE, spawn, root)
         prompt += toolkit_brief(hub, record.spec, engine)
+        prompt += held_brief(hub, runtime, record)
     if spawn and getattr(runtime, "models", None) is not None:
         from hylo.models import MODEL_GUIDANCE
 

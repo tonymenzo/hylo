@@ -1062,6 +1062,42 @@ def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def held_brief(hub: "ToolbaseHub", runtime: "Runtime", record: "AgentRecord") -> str:
+    """System-prompt section listing the bundles an agent holds, each with
+    its tools, when it holds tools it isn't served. An agent that starts
+    with few tools has otherwise no sign the rest exist until it calls
+    ``ToolCatalog``. Empty when it is served all it holds."""
+    try:
+        catalog = hub.catalog()
+        authority = hub.authority_of(runtime, record.addr)
+        held = servable_tools(authority, catalog)
+        served = servable_tools(hub.toolset_of(record.spec), catalog)
+    except Exception:
+        return ""
+    if not any(set(names) - set(served.get(kit, ())) for kit, names in held.items()):
+        return ""
+    lines = ["", "## Tool bundles you hold", ""]
+    lines.append(
+        "These are yours to take. Grant a whole bundle as `<toolkit>/<bundle>`, "
+        "or one tool as `<toolkit>__<tool>`; `ToolCatalog(toolkit=\"x\")` "
+        "describes each tool."
+    )
+    lines.append("")
+    for kit, names in held.items():
+        info = catalog.get(kit)
+        mine, listed = set(names), set()
+        # Only bundles held in full: a bundle that shares a tool with one
+        # the agent holds isn't its to grant.
+        for bundle, tools in info.bundles.items():
+            if tools and set(tools) <= mine:
+                lines.append(f"- `{kit}/{bundle}`: " + ", ".join(tools))
+                listed.update(tools)
+        loose = sorted(mine - listed)
+        if loose:
+            lines.append(f"- `{kit}` (single tools): " + ", ".join(loose))
+    return "\n".join(lines) + "\n"
+
+
 def describe_catalog(
     catalog: Catalog,
     authority: Toolset,
