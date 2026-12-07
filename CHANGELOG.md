@@ -8,6 +8,9 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Fixed
+- Session page: a chat pane's top edge is level with the agents pane and with a document opened beside it. It sat 6px lower.
+
 ### Changed
 - Session page: what an agent says stands apart from what it runs. Its text has more room above and below it.
 - Session page: a tool is shown by its own name. `mcp__toolbase__heptapod__MadGraph` reads `MadGraph`, with its toolkit (`heptapod`) small and dim after it; the full name is the name's tooltip. The engine's own tools and hylo's carry no such tag, so a toolkit's tool can be told from a shell command at a glance. Records and the trace keep the full names.

@@ -349,7 +349,8 @@ code, .mono { font-family: var(--mono); }
 /* ---------- chat ---------- */
 
 #view-chat { flex-direction: column; }
-#chat-columns { display: flex; gap: 12px; flex: 1; min-height: 0; padding-top: 6px; }
+/* No space above the columns: a chat pane's top edge is level with the sidebar's first pane and the document's. */
+#chat-columns { display: flex; gap: 12px; flex: 1; min-height: 0; }
 .chat {
   flex: 1 1 0; min-width: 300px;
   display: flex; flex-direction: column;
@@ -385,6 +386,8 @@ code, .mono { font-family: var(--mono); }
 .kitsline > summary > span { flex: none; }
 .kitsline > summary > span:last-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kitsline > summary .sep { color: var(--faint); }
+/* The label in the colour of the names it introduces: a change of tools is easy to find. */
+.kitsline > summary .what { color: var(--cyan); }
 .kitsline > summary::after { content: "▸"; margin-left: auto; color: var(--faint); flex: none; padding: 0 4px; }
 .kitsline[open] > summary::after { content: "▾"; }
 .kitsline .kits-all { margin: 4px 0 2px 18px; display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
