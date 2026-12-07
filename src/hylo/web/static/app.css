@@ -1209,12 +1209,33 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .ext-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ext-body { flex: 1; min-height: 0; overflow: auto; padding: calc(6 * var(--u)) calc(4 * var(--u)); }
 
+/* ---------- the side panel: folded away, and what its lower pane shows ---------- */
+#side-toggle { margin-right: calc(2 * var(--u)); }
+#side-toggle .chev { display: block; width: calc(7 * var(--u)); height: calc(7 * var(--u)); border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateX(2px) rotate(45deg); }
+:root[data-panel="closed"] #side-toggle .chev { transform: translateX(-2px) rotate(225deg); }
+:root[data-panel="closed"] #app { grid-template-columns: 0 0 1fr; }
+:root[data-panel="closed"] #sidebar, :root[data-panel="closed"] #resizer { display: none; }
+:root[data-panel="closed"] #main { padding-left: 10px; }
+/* The lower pane's title is its two names: the one shown, and the one a click away. */
+.side-tabs { display: flex; gap: calc(10 * var(--u)); }
+.side-tabs button { border: none; padding: 0; font: inherit; color: var(--faint); background: none; cursor: pointer; }
+.side-tabs button[aria-selected="true"] { color: inherit; cursor: default; }
+.side-tabs button:hover { color: var(--green); }
+.side-tabs button:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; border-radius: 3px; }
+#side-files { overflow: auto; flex: 1; min-height: 0; font-size: 12.5px; padding: 2px 0 6px; }
+#side-files .frow .fmeta { display: none; }
+
 /* ---------- the document panel, beside the chat ---------- */
-#main.with-doc > .view { width: calc(100% - var(--doc-w, min(54%, 980px)) - 12px); }
+/* The width it was dragged to, or its own; never so wide that the chat has no room. */
+#main { --doc-eff: min(var(--doc-w, min(54%, 980px)), calc(100% - 340px)); }
+#main.with-doc > .view { width: calc(100% - var(--doc-eff) - 12px); }
 #doc {
-  position: absolute; top: 14px; right: 10px; bottom: 10px; width: var(--doc-w, min(54%, 980px));
+  position: absolute; top: 14px; right: 10px; bottom: 10px; width: var(--doc-eff);
   display: flex; flex-direction: column; z-index: 4; padding: 12px 10px 10px;
 }
+/* Its left edge drags: the panel takes the width, and the chat what is left. */
+#doc-grip { position: absolute; left: -9px; top: 0; bottom: 0; width: 12px; cursor: col-resize; z-index: 5; }
+#doc-grip:hover, #doc.resizing > #doc-grip { background: var(--green-soft); border-radius: 4px; }
 #doc-head { display: flex; align-items: center; gap: calc(10 * var(--u)); padding: 0 calc(2 * var(--u)) calc(8 * var(--u)); min-width: 0; }
 .doc-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .doc-name b, .doc-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

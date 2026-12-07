@@ -12,6 +12,7 @@
 <body>
 <div id="app">
   <header id="topbar">
+    <button id="side-toggle" class="icon" title="Hide the side panel" aria-label="Hide the side panel" aria-expanded="true"><span class="chev" aria-hidden="true"></span></button>
     <div class="brand"><span class="dot pulse-green"></span><span data-brand>hylo</span></div>
     <div id="session-name" class="dim"></div>
     <span id="mode-badge" class="badge"></span>
@@ -39,13 +40,16 @@
       <div id="tree" tabindex="0"></div>
     </section>
     <section class="pane" id="activity-pane">
-      <h2 class="pane-title">activity</h2>
+      <h2 class="pane-title side-tabs" role="tablist" aria-label="What this pane shows">
+        <button role="tab" data-side="activity" aria-selected="true">activity</button><button role="tab" data-side="files" aria-selected="false">files</button>
+      </h2>
       <div class="pane-tools act-filters" role="group" aria-label="Show in the activity feed">
         <button data-f="msg" title="Messages between agents">messages</button>
         <button data-f="tool" title="Tool calls">tools</button>
         <button data-f="life" title="Spawns, ends and errors">events</button>
       </div>
       <div id="activity" aria-live="polite"></div>
+      <div id="side-files" role="tree" aria-label="Files of the selected agent's workspace" hidden></div>
     </section>
   </aside>
   <div id="resizer" title="Drag to resize"></div>
@@ -146,6 +150,7 @@
       </div>
     </section>
     <aside id="doc" class="pane" hidden aria-label="Document">
+      <div id="doc-grip" title="Drag to resize" aria-hidden="true"></div>
       <h2 class="pane-title">document</h2>
       <header id="doc-head"></header>
       <div id="doc-body"></div>

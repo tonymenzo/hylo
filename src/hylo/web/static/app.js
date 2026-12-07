@@ -953,6 +953,7 @@
     if (S.view === "graph") { Graph.select(addr); }
     if (S.view === "timeline") Timeline.render();
     if (S.view === "files") Files.open(addr);
+    SideFiles.show();
   }
   function renderTreeSelection() {
     for (const el of document.querySelectorAll("#tree .node")) {
@@ -1927,6 +1928,79 @@
   document.addEventListener("click", (e) => { docFromEvent(e); }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.classList.contains("doclink")) docFromEvent(e); }, true);
 
+  // ---------- the side panel's file tree ----------
+  /** The workspace of the selected agent as a tree, in the side panel's lower pane when
+   *  "files" is chosen there. A folder opens in place; a file opens in the document panel,
+   *  beside the chat. Listings are asked for as folders are opened and again while a run is live. */
+  const SideFiles = {
+    on: false, ws: null, workspaces: [], open: new Set([""]), cache: new Map(), seq: 0, timer: null,
+    box: () => document.getElementById("side-files"),
+    async show() {
+      if (!this.on) return;
+      const seq = ++this.seq;
+      try { this.workspaces = (await api("files/workspaces")).workspaces || []; } catch { /* keep the last list */ }
+      if (seq !== this.seq) return;
+      const mine = (addr) => this.workspaces.find((w) => (w.agents || []).some((a) => a.addr === addr));
+      const ws = mine(S.selected) || (S.snap?.tree && mine(S.snap.tree.addr)) || this.workspaces[0] || null;
+      if ((ws?.id || null) !== this.ws) { this.ws = ws?.id || null; this.open = new Set([""]); this.cache = new Map(); }
+      if (!ws) return fill(this.box(), h("div", { class: "fs-empty", text: "no workspace in this run" }));
+      if (!ws.exists) return fill(this.box(), h("div", { class: "fs-empty", text: S.live ? "nothing written yet" : "not in this copy of the run" }));
+      await Promise.all([...this.open].map((dir) => this.list(dir)));
+      if (seq === this.seq) this.paint();
+    },
+    async list(dir) {
+      try { this.cache.set(dir, (await api("files/list", { addr: this.ws, hidden: "", path: dir })).entries || []); }
+      catch (err) { this.cache.set(dir, { error: err.message }); }
+    },
+    rows(dir, depth, out) {
+      const entries = this.cache.get(dir);
+      if (!entries) return out;
+      if (entries.error) { out.push(h("div", { class: "frow note err", style: `--depth: ${depth}`, text: entries.error })); return out; }
+      for (const e of entries) {
+        const open = e.dir && this.open.has(e.path);
+        out.push(h("div", {
+          class: `frow${e.dir ? " dir" : ""}`, role: "treeitem", tabindex: "0", "aria-expanded": e.dir ? String(open) : null,
+          style: `--depth: ${depth}`, dataset: { path: e.path, dir: e.dir ? "1" : "" }, title: e.path,
+        },
+        h("span", { class: "chev", text: e.dir ? (open ? "▾" : "▸") : "" }),
+        h("span", { class: "fname" }, h("span", { class: "nm", text: e.name + (e.dir ? "/" : "") }))));
+        if (open) this.rows(e.path, depth + 1, out);
+      }
+      if (!entries.length && dir) out.push(h("div", { class: "frow note", style: `--depth: ${depth}`, text: "empty" }));
+      return out;
+    },
+    paint() {
+      const rows = this.rows("", 0, []);
+      fill(this.box(), rows.length ? rows : h("div", { class: "fs-empty", text: "no files yet" }));
+    },
+    async act(row) {
+      const path = row.dataset.path;
+      if (!row.dataset.dir) return Viewer.open(this.ws, path);
+      if (this.open.has(path)) this.open.delete(path);
+      else { this.open.add(path); if (!this.cache.has(path)) await this.list(path); }
+      this.paint();
+      this.box().querySelector(`.frow[data-path="${CSS.escape(path)}"]`)?.focus();
+    },
+    /** Which of the two the lower pane shows; kept for next time. */
+    choose(which) {
+      this.on = which === "files";
+      store.set("hylo-side-tab", this.on ? "files" : "activity");
+      for (const b of document.querySelectorAll(".side-tabs button")) b.setAttribute("aria-selected", String(b.dataset.side === (this.on ? "files" : "activity")));
+      document.getElementById("activity").hidden = this.on;
+      document.querySelector("#activity-pane .act-filters").hidden = this.on;
+      this.box().hidden = !this.on;
+      clearInterval(this.timer);
+      if (this.on) { this.show(); this.timer = setInterval(() => { if (S.live && !document.hidden) this.show(); }, 5000); }
+    },
+    wire() {
+      for (const b of document.querySelectorAll(".side-tabs button")) b.addEventListener("click", () => this.choose(b.dataset.side));
+      const on = (e) => { const row = e.target instanceof Element && e.target.closest(".frow[data-path]"); if (row) { e.preventDefault(); this.act(row); } };
+      this.box().addEventListener("click", on);
+      this.box().addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") on(e); });
+      this.choose(store.get("hylo-side-tab") === "files" ? "files" : "activity");
+    },
+  };
+
   const Files = window.HyloFiles({
     h, fill, api, apiBlob, rawUrl, authHeaders, renderMarkdown,
     isLive: () => S.live,
@@ -2574,6 +2648,39 @@
       } else tip.style.display = "none";
     });
     window.addEventListener("mouseup", () => { drag = null; wrap.classList.remove("dragging"); setTimeout(() => (Timeline.dragged = false), 0); });
+
+    // the side panel: folded away or shown, and its lower pane's two faces
+    const sideToggle = $("#side-toggle");
+    const paintSide = () => {
+      const closed = document.documentElement.dataset.panel === "closed";
+      const say = closed ? "Show the side panel" : "Hide the side panel";
+      sideToggle.title = say; sideToggle.setAttribute("aria-label", say); sideToggle.setAttribute("aria-expanded", String(!closed));
+    };
+    sideToggle.addEventListener("click", () => {
+      const closed = document.documentElement.dataset.panel === "closed";
+      if (closed) delete document.documentElement.dataset.panel; else document.documentElement.dataset.panel = "closed";
+      store.set("hylo-side-panel", closed ? "open" : "closed");
+      paintSide();
+      if (S.view === "timeline") Timeline.render();
+    });
+    paintSide();
+    SideFiles.wire();
+
+    // the document panel's width: drag its left edge
+    const doc = $("#doc"), grip = $("#doc-grip");
+    let dz = false;
+    grip.addEventListener("mousedown", (e) => { dz = true; doc.classList.add("resizing"); e.preventDefault(); });
+    window.addEventListener("mousemove", (e) => {
+      if (!dz) return;
+      const main = $("#main").getBoundingClientRect();
+      const w = Math.round(Math.min(main.width - 330, Math.max(280, main.right - 10 - e.clientX)));
+      if (w >= 280) document.documentElement.style.setProperty("--doc-w", `${w}px`);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dz) return;
+      dz = false; doc.classList.remove("resizing");
+      store.set("hylo-doc-w", document.documentElement.style.getPropertyValue("--doc-w").trim());
+    });
 
     // sidebar resize
     const saved = store.get("hylo-sidebar");
