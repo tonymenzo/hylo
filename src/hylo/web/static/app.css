@@ -1237,7 +1237,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 
 /* ---------- the document panel, beside the chat ---------- */
 /* The width it was dragged to, or its own; never so wide that the chat has no room. */
-#main { --doc-eff: min(var(--doc-w, min(54%, 980px)), calc(100% - 340px)); }
+/* (In units of the page body's own width, cqw: a percentage would mean one width to the panel, which
+   is placed against the body's padding, and another to the chat, and the two then met or overlapped.) */
+#main { container-type: inline-size; --doc-eff: min(var(--doc-w, min(54cqw, 980px)), calc(100cqw - 340px)); }
 #main.with-doc > .view { width: calc(100% - var(--doc-eff) - 12px); }
 #doc {
   position: absolute; top: 14px; right: 10px; bottom: 10px; width: var(--doc-eff);
