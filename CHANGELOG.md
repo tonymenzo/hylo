@@ -11,7 +11,7 @@ this file as its notes.
 ### Fixed
 - Session page: a chat pane's top edge is level with the agents pane and with a document opened beside it. It sat 6px lower.
 - Session page: the files view's panes are level with the side panel's; they sat 8px lower.
-- Session page: math in a short field of a message between agents is typeset. A value under 100 characters was shown as code, so `$\\Gamma = 5\\times10^{-8}$ GeV` stayed raw; longer text and plain-text messages were already typeset.
+- Session page: math in a short field of a message between agents is typeset. A value under 100 characters was shown as code, so `$\Gamma = 5\times10^{-8}$ GeV` stayed raw; longer text and plain-text messages were already typeset.
 - Session page: the arrows that open folders in the file tree are a little larger.
 
 ### Added
