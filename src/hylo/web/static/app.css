@@ -172,6 +172,15 @@ code, .mono { font-family: var(--mono); }
 #topbar > .toggle, #topbar > .icon { --p: calc(2 * var(--u)); }
 #topbar > .badge { --lh: calc(16 * var(--u)); }
 #topbar > :is(.small-btn, .small, .badge) { --dy: var(--bar-small-dy); }
+/* A tab's pill sits around its word's tall letters, not around its lowercase ones. The word stays on
+   the bar's line with the names beside it; the pill is what moves, by --tab-box-dy (a theme's to set
+   for its face, in units that grow with the page's zoom): the padding above is less by it and below
+   more, and the tab is set down by the same, which leaves the text where it was. */
+#topbar #views button {
+  padding-top: calc(var(--P) + max(0px, var(--d)) - var(--tab-box-dy, 0px));
+  padding-bottom: calc(var(--P) + max(0px, -1 * var(--d)) + var(--tab-box-dy, 0px));
+  position: relative; top: var(--tab-box-dy, 0px);
+}
 /* The small outlined ones (a button, the live/replay badge) are centred another way: padding around
    a line as tall as the text. A nudge of one pixel is not one pixel once the page is zoomed, and
    their text then rode high in its outline, where a pixel shows. The paddings differ by one unit to

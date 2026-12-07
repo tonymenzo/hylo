@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Changed
+- Top bar: a theme can set `--tab-box-dy` to move a tab's pill up or down around its word, for a face whose tall letters would otherwise sit off the pill's middle. The word itself stays on the bar's line with the names beside it. Unset, nothing changes.
+
 ## [0.4.11] — 2026-12-07
 
 ### Fixed
