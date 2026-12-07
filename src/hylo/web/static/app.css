@@ -172,6 +172,13 @@ code, .mono { font-family: var(--mono); }
 #topbar > .toggle, #topbar > .icon { --p: calc(2 * var(--u)); }
 #topbar > .badge { --lh: calc(16 * var(--u)); }
 #topbar > :is(.small-btn, .small, .badge) { --dy: var(--bar-small-dy); }
+/* The small outlined ones (a button, the live/replay badge) are centred another way: padding around
+   a line as tall as the text. A nudge of one pixel is not one pixel once the page is zoomed, and
+   their text then rode high in its outline, where a pixel shows. The paddings differ by one unit to
+   put the letters' own middle on the outline's: a button's word by its lowercase height, the badge's
+   by its tall letters, with any tail hanging below. (The doubled id outweighs the rule above.) */
+#topbar#topbar > .small-btn { line-height: 1; padding-top: calc(3 * var(--u)); padding-bottom: calc(4 * var(--u)); }
+#topbar#topbar > .badge { line-height: 1; padding-top: calc(4 * var(--u)); padding-bottom: calc(3 * var(--u)); }
 /* The brand mark an extension ships (ext.js sets --brand-mark): in place of
    the dot, in the text's colour (a mask) or as it is drawn (.as-image). */
 .brand .dot.mark {
@@ -1237,7 +1244,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 
 /* ---------- the document panel, beside the chat ---------- */
 /* The width it was dragged to, or its own; never so wide that the chat has no room. */
-#main { --doc-eff: min(var(--doc-w, min(54%, 980px)), calc(100% - 340px)); }
+/* (In units of the page body's own width, cqw: a percentage would mean one width to the panel, which
+   is placed against the body's padding, and another to the chat, and the two then met or overlapped.) */
+#main { container-type: inline-size; --doc-eff: min(var(--doc-w, min(54cqw, 980px)), calc(100cqw - 340px)); }
 #main.with-doc > .view { width: calc(100% - var(--doc-eff) - 12px); }
 #doc {
   position: absolute; top: 14px; right: 10px; bottom: 10px; width: var(--doc-eff);

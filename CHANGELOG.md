@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.11] — 2026-12-07
+
+### Fixed
+- Session page: a document opened beside the chat keeps its 12px from the chat at every width. Where the panel was as wide as the page allows (dragged wide, or a narrow window), the two met and their edges overlapped: the panel's width and the chat's were worked out against two different widths.
+- Session page: the text of the top bar's small outlined controls (the `run` button, the live/replay badge) stays in the middle of its outline when the page is zoomed. It was placed by a one-pixel nudge, which is not one pixel at 110% or 125%, and rode high.
+- A session ends when its root agent is terminated, by you or by itself: its server stops a few seconds later and the hub lists it as finished, to replay. It was left running, and listed as running, with nothing that could happen in it.
+
 ## [0.4.10] — 2026-12-07
 
 ### Fixed
