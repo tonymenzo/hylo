@@ -16,6 +16,7 @@ this file as its notes.
 
 ### Added
 - Session page: the side panel folds away, from the arrow at the head of its agents pane, and comes back from a small tab at the page's left edge. It stays as you left it.
+- Hub: the list of sessions folds with the same control: the same arrow at the head of the pane, and the same tab once it is folded. Its arrow was drawn a different way and sat off-centre in its box.
 - Session page: the side panel's lower pane shows the activity feed or the files of the selected agent's workspace: its title is the two names, and a click on the other one switches. A folder opens in place; a file opens in the document panel beside the chat. The listing is asked for again every few seconds while a run is live.
 - Session page: the document panel's left edge drags to resize it, and it keeps the width. The chat always keeps room of its own.
 

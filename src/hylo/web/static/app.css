@@ -1212,14 +1212,16 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .ext-body { flex: 1; min-height: 0; overflow: auto; padding: calc(6 * var(--u)) calc(4 * var(--u)); }
 
 /* ---------- the side panel: folded away, and what its lower pane shows ---------- */
-/* Folding it is asked for on the panel itself, at the head of its first pane; with the panel away,
-   a small tab at the page's left edge brings it back. Neither is in the top bar, which a hub fills. */
+/* Folding a side panel away, the same on the session page and on the hub's (hub.css places them).
+   .fold-btn is the arrow at the head of the panel's first pane; .fold-tab is the small tab left at
+   the page's edge that brings the panel back. Neither is in the top bar, which a hub fills. */
+.fold-btn, .fold-tab { border: none; padding: 0; background: none; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+.fold-btn { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.fold-tab { width: 18px; height: 24px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); }
+.fold-btn:hover, .fold-tab:hover { color: var(--green); }
+.fold-btn svg, .fold-tab svg { display: block; flex: none; }
 #tree-pane .pane-tools { display: flex; align-items: center; gap: calc(6 * var(--u)); }
-#side-toggle, #side-open { border: none; padding: 0; background: none; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-#side-toggle { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
-#side-toggle:hover, #side-open:hover { color: var(--green); }
-#side-toggle svg, #side-open svg { display: block; flex: none; }
-#side-open { display: none; position: absolute; left: 4px; top: 14px; width: 18px; height: 24px; border: 1px solid var(--faint); border-radius: 6px; background: var(--bg); z-index: 3; }
+#side-open { display: none; position: absolute; left: 4px; top: 14px; z-index: 3; }
 :root[data-panel="closed"] #side-open { display: inline-flex; }
 :root[data-panel="closed"] #app { grid-template-columns: 0 0 1fr; }
 :root[data-panel="closed"] #sidebar, :root[data-panel="closed"] #resizer { display: none; }
