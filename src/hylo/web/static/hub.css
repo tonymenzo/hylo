@@ -341,7 +341,8 @@ dl.kv dd, #hub-version { font-size: 11px; }
   display: grid; grid-template-columns: var(--side-w, calc(280 * var(--u))) minmax(0, 1fr); gap: calc(18 * var(--u));
   height: calc(100vh - var(--bar-h) - 52 * var(--u)); min-height: calc(420 * var(--u));
 }
-html[data-side="closed"] #view-sessions.active { --side-w: 18px; }
+/* Folded: the tab alone, as near the pane beside it as the session page's is to its chat. */
+html[data-side="closed"] #view-sessions.active { --side-w: 18px; gap: 8px; }
 #view-sessions.no-form.active { grid-template-columns: minmax(0, 1fr); }
 #side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: calc(6 * var(--u)); padding-right: calc(6 * var(--u)); }
 #sessions { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }

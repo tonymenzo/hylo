@@ -1405,7 +1405,11 @@
     $("#new-wrap").hidden = !S.info.presets;
     $("#view-sessions").classList.toggle("no-form", !S.info.presets);
     if (S.info.presets) loadPresets();
-    $('#views [data-view="records"]').hidden = !S.info.records;
+    // The records tab is there when there is a record to replay: an empty records directory, as every
+    // new project's is, would be a tab that leads nowhere.
+    const recordsTab = $('#views [data-view="records"]');
+    recordsTab.hidden = true;
+    if (S.info.records) call("records").then((d) => { recordsTab.hidden = !(d.records || []).length; }).catch(() => { recordsTab.hidden = false; });
     $('#views [data-view="setup"]').hidden = !(S.info.doctor || S.info.engines || S.info.keys);
     $("#doctor-pane").hidden = !S.info.doctor;
     $("#signin-pane").hidden = !S.info.engines;

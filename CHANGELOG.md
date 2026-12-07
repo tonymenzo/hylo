@@ -21,6 +21,7 @@ this file as its notes.
 - Session page: the document panel's left edge drags to resize it, and it keeps the width. The chat always keeps room of its own.
 
 ### Changed
+- Hub: the records tab is shown only when the records directory holds an export to replay. A project with none had a tab that led to an empty page.
 - Session page: what an agent says stands apart from what it runs. Its text has more room above and below it.
 - Session page: a tool is shown by its own name. `mcp__toolbase__heptapod__MadGraph` reads `MadGraph`, with its toolkit (`heptapod`) small and dim after it; the full name is the name's tooltip. The engine's own tools and hylo's carry no such tag, so a toolkit's tool can be told from a shell command at a glance. Records and the trace keep the full names.
 - Session page: six or more tool calls in a row, with no text between them, fold to one line once the agent has moved on: how many calls, which tools with their counts, and how many failed. It opens to the calls as they were. A shorter run, and the run the agent is working on, stay as they are.
