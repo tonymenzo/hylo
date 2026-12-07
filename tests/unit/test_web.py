@@ -619,3 +619,23 @@ def test_pdf_viewer_is_served_from_this_origin_under_the_same_policy(server):
     for name in ("viewer.js", "files.js"):
         script = _req(server, "GET", f"/static/{name}", token=False)[1]
         assert b"HyloPdf.mount(" in script and b'h("iframe"' not in script, name
+
+
+def test_a_session_whose_root_was_terminated_is_over():
+    import types
+
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    from hylo.web import launch
+
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r"))
+    kid = rt._spawn(parent=root, spec=AgentSpec(role_prompt="c"))
+    session = types.SimpleNamespace(runtime=rt, root=root)
+    assert launch._root_ended(session) is False
+    rt.terminate(kid, requested_by="control", cascade=True)
+    assert launch._root_ended(session) is False            # a worker's end is not the session's
+    rt.terminate(root, requested_by="control", cascade=True)
+    assert launch._root_ended(session) is True
+    assert launch._root_ended(types.SimpleNamespace(runtime=None, root=None)) is False
+    rt.shutdown()

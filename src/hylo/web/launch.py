@@ -185,11 +185,28 @@ def _serve_live(
                 session.runtime.session_dir, cfg.initial_task, session.runtime.record_for(session.root).spec.engine)
         except Exception:
             pass
-    stop.wait()
+    # Until it is stopped, or its root agent is terminated: with the root gone nothing more can
+    # happen here, and a session left up would be listed as running for good. The page is given a
+    # moment to show the end before the server goes; the session is then one to replay.
+    while not stop.wait(1.0):
+        if _root_ended(session):
+            stop.wait(ROOT_ENDED_GRACE_S)
+            break
     stop_live_web(web, name)
     session.close()
     _cleanup_pid(pid_path)
     return 0
+
+
+ROOT_ENDED_GRACE_S = 3.0
+
+
+def _root_ended(session: Any) -> bool:
+    """Whether the session's root agent has been terminated (by the user, or by itself)."""
+    try:
+        return session.runtime.record_for(session.root).status == "terminated"
+    except Exception:
+        return False
 
 
 def _wait_for_url(name: str, *, timeout_s: float) -> str | None:
