@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [0.4.12] — 2026-12-07
+
+### Changed
+- Top bar: a theme can set `--tab-box-dy` to move a tab's pill up or down around its word, for a face whose tall letters would otherwise sit off the pill's middle. The word itself stays on the bar's line with the names beside it. Unset, nothing changes.
+
+### Fixed
+- Top bar: the live/replay badge has equal space above and below its text. With more above, "replay" sat toward the bottom of its outline.
+
 ## [0.4.11] — 2026-12-07
 
 ### Fixed

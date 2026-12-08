@@ -172,13 +172,23 @@ code, .mono { font-family: var(--mono); }
 #topbar > .toggle, #topbar > .icon { --p: calc(2 * var(--u)); }
 #topbar > .badge { --lh: calc(16 * var(--u)); }
 #topbar > :is(.small-btn, .small, .badge) { --dy: var(--bar-small-dy); }
+/* A tab's pill sits around its word's tall letters, not around its lowercase ones. The word stays on
+   the bar's line with the names beside it; the pill is what moves, by --tab-box-dy (a theme's to set
+   for its face, in units that grow with the page's zoom): the padding above is less by it and below
+   more, and the tab is set down by the same, which leaves the text where it was. */
+#topbar #views button {
+  padding-top: calc(var(--P) + max(0px, var(--d)) - var(--tab-box-dy, 0px));
+  padding-bottom: calc(var(--P) + max(0px, -1 * var(--d)) + var(--tab-box-dy, 0px));
+  position: relative; top: var(--tab-box-dy, 0px);
+}
 /* The small outlined ones (a button, the live/replay badge) are centred another way: padding around
    a line as tall as the text. A nudge of one pixel is not one pixel once the page is zoomed, and
    their text then rode high in its outline, where a pixel shows. The paddings differ by one unit to
-   put the letters' own middle on the outline's: a button's word by its lowercase height, the badge's
-   by its tall letters, with any tail hanging below. (The doubled id outweighs the rule above.) */
+   put the letters' own middle on the outline's: a button's word by its lowercase height. The badge's
+   are equal: its two words differ ("live" stands tall, "replay" hangs low), and equal padding is
+   half a pixel from the middle for each, where favouring one left the other a pixel and a half off. (The doubled id outweighs the rule above.) */
 #topbar#topbar > .small-btn { line-height: 1; padding-top: calc(3 * var(--u)); padding-bottom: calc(4 * var(--u)); }
-#topbar#topbar > .badge { line-height: 1; padding-top: calc(4 * var(--u)); padding-bottom: calc(3 * var(--u)); }
+#topbar#topbar > .badge { line-height: 1; padding-top: calc(3.5 * var(--u)); padding-bottom: calc(3.5 * var(--u)); }
 /* The brand mark an extension ships (ext.js sets --brand-mark): in place of
    the dot, in the text's colour (a mask) or as it is drawn (.as-image). */
 .brand .dot.mark {
