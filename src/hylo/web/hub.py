@@ -222,7 +222,9 @@ class SessionBackend(Protocol):
     def running(self) -> dict[str, Endpoint | None]:
         """Running sessions; ``None`` for one with no web server."""
 
-    def start(self, name: str, config_path: Path) -> None: ...
+    def start(self, name: str, config_path: Path, *, resume: bool = False) -> None:
+        """Start ``name`` from a config; ``resume`` continues the stored
+        session of that name instead of starting a new one."""
 
     def stop(self, name: str) -> bool: ...
 
@@ -262,13 +264,13 @@ class DaemonSessions:
                 out[name] = None
         return out
 
-    def start(self, name: str, config_path: Path) -> None:
+    def start(self, name: str, config_path: Path, *, resume: bool = False) -> None:
         # A fresh interpreter: the daemon forks, and a fork of this
         # threaded server would carry its locks along.
         cmd = [
             sys.executable, "-c", "import sys; from hylo.cli import main; sys.exit(main())",
             "web", str(config_path), "--detach", "--no-browser",
-            "--host", "127.0.0.1", "--port", "0", "--name", name,
+            "--host", "127.0.0.1", "--port", "0", "--resume" if resume else "--name", name,
         ]
         try:
             done = subprocess.run(
@@ -1354,6 +1356,44 @@ class Hub:
         housekeeping.purge(self.store_dir, self.records_dir, where, entry_id)
         return {"ok": True, "removed": 1}
 
+    def resume_session(self, name: Any, api_key_ok: Any = None) -> dict[str, Any]:
+        """Continue a stored session that is not running: the same id and
+        folder, its agents rebuilt from its journal (``Runtime.resume``),
+        with the config its manifest recorded. No extension hook runs: the
+        session goes on as it was configured."""
+        import yaml
+
+        from hylo.config import load_config_from_mapping
+        from hylo.provenance import read_manifest
+
+        name = self._stopped(name)
+        sdir = self._stored(name)
+        if sdir is None:
+            raise HubError(f"{name} has no record in the store")
+        config = read_manifest(sdir).get("config")
+        if not isinstance(config, dict) or not isinstance(config.get("root"), dict):
+            raise HubError(f"{name} cannot be continued: its record does not hold the config it ran with")
+        config = copy.deepcopy(config)
+        runtime = config.get("runtime")
+        config["runtime"] = {**(runtime if isinstance(runtime, dict) else {}), "store_dir": str(self.store_dir)}
+        # The request the session opened with was made then, and is in its journal.
+        config["mode"], config["initial_task"] = "repl", None
+        self._check_access(config, api_key_ok)
+        try:
+            load_config_from_mapping(config)
+        except Exception as exc:
+            raise HubError(f"{name} cannot be continued: its recorded config is not valid here: {exc}") from exc
+        configs = self.work_dir / "configs"
+        configs.mkdir(exist_ok=True)
+        config_path = configs / f"{name}.yaml"
+        fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(config, fh, sort_keys=False)
+        with self._start_lock:
+            self.sessions.start(name, config_path, resume=True)
+        self._forget(name)
+        return {"ok": True, "name": name, "url": f"/s/{name}/"}
+
     def stop_session(self, name: Any) -> dict[str, Any]:
         if not isinstance(name, str) or not SESSION_NAME.match(name):
             raise HubError("bad session name")
@@ -1906,6 +1946,8 @@ class _HubHandler(_Handler):
                     return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "the key could not be changed")
             if route == "sessions/stop":
                 return self._json(hub.stop_session(data.get("name")))
+            if route == "sessions/resume":
+                return self._json(hub.resume_session(data.get("name"), data.get("api_key_ok")))
             if route == "sessions/title":
                 return self._json(hub.set_title(data.get("name"), data.get("title")))
             if route == "sessions/rename":

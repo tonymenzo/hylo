@@ -373,9 +373,25 @@
   function stopSession(name) {
     confirmDialog({
       title: `Stop ${name}?`, action: "Stop",
-      lines: ["Its agents end now. The record stays, for replay."],
+      lines: ["Its agents end now. The record stays, to replay or to continue."],
       onYes: async () => { await call("sessions/stop", { method: "POST", body: { name } }); },
     });
+  }
+  /** Continue a stopped session: its agents come back with their
+   *  conversations, under the same id, and its page is opened. */
+  async function continueSession(name, accepted = false) {
+    try {
+      const res = await call("sessions/resume", { method: "POST", body: accepted ? { name, api_key_ok: true } : { name }, raw: true });
+      if (res.status === 409 && res.data.needs === "api_key_ok") {
+        const keys = (res.data.engines || []).map((e) => `${e.label} (${e.key})`).join(", ");
+        confirmDialog({ title: `Continue ${name} on an API key?`, action: "Continue", kind: "primary",
+          lines: [`It would be paid by an API key, billed per use: ${keys}.`],
+          onYes: () => continueSession(name, true) });
+        return;
+      }
+      if (!res.ok) throw new Error(res.data.error || "refused");
+      location.assign(res.data.url);
+    } catch (e) { toast(`The session was not continued: ${String(e.message || e)}`, true); }
   }
   function sessionEntry(s) {
     const running = s.state === "running", working = running && s.working > 0;
@@ -401,6 +417,7 @@
         run: () => renameInline(el, s.title || "", `session ${s.name}`,
           (title) => call("sessions/title", { method: "POST", body: { name: s.name, title } }), again, true) },
       running ? { text: "Stop…", run: () => stopSession(s.name) } : null,
+      !running && s.stored ? { text: "Continue", run: () => continueSession(s.name) } : null,
       { text: "Rename id…", off, run: () => renameInline(el, s.name, `session ${s.name}`,
           (to) => call("sessions/rename", { method: "POST", body: { name: s.name, to } }).then(() => { more.dataset.key = `more:${to}`; }), again) },
       { text: "Delete…", off, danger: true, run: () => deleteSession(s.name) },

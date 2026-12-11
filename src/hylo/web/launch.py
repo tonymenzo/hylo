@@ -93,7 +93,10 @@ def cmd_web(
     open_browser: bool = True,
     detach: bool = False,
     name: str | None = None,
+    resume: bool = False,
 ) -> int:
+    """``resume`` continues the stored session ``name`` (``Runtime.resume``)
+    with ``config_path``, which is the config it ran with."""
     from hylo.config import load_config
     from hylo.env import load_env_files
 
@@ -109,7 +112,21 @@ def cmd_web(
         return 2
     mark("config loaded")
 
-    if name is None:
+    if resume:
+        from hylo.daemon import is_daemon_running
+        from hylo.persistence import JOURNAL_FILENAME
+
+        store = Path(cfg.runtime.store_dir or "./.hylo/store")
+        if name is None or not _NAME.match(name) or not (store / "sessions" / name / JOURNAL_FILENAME).is_file():
+            _ui.print_error(console, f"no stored session named {name!r} in {store} to continue")
+            return 2
+        if is_daemon_running(pid_path_for(name)):
+            _ui.print_error(console, f"session {name} is running")
+            return 2
+        # What a session that did not stop cleanly (a killed process, a container gone) left behind.
+        _cleanup_pid(pid_path_for(name))
+        _remove_url(name)
+    elif name is None:
         name = f"hylo-{uuid.uuid4().hex[:6]}"
     elif not _NAME.match(name) or pid_path_for(name).exists() or url_path_for(name).exists():
         # ``list_session_names`` finds daemons by the ``hylo-`` prefix.
@@ -130,9 +147,9 @@ def cmd_web(
             if open_browser:
                 webbrowser.open(url)
             return 0
-        return _serve_live(cfg, name, port=port, host=host, pid_path=pid_path)
+        return _serve_live(cfg, name, port=port, host=host, pid_path=pid_path, resume=resume)
     return _serve_live(
-        cfg, name, port=port, host=host, console=console, open_browser=open_browser
+        cfg, name, port=port, host=host, console=console, open_browser=open_browser, resume=resume
     )
 
 
@@ -145,6 +162,7 @@ def _serve_live(
     pid_path: Path | None = None,
     console: Any = None,
     open_browser: bool = False,
+    resume: bool = False,
 ) -> int:
     from hylo._timing import mark
     from hylo.session import start_session
@@ -153,7 +171,7 @@ def _serve_live(
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     try:
-        session = start_session(cfg, name)
+        session = start_session(cfg, name, resume=resume)
     except Exception as exc:
         msg = f"failed to build runtime: {exc}"
         if console is not None:
@@ -175,7 +193,7 @@ def _serve_live(
         _announce(console, name, web.url, detached=False)
         if open_browser:
             webbrowser.open(web.url)
-    if cfg.mode == "one-shot" and cfg.initial_task:
+    if cfg.mode == "one-shot" and cfg.initial_task and not resume:
         session.runtime.send_external(to=session.root, body=cfg.initial_task)
         # The session takes its title from its first request (hylo.titles): at once, never waited for.
         try:

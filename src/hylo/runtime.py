@@ -1212,6 +1212,87 @@ class Runtime:
                     rt._records[addr].meta.update(payload.get("meta") or {})
         return rt
 
+    def resume(self) -> Address:
+        """Continue the session this runtime journals to: rebuild its agents
+        from the journal already on disk, and start them idle.
+
+        Called in place of ``root`` on a runtime built with the stored
+        session's id. Every agent comes back under the address it had, with
+        its mailbox as it stood; agents the journal shows terminated stay
+        terminated. A started agent's driver begins after the last message
+        in its mailbox, so nothing already delivered is delivered again, and
+        its engine is handed what it recorded for picking its conversation
+        up (``agent_meta["resume"]``; see ``Driver.resumed``). A turn or a
+        tool call that was running when the session stopped is not rerun.
+
+        Not restored: capabilities passed on with ``Introduce``, and tool
+        permissions granted for the session.
+        """
+        if self._session_dir is None:
+            raise HyloError("a session is continued from its journal: no store is configured")
+        with self._lock:
+            self._require_not_shutdown()
+            if self._root_addr is not None:
+                raise HyloError("root agent already spawned")
+            self._journal.flush()
+            for entry in Journal.read_all(self._session_dir):
+                kind, payload = entry["kind"], entry["payload"]
+                if kind == "spawn":
+                    self._replay_spawn(payload)
+                    ts = entry.get("ts")
+                    if isinstance(ts, (int, float)):
+                        self._records[Address.model_validate(payload["addr"])].spawned_at = float(ts)
+                elif kind == "send":
+                    self._replay_send(payload)
+                elif kind == "terminate":
+                    self._replay_terminate(payload)
+                elif kind == "toolkits":
+                    self._replay_toolkits(payload)
+                elif kind == "agent_meta":
+                    addr = self._addr_index.get(payload.get("addr", ""))
+                    if addr is not None:
+                        self._records[addr].meta.update(payload.get("meta") or {})
+            root = self._root_addr
+            if root is None:
+                raise HyloError("nothing to continue: the session has no journal")
+            if self._records[root].status == "terminated":
+                raise HyloError("nothing to continue: the session's root agent was ended")
+            agents = [r for a, r in self._records.items() if a not in (USER, SYSTEM)]
+            for record in agents:  # journal order: a parent before its children
+                parent = self._records.get(record.parent) if record.parent is not None else None
+                if parent is not None:
+                    record.depth = parent.depth + 1
+                    parent.capabilities.extend(record.addr)
+            live = [r for r in agents if r.status != "terminated"]
+            for record in live:
+                if record.spec.budget is not None:
+                    self._budgets_in_use = True
+                register_token(record.token, self, record.addr)
+        self._trace_spawned(live)
+        listener = self._spawn_listener
+        try:
+            for record in agents:
+                if listener is not None:
+                    listener(record)
+            for record in live:
+                self._maybe_start_driver(record, resumed=True)
+        except BaseException:
+            # Nothing is journaled: the stored session stays as it was, to be
+            # replayed or continued again.
+            for record in live:
+                unregister_token(record.token)
+                if record.driver is not None:
+                    record.driver.stop(timeout=1.0)
+                close = getattr(self._engine_for(record), "shutdown", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+            raise
+        self._journal.write("resume", {"agents": [r.addr.id for r in live]})
+        return root
+
     @staticmethod
     def list_sessions(store_dir: Path) -> list[str]:
         """Enumerate session ids that have a journal under ``store_dir``.
@@ -1715,9 +1796,11 @@ class Runtime:
                 toolkits=sorted(record.spec.toolkits or {}),
             )
 
-    def _maybe_start_driver(self, record: AgentRecord) -> None:
+    def _maybe_start_driver(self, record: AgentRecord, *, resumed: bool = False) -> None:
         """Build an engine and start a driver for ``record`` unless its
-        spec marks it ``lazy`` or no engine factory is configured."""
+        spec marks it ``lazy`` or no engine factory is configured.
+        ``resumed``: the agent is one of a continued session
+        (``Runtime.resume``)."""
         if self._engine_factory is None or record.spec.lazy:
             if record.wakeup is None:
                 record.wakeup = threading.Event()
@@ -1731,6 +1814,8 @@ class Runtime:
         driver = Driver(agent=wrapper, runtime=self)
         record.agent = wrapper
         record.driver = driver
+        if resumed:
+            driver.resumed()
         driver.start()
 
     def _replay_spawn(self, payload: dict[str, Any]) -> None:

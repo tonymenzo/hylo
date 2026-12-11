@@ -490,6 +490,43 @@ class ClaudeAgentEngine:
         served = getattr(self, "_served_tools", None) or []
         return from_tools(served, name=lambda _spec, tool: f"mcp__toolbase__{tool.get_name()}")
 
+    # ----- a continued session (``hylo.driver.Driver.resumed``) -----
+
+    def resume_state(self) -> dict[str, Any] | None:
+        return {"session": self._session_id} if self._session_id else None
+
+    def restore(self, state: dict[str, Any] | None, meta: dict[str, Any] | None = None) -> bool:
+        """Pick up the conversation this agent had: the client connects with
+        ``resume=`` its id. ``state`` is what ``resume_state`` returned. False
+        without one, or when Claude Code no longer holds that conversation;
+        the agent then starts a new one."""
+        import dataclasses
+        import re
+
+        from claude_agent_sdk import ClaudeSDKClient
+
+        session = (state or {}).get("session")
+        if not isinstance(session, str) or not re.fullmatch(r"[0-9A-Za-z-]{8,64}", session):
+            return False
+        projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+        try:
+            if projects.is_dir() and not any(projects.rglob(f"{session}.jsonl")):
+                return False
+        except OSError:
+            return False
+        self._session_id = session
+        self._options = dataclasses.replace(self._options, resume=session)
+        self._client = ClaudeSDKClient(self._options)
+        meta = meta or {}
+        before = meta.get("token_usage")
+        if isinstance(before, dict):
+            for key in self._token_usage:
+                self._token_usage[key] = int(before.get(key) or 0)
+        spent = meta.get("api_equivalent_cost_usd", meta.get("cost_usd"))
+        if isinstance(spent, (int, float)):
+            self._cost_used = float(spent)
+        return True
+
     def cost(self) -> float:
         # Subscription sessions are flat-rate — don't bill them.
         if self._uses_subscription:

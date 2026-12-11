@@ -66,6 +66,12 @@ class ScriptedEngine:
         result = self.behavior(self, prompt, envelopes)
         return str(result) if result is not None else "ok"
 
+    def restore(self, state: Any, meta: Any = None) -> bool:
+        """In a continued session (``Driver.resumed``): what the mailbox
+        holds was read before the stop. A script keeps no conversation."""
+        self._cursor = self.record.inbox.latest_seq()
+        return False
+
     def cost(self) -> float:
         """Scripted engines do not call any LLM."""
         return 0.0
