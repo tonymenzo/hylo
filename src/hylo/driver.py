@@ -26,6 +26,22 @@ from hylo.envelope import Envelope
 
 logger = logging.getLogger(__name__)
 
+# What opens the first prompt of an agent in a continued session
+# (``Driver.resumed``): with its conversation restored, and without.
+RESUMED_NOTE = (
+    "[This session was stopped and has now been continued. "
+    "A turn or a tool call that was running when it stopped did not finish: "
+    "check what it left in the working directory before relying on it.]"
+)
+RESUMED_NEW_NOTE = (
+    "[This session was stopped and has now been continued. "
+    "Your earlier conversation could not be restored, so you start without it; your role is unchanged. "
+    "The working directory holds the earlier work: read it before going on.]"
+)
+# Usage an agent's journal carries from before the session was continued,
+# added to what an engine that started over counts from zero.
+_CARRIED = ("cost_usd", "tokens", "unpriced_tokens", "api_equivalent_cost_usd")
+
 
 class Driver:
 
@@ -46,6 +62,36 @@ class Driver:
         # One supervision event per exhaustion, not one per skipped
         # message — the parent doesn't need a drumbeat.
         self._budget_notified = False
+        # Opens the first prompt of an agent in a continued session.
+        self._resume_note: str | None = None
+        self._carried: dict[str, Any] = {}
+
+    def resumed(self) -> None:
+        """This agent belongs to a session that was stopped and is being
+        continued (``Runtime.resume``). Call before ``start``.
+
+        The messages already in its mailbox were delivered before the stop,
+        so the cursor starts after them. The engine is handed what it
+        recorded for picking its conversation up (``engine.restore(state)``,
+        ``state`` being what its ``resume_state()`` returned, or ``None``
+        for a session recorded before engines kept one); an engine without
+        ``restore``, or one that returns false, starts a new conversation.
+        Either way the agent's next prompt opens by saying what happened."""
+        record = self.agent.record
+        self._cursor = record.inbox.latest_seq()
+        engine = getattr(self.agent, "engine", None)
+        restore = getattr(engine, "restore", None)
+        meta = dict(record.meta or {})
+        kept = False
+        if callable(restore):
+            try:
+                kept = bool(restore(meta.get("resume"), meta))
+            except Exception:
+                logger.exception("restoring the conversation of %s", record.addr)
+        if not kept:
+            # The engine counts from zero again: keep the totals so far.
+            self._carried = {k: meta[k] for k in (*_CARRIED, "token_usage") if meta.get(k)}
+        self._resume_note = RESUMED_NOTE if kept else RESUMED_NEW_NOTE
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -158,6 +204,8 @@ class Driver:
             record.last_received_from = envelopes[-1].from_
             record.status = "running"
             prompt = self._build_prompt(envelopes)
+            if self._resume_note:
+                prompt, self._resume_note = f"{self._resume_note}\n\n{prompt}", None
             errored = False
             engine_exc: Exception | None = None
             # Engine-agnostic turn boundaries for the event log — the
@@ -259,7 +307,7 @@ class Driver:
                 "subscription" if callable(subscription) and subscription() else "api")
             self.runtime.note_agent_meta(
                 record.addr,
-                {
+                self._with_carried({
                     "engine": _engine_kind(engine, record.spec),
                     "model": model,
                     "model_source": source,
@@ -279,10 +327,29 @@ class Driver:
                     # Argument order, required and defaults per tool: the
                     # UI's call previews, in a replay as live.
                     "tool_schemas": (schemas() or None) if callable(schemas) else None,
-                },
+                    # What the engine needs to pick this conversation up in a
+                    # continued session (``Driver.resumed``).
+                    "resume": _resume_state(engine),
+                }),
             )
         except Exception:
             pass
+
+    def _with_carried(self, meta: dict[str, Any]) -> dict[str, Any]:
+        """``meta`` with the usage from before a continuation added, for an
+        engine that started over (``resumed``)."""
+        carried = self._carried
+        if not carried:
+            return meta
+        for key in _CARRIED:
+            before, now = carried.get(key), meta.get(key)
+            if isinstance(before, (int, float)):
+                meta[key] = before + (now if isinstance(now, (int, float)) else 0)
+        before, now = carried.get("token_usage"), meta.get("token_usage")
+        if isinstance(before, dict):
+            now = now if isinstance(now, dict) else {}
+            meta["token_usage"] = {k: int(before.get(k) or 0) + int(now.get(k) or 0) for k in {*before, *now}}
+        return meta
 
     def _emit_engine_error(self, exc: Exception) -> None:
         event_log = getattr(self.agent.record, "event_log", None)
@@ -319,6 +386,15 @@ class Driver:
                 f"no auto-forward via final assistant text)."
             )
         return "\n".join(lines)
+
+
+def _resume_state(engine) -> dict[str, Any] | None:
+    fn = getattr(engine, "resume_state", None)
+    try:
+        state = fn() if callable(fn) else None
+    except Exception:
+        return None
+    return state if isinstance(state, dict) and state else None
 
 
 def _cost(engine) -> float | None:

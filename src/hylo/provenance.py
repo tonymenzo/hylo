@@ -91,6 +91,16 @@ def write_manifest(session_dir: Path, *, name: str, config: Any, runtime: Any = 
     return path
 
 
+def note_resumed(session_dir: Path) -> None:
+    """Add now to ``resumed_at`` in the manifest of a session that is being
+    continued. The rest of the manifest stays as the session started."""
+    manifest = read_manifest(session_dir)
+    if not manifest:
+        return
+    manifest["resumed_at"] = [*(manifest.get("resumed_at") or []), time.time()]
+    (Path(session_dir) / MANIFEST).write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
+
+
 def read_manifest(session_dir: Path) -> dict[str, Any]:
     try:
         return json.loads((Path(session_dir) / MANIFEST).read_text(encoding="utf-8"))

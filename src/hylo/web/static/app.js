@@ -1108,6 +1108,9 @@
         case "toolkits":
           this.block(this.toolkitsLine(ev.tools || [], ev.skills || []), ev.ts);
           return;
+        case "resumed":
+          this.block(h("div", { class: "metablk", text: "session continued" }), ev.ts);
+          return;
         default: return; // user (driver-wrapped prompt), perm_probe, spawned, unknown
       }
     }
@@ -2249,6 +2252,7 @@
     X.brand(info);
     document.title = `${info.name} · ${Title.title || S.meta.session}`;
     const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };
+    if (!S.live && BASE.startsWith("/s/")) continueButton();
     for (const entry of X.panels(info, "session")) {
       const pane = h("div", { class: "pane ext-pane" }, h("h2", { class: "pane-title", text: entry.panel.title }));
       const body = h("div", { class: "ext-body" });
@@ -2267,6 +2271,36 @@
         },
       });
     }
+  }
+
+  /** A stopped session of this hub, shown as a replay: the button that
+   *  continues it. Its agents come back with their conversations and the
+   *  page is then the live session. */
+  function continueButton() {
+    const btn = h("button", { id: "continue", class: "small-btn", text: "continue",
+      title: "Continue this session: its agents come back with their conversations, and you can write to them again" });
+    const go = async (accepted) => {
+      btn.disabled = true;
+      try {
+        const res = await fetch("/hub/api/sessions/resume", { method: "POST",
+          headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
+          body: JSON.stringify(accepted ? { name: S.meta.session, api_key_ok: true } : { name: S.meta.session }) });
+        const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
+        if (res.status === 409 && data.needs === "api_key_ok") {
+          const keys = (data.engines || []).map((e) => `${e.label} (${e.key})`).join(", ");
+          toast(`Continuing would be paid by an API key: ${keys}. Click here to continue on it.`, { onclick: () => go(true), ttl: 20000 });
+          btn.disabled = false;
+          return;
+        }
+        if (!res.ok || !data.ok) throw new Error(data.error || "refused");
+        location.reload();
+      } catch (e) {
+        btn.disabled = false;
+        toast(`The session was not continued: ${String(e.message || e)}`, { err: true });
+      }
+    };
+    btn.addEventListener("click", () => go(false));
+    $("#mode-badge").after(btn);
   }
 
   // ---------- replay player ----------
