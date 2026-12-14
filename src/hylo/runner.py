@@ -35,8 +35,14 @@ def build_runtime(
     spawn_listener: Callable[[AgentRecord], None] | None = None,
     stream: bool = False,
     control_socket: "Path | None" = None,
+    resume: bool = False,
+    last_turn: Callable[[AgentRecord], Any] | None = None,
 ) -> tuple[Runtime, Address]:
     """Build a ``Runtime`` and spawn the root agent per ``config``.
+
+    ``resume`` continues the stored session ``session_id`` instead: its
+    agents are rebuilt from its journal (``Runtime.resume``, which is given
+    ``last_turn``) and no root is spawned.
 
     Each spawned agent gets its own freshly-constructed engine. Engine
     selection is per-agent via ``spec.engine``.
@@ -142,7 +148,7 @@ def build_runtime(
     # (``hylo.tools.filesystem._agent_env``) whatever its name.
     runtime.secret_env_names = _secret_env_names(config)
 
-    root_spec = AgentSpec(
+    root_spec = None if resume else AgentSpec(
         role_prompt=config.root.role_prompt,
         engine=config.root.engine,
         llm=config.root.llm,
@@ -154,6 +160,12 @@ def build_runtime(
         toolkits=parse_toolkits(config.root.toolkits) or None,
         toolbase_loadout=config.root.toolbase_loadout,
     )
+    if resume:
+        try:
+            return runtime, runtime.resume(last_turn=last_turn)
+        except BaseException:
+            runtime.shutdown()
+            raise
     root_addr = runtime.root(root_spec)
     return runtime, root_addr
 

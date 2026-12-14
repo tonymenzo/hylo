@@ -49,6 +49,8 @@ if TYPE_CHECKING:
 
 
 DEFAULT_SANDBOX = "workspace-write"
+# A thread's id, which also ends the name of its file under ``CODEX_HOME/sessions``.
+_THREAD_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TOKEN_ENV = "HYLO_MCP_TOKEN"
 _MCP_SERVER = "hylo"
 
@@ -268,6 +270,47 @@ class CodexEngine:
             detail = "".join(stderr).strip()[-1500:]
             raise RuntimeError(f"codex exited {proc.returncode}: {detail or 'no output'}")
         return final
+
+    # ----- a continued session (``hylo.driver.Driver.resumed``) -----
+
+    def resume_state(self) -> dict[str, Any] | None:
+        return {"thread": self.thread_id} if self.thread_id else None
+
+    def restore(self, state: dict[str, Any] | None, meta: dict[str, Any] | None = None) -> bool:
+        """Pick up the thread this agent had: the next turn runs
+        ``codex exec resume`` on it. ``state`` is what ``resume_state``
+        returned; without one (a session recorded before it was kept) the
+        thread is the latest in this agent's ``CODEX_HOME``. False when the
+        thread's file is not there, and the agent then starts a new one."""
+        thread = (state or {}).get("thread")
+        thread = thread if isinstance(thread, str) and _THREAD_ID.fullmatch(thread) else self._latest_thread()
+        if not thread:
+            return False
+        try:
+            if not any((self._home / "sessions").rglob(f"*{thread}*.jsonl")):
+                return False
+        except OSError:
+            return False
+        self.thread_id = thread
+        meta = meta or {}
+        if isinstance(meta.get("system_prompt"), str):
+            self.system_prompt_text = meta["system_prompt"]
+        before = meta.get("token_usage")
+        if isinstance(before, dict):
+            for key in self._token_usage:
+                self._token_usage[key] = int(before.get(key) or 0)
+        return True
+
+    def _latest_thread(self) -> str | None:
+        try:
+            files = sorted((self._home / "sessions").rglob("rollout-*.jsonl"), key=lambda f: f.stat().st_mtime)
+        except OSError:
+            return None
+        for file in reversed(files):
+            found = _THREAD_ID.search(file.stem)
+            if found:
+                return found.group(0)
+        return None
 
     def cost(self) -> float:
         return 0.0  # ChatGPT subscription: flat rate

@@ -178,6 +178,10 @@ def main(argv: list[str] | None = None) -> int:
     # Set by the hub for the daemons it starts.
     web_p.add_argument("--name", default=None, help=argparse.SUPPRESS)
     web_p.add_argument(
+        "--resume", default=None, metavar="SESSION",
+        help="Continue a stored session (its id) instead of starting one; the config is the one it ran with.",
+    )
+    web_p.add_argument(
         "--attach",
         nargs="?",
         const="__most_recent__",
@@ -298,7 +302,8 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             open_browser=not args.no_browser,
             detach=args.detach,
-            name=args.name,
+            name=args.resume or args.name,
+            resume=bool(args.resume),
         )
     if args.cmd == "export":
         return _cmd_export(args)

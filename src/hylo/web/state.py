@@ -845,10 +845,12 @@ class SessionView:
     def _terminate_times(self) -> dict[str, float]:
         out: dict[str, float] = {}
         for e in self._journal_entries():
-            if e.get("kind") != "terminate":
-                continue
             ts = e.get("ts")
             if self.until is not None and isinstance(ts, (int, float)) and ts > self.until:
+                continue
+            if e.get("kind") == "revive":          # a continued session's root, alive again
+                out.pop((e.get("payload") or {}).get("addr"), None)
+            if e.get("kind") != "terminate":
                 continue
             addr = (e.get("payload") or {}).get("addr") or {}
             if isinstance(addr, dict) and addr.get("id") and isinstance(ts, (int, float)):

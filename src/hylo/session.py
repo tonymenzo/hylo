@@ -47,10 +47,14 @@ class Session:
             pass
 
 
-def start_session(cfg: Any, name: str) -> Session:
+def start_session(cfg: Any, name: str, *, resume: bool = False) -> Session:
     """Build the runtime with an event log per agent under
     ``<store_dir>/sessions/<name>/agents/`` and start the control
     server on the session's socket.
+
+    ``resume`` continues the stored session ``name`` (``Runtime.resume``):
+    its agents come back with their logs, which are added to, and its
+    manifest is kept, with the time of the continuation noted in it.
 
     The session name doubles as the on-disk session id, so what a UI
     shows and what's on disk always agree. Child agents' logs open with
@@ -64,8 +68,14 @@ def start_session(cfg: Any, name: str) -> Session:
     agents_dir.mkdir(parents=True, exist_ok=True)
 
     def spawn_listener(record: AgentRecord) -> None:
-        record.event_log = EventLog(agents_dir / f"{record.addr.id}.jsonl")
-        if record.parent is not None:
+        log_path = agents_dir / f"{record.addr.id}.jsonl"
+        fresh = not log_path.exists() or log_path.stat().st_size == 0
+        record.event_log = EventLog(log_path)
+        if record.status == "terminated":
+            return  # an agent of a continued session that had ended: its log is read, not written
+        if not fresh:
+            record.event_log.emit({"kind": "resumed"})
+        elif record.parent is not None:
             record.event_log.emit(
                 make_system_prompt_event(
                     text=record.spec.role_prompt or "",
@@ -84,12 +94,17 @@ def start_session(cfg: Any, name: str) -> Session:
         spawn_listener=spawn_listener,
         stream=True,  # agent text streams into chat views
         control_socket=control_path,
+        resume=resume,
+        last_turn=lambda record: _last_turn(agents_dir / f"{record.addr.id}.jsonl"),
     )
     _session_logging(Path(runtime.session_dir or session_dir))
     try:
-        from hylo.provenance import write_manifest
+        from hylo.provenance import note_resumed, write_manifest
 
-        write_manifest(Path(runtime.session_dir or session_dir), name=name, config=cfg, runtime=runtime)
+        if resume:
+            note_resumed(Path(runtime.session_dir or session_dir))
+        else:
+            write_manifest(Path(runtime.session_dir or session_dir), name=name, config=cfg, runtime=runtime)
     except Exception as exc:
         print(f"couldn't write the session manifest: {exc}", file=sys.stderr)
     control = ControlServer(runtime=runtime, socket_path=control_path)
@@ -107,6 +122,32 @@ def start_session(cfg: Any, name: str) -> Session:
         control_path=control_path,
         session_dir=Path(runtime.session_dir or session_dir),
     )
+
+
+def _last_turn(log_path: Path) -> tuple[float | None, bool] | None:
+    """How an agent's last turn stood in its event log: ``(started, ended)``,
+    the time it began (``None``: no turn yet) and whether it finished.
+    ``None`` when the log cannot be read."""
+    import json
+
+    started: float | None = None
+    ended = True
+    try:
+        with open(log_path, encoding="utf-8") as fh:
+            for line in fh:
+                if '"turn_' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("kind") == "turn_start" and isinstance(event.get("ts"), (int, float)):
+                    started, ended = float(event["ts"]), False
+                elif event.get("kind") == "turn_end":
+                    ended = True
+    except OSError:
+        return None
+    return started, ended
 
 
 def _session_logging(session_dir: Path) -> None:

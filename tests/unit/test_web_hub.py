@@ -70,18 +70,18 @@ class FakeSessions:
     def running(self):
         return {n: Endpoint(port=w.port, token=w.token) for n, (_rt, w) in self.live.items()}
 
-    def start(self, name: str, config_path: Path) -> None:
+    def start(self, name: str, config_path: Path, *, resume: bool = False) -> None:
         cfg = load_config(config_path)
         self.configs[name] = cfg.model_dump()
-        self.launch(name, Path(cfg.runtime.store_dir), cfg.initial_task)
+        self.launch(name, Path(cfg.runtime.store_dir), cfg.initial_task, resume=resume)
 
-    def launch(self, name: str, store: Path, task: str | None = None) -> None:
+    def launch(self, name: str, store: Path, task: str | None = None, *, resume: bool = False) -> None:
         reg = BehaviorRegistry()
         reg.register("idle", lambda *a, **kw: "idle")
         rt = Runtime(store_dir=store, session_id=name, engine_factory=reg.factory())
         agents = rt.session_dir / "agents"
         rt._spawn_listener = lambda rec: setattr(rec, "event_log", EventLog(agents / f"{rec.addr.id}.jsonl"))
-        root = rt.root(AgentSpec(role_prompt="idle", label="root"))
+        root = rt.resume() if resume else rt.root(AgentSpec(role_prompt="idle", label="root"))
         if task:
             rt.send_external(to=root, body=task)
         control = ControlServer(runtime=rt, socket_path=rt.session_dir / "unused.sock")
@@ -407,6 +407,34 @@ def test_the_session_token_stays_behind_the_hub(hubenv):
         assert daemon.token not in raw, route
     # The hub's token opens nothing on the daemon directly.
     assert _req(daemon, "GET", "/api/meta", token=web.token)[0] == 401
+
+
+def test_continue_a_stopped_session(hubenv):
+    import json
+
+    web, backend, hub = hubenv["web"], hubenv["backend"], hubenv["hub"]
+    name = _start(web, task="first request")
+    status, out = _req(web, "POST", "/hub/api/sessions/resume", body={"name": name})
+    assert status == 400 and "is running" in out["error"]
+    assert _req(web, "POST", "/hub/api/sessions/resume", body={"name": "../x"})[0] == 400
+    assert _req(web, "POST", "/hub/api/sessions/stop", body={"name": name})[0] == 200
+    # A record that does not hold its config cannot be continued.
+    status, out = _req(web, "POST", "/hub/api/sessions/resume", body={"name": name})
+    assert status == 400 and "does not hold the config" in out["error"]
+    sdir = hub.store_dir / "sessions" / name
+    (sdir / "manifest.json").write_text(json.dumps({"session": name, "config": backend.configs[name]}))
+    assert _req(web, "GET", f"/s/{name}/api/meta")[1]["live"] is False
+
+    status, out = _req(web, "POST", "/hub/api/sessions/resume", body={"name": name})
+    assert status == 200 and out == {"ok": True, "name": name, "url": f"/s/{name}/"}
+    # The same session, live again, with what it held; its first request is not made a second time.
+    assert backend.configs[name]["initial_task"] is None and backend.configs[name]["mode"] == "repl"
+    rows = {r["name"]: r for r in _req(web, "GET", "/hub/api/sessions")[1]["sessions"]}
+    assert rows[name]["state"] == "running"
+    assert _req(web, "GET", f"/s/{name}/api/meta")[1]["live"] is True
+    rt = backend.live[name][0]
+    assert [e.body for e in rt.read_inbox(rt.root_addr)] == ["first request"]
+    assert _req(web, "POST", "/hub/api/sessions/resume", body={"name": name})[0] == 400   # running again
 
 
 def test_stop_a_running_session(hubenv):

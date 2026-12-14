@@ -90,6 +90,7 @@ Or skip tmux and use the browser (no extra dependencies):
 hylo web agent.yaml                        # opens http://127.0.0.1:8765/?token=…
 hylo web agent.yaml --detach               # as a daemon; `hylo web --attach` reprints the URL
 hylo web --replay <session>                # read-only replay of a journaled session
+hylo web agent.yaml --resume <session>     # continue a stopped session, with the config it ran with
 hylo run agent.yaml --web                  # tmux cockpit and web UI on one session
 hylo web --hub --presets configs/          # every session on one port (see below)
 ```
@@ -185,7 +186,26 @@ view shows the calls without files after 0.2 s while it waits.
 `--replay` reopens any journaled session with a player, so you can watch
 it unfold again: play it at any speed from ¼× to 2000×, skip the idle
 stretches, step from event to event, or drag to any moment. It ends on
-the same read-only view you started from. The server binds to loopback, and every API call
+the same read-only view you started from.
+
+A stopped session stays open. On a hub, its page keeps the message box:
+writing to an agent continues the session and delivers the message. The
+`continue` button in the top bar, and Continue in the session's menu, do it
+without a message; without a hub, `hylo web <config> --resume <session>`.
+The session comes back under its own id, whatever stopped it (you, a
+restart, a crash):
+
+- its agents, with their addresses, mailboxes, granted toolkits, the
+  addresses they were introduced to and the tools allowed them for the
+  session; agents that had been terminated stay terminated, except the root,
+  which comes back so the session can go on;
+- each agent's conversation, where the engine keeps one (Codex and Claude
+  Code do; an agent on another engine starts a new conversation and is told);
+- an agent whose turn was cut off by the stop is told so and starts again,
+  with the messages that arrived while that turn was running.
+
+A tool call that was running at the stop is not rerun: the agent decides
+what to redo. The server binds to loopback, and every API call
 needs the session token printed in the URL. On a remote host, use
 `ssh -L 8765:localhost:8765`.
 
@@ -213,7 +233,7 @@ running ones first and then newest first, and the new-session form beside it.
 An entry is the session's name after a dot (hollow when it has stopped, steady
 while it runs, pulsing while one of its agents is in a turn) over its start
 time and cost; it opens the session, live or as a replay, and its menu stops,
-renames or deletes it. The column scrolls on its own and folds away to a rail;
+continues, renames or deletes it. The column scrolls on its own and folds away to a rail;
 the choice is kept. The form's settings scroll above a composer that stays at
 the bottom, as in a chat: type the first request and press Enter to start the
 session with it and go to its page (Shift+Enter for a new line). With the box

@@ -316,6 +316,8 @@ class Runtime:
                 self._session_allow.setdefault(req.addr, set()).add(
                     req.tool_name
                 )
+                # A continued session keeps it (``resume``).
+                self._journal.write("allow", {"addr": req.addr.id, "tool": req.tool_name})
         if req is None:
             return False
         req.resolve(decision)
@@ -1190,27 +1192,169 @@ class Runtime:
         """
         rt = cls(store_dir=None)
         for entry in Journal.read_all(session_dir):
-            kind = entry["kind"]
-            payload = entry["payload"]
             ts = entry.get("ts")
             if until is not None and isinstance(ts, (int, float)) and ts > until:
                 break
-            if kind == "spawn":
-                rt._replay_spawn(payload)
-                if isinstance(ts, (int, float)):
-                    addr = Address.model_validate(payload["addr"])
-                    rt._records[addr].spawned_at = float(ts)
-            elif kind == "send":
-                rt._replay_send(payload)
-            elif kind == "terminate":
-                rt._replay_terminate(payload)
-            elif kind == "toolkits":
-                rt._replay_toolkits(payload)
-            elif kind == "agent_meta":
-                addr = rt._addr_index.get(payload.get("addr", ""))
-                if addr is not None:
-                    rt._records[addr].meta.update(payload.get("meta") or {})
+            rt._apply_entry(entry)
         return rt
+
+    def _apply_entry(self, entry: dict[str, Any], *, allows: bool = False) -> None:
+        """Apply one journal entry to this runtime's records (``replay``,
+        ``resume``). ``allows`` also restores the tools allowed for the
+        session, which only a continued session needs."""
+        kind, payload, ts = entry["kind"], entry["payload"], entry.get("ts")
+        if kind == "spawn":
+            self._replay_spawn(payload)
+            if isinstance(ts, (int, float)):
+                self._records[Address.model_validate(payload["addr"])].spawned_at = float(ts)
+        elif kind == "send":
+            self._replay_send(payload)
+        elif kind == "terminate":
+            self._replay_terminate(payload)
+        elif kind == "revive":
+            record = self._records.get(self._addr_index.get(payload.get("addr", "")))
+            if record is not None and record.status == "terminated":
+                record.status = "lazy"
+        elif kind == "toolkits":
+            self._replay_toolkits(payload)
+        elif kind == "introduce":
+            record = self._records.get(self._addr_index.get(payload.get("to", "")))
+            if record is not None:
+                record.capabilities.extend(Address.model_validate(payload["cap"]))
+        elif kind == "allow" and allows:
+            addr = self._addr_index.get(payload.get("addr", ""))
+            if addr is not None and isinstance(payload.get("tool"), str):
+                self._session_allow.setdefault(addr, set()).add(payload["tool"])
+        elif kind == "agent_meta":
+            addr = self._addr_index.get(payload.get("addr", ""))
+            if addr is not None:
+                self._records[addr].meta.update(payload.get("meta") or {})
+
+    def introduce(self, to: Address, capability: Address) -> None:
+        """Give ``to`` the capability to address ``capability`` (the
+        ``Introduce`` tool, which has checked that the caller may). Journaled,
+        so a replay and a continued session have it."""
+        with self._lock:
+            self._records[to].capabilities.extend(capability)
+            self._journal.write("introduce", {"to": to.id, "cap": capability.model_dump()})
+
+    def resume(self, *, last_turn: Callable[[AgentRecord], tuple[float | None, bool] | None] | None = None) -> Address:
+        """Continue the session this runtime journals to: rebuild its agents
+        from the journal already on disk, and start them.
+
+        Called in place of ``root`` on a runtime built with the stored
+        session's id. Every agent comes back under the address it had, with
+        its mailbox as it stood, the capabilities it was introduced to and
+        the tools allowed it for the session. Agents the journal shows
+        terminated stay terminated, except the root: a session whose root had
+        ended is continued with its root alive again (journaled ``revive``).
+        Each engine is handed what it recorded for picking its conversation
+        up (``agent_meta["resume"]``; see ``Driver.resumed``).
+
+        ``last_turn(record)`` says how the agent's last turn stood when the
+        session stopped: ``(started, ended)``, the time it began (``None``:
+        the agent never had a turn) and whether it finished; or ``None`` when
+        that is not known. With it, an agent whose turn was cut off is told
+        so (a ``@system`` message of kind ``resumed``), which starts it
+        again, and is handed the messages that arrived after that turn began. Without it, every message in a
+        mailbox counts as delivered and no agent is started before it is
+        written to. A tool call that was running at the stop is not rerun.
+        """
+        if self._session_dir is None:
+            raise HyloError("a session is continued from its journal: no store is configured")
+        with self._lock:
+            self._require_not_shutdown()
+            if self._root_addr is not None:
+                raise HyloError("root agent already spawned")
+            self._journal.flush()
+            for entry in Journal.read_all(self._session_dir):
+                self._apply_entry(entry, allows=True)
+            root = self._root_addr
+            if root is None:
+                raise HyloError("nothing to continue: the session has no journal")
+            revived = self._records[root].status == "terminated"
+            if revived:
+                self._records[root].status = "lazy"
+            agents = [r for a, r in self._records.items() if a not in (USER, SYSTEM)]
+            for record in agents:  # journal order: a parent before its children
+                parent = self._records.get(record.parent) if record.parent is not None else None
+                if parent is not None:
+                    record.depth = parent.depth + 1
+                    parent.capabilities.extend(record.addr)
+            live = [r for r in agents if r.status != "terminated"]
+            for record in live:
+                if record.spec.budget is not None:
+                    self._budgets_in_use = True
+                register_token(record.token, self, record.addr)
+        self._trace_spawned(live)
+        listener = self._spawn_listener
+        turns: dict[Address, tuple[float | None, bool] | None] = {}
+        try:
+            for record in agents:
+                if listener is not None:
+                    listener(record)
+            for record in live:
+                turns[record.addr] = turn = self._last_turn_of(record, last_turn)
+                self._maybe_start_driver(record, resumed=True, turn=turn)
+        except BaseException:
+            # Nothing is journaled: the stored session stays as it was, to be
+            # replayed or continued again.
+            for record in live:
+                unregister_token(record.token)
+                if record.driver is not None:
+                    record.driver.stop(timeout=1.0)
+                close = getattr(self._engine_for(record), "shutdown", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+            raise
+        if revived:
+            self._journal.write("revive", {"addr": root.id})
+        self._journal.write("resume", {"agents": [r.addr.id for r in live]})
+        for record in live:
+            turn = turns.get(record.addr)
+            if turn is None or turn[0] is None or turn[1]:
+                continue
+            # The turn that was cut off never reached its end in the agent's log.
+            log = record.event_log
+            if log is not None:
+                try:
+                    log.emit({"kind": "turn_end", "errored": True, "interrupted": True})
+                except Exception:
+                    pass
+            self._system_message(record.addr, {
+                "kind": "resumed",
+                "text": "Your last turn was cut off when the session stopped. "
+                        "Check what it left in the working directory, then finish what you were doing.",
+            })
+        return root
+
+    @staticmethod
+    def _last_turn_of(record: AgentRecord, last_turn: Any) -> tuple[float | None, bool] | None:
+        if last_turn is None:
+            return None
+        try:
+            turn = last_turn(record)
+        except Exception:
+            return None
+        if not isinstance(turn, tuple) or len(turn) != 2:
+            return None
+        started, ended = turn
+        return (float(started) if isinstance(started, (int, float)) else None, bool(ended))
+
+    def _system_message(self, to: Address, body: dict[str, Any]) -> None:
+        """A ``@system`` message to one agent, journaled like any other."""
+        msg_id = new_message_id()
+        env = Envelope(seq=0, msg_id=msg_id, from_=SYSTEM, to=to, thread_id=msg_id, body=body, ts=time.time())
+        with self._lock:
+            record = self._records.get(to)
+            if record is None or record.status == "terminated" or self._shutdown:
+                return
+            record.inbox.put(env, before_publish=self._journal_send)
+            if record.wakeup is not None:
+                record.wakeup.set()
 
     @staticmethod
     def list_sessions(store_dir: Path) -> list[str]:
@@ -1715,9 +1859,13 @@ class Runtime:
                 toolkits=sorted(record.spec.toolkits or {}),
             )
 
-    def _maybe_start_driver(self, record: AgentRecord) -> None:
+    def _maybe_start_driver(
+        self, record: AgentRecord, *, resumed: bool = False, turn: tuple[float | None, bool] | None = None,
+    ) -> None:
         """Build an engine and start a driver for ``record`` unless its
-        spec marks it ``lazy`` or no engine factory is configured."""
+        spec marks it ``lazy`` or no engine factory is configured.
+        ``resumed``: the agent is one of a continued session
+        (``Runtime.resume``)."""
         if self._engine_factory is None or record.spec.lazy:
             if record.wakeup is None:
                 record.wakeup = threading.Event()
@@ -1731,6 +1879,8 @@ class Runtime:
         driver = Driver(agent=wrapper, runtime=self)
         record.agent = wrapper
         record.driver = driver
+        if resumed:
+            driver.resumed(turn)
         driver.start()
 
     def _replay_spawn(self, payload: dict[str, Any]) -> None:
