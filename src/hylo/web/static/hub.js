@@ -373,7 +373,7 @@
   function stopSession(name) {
     confirmDialog({
       title: `Stop ${name}?`, action: "Stop",
-      lines: ["Its agents end now. The record stays, to replay or to continue."],
+      lines: ["Its agents stop now. Nothing is lost: open it and write to it, or choose Continue, to go on."],
       onYes: async () => { await call("sessions/stop", { method: "POST", body: { name } }); },
     });
   }
@@ -396,7 +396,7 @@
   function sessionEntry(s) {
     const running = s.state === "running", working = running && s.working > 0;
     const state = working ? "working" : running ? "running" : "stopped";
-    const facts = [state === "stopped" ? "finished" : state, s.agents != null ? plural(s.agents, "agent") : null,
+    const facts = [state, s.agents != null ? plural(s.agents, "agent") : null,
       s.toolkits && s.toolkits.length ? `toolkits: ${s.toolkits.join(", ")}` : null,
       s.started ? `started ${new Date(s.started * 1000).toLocaleString()}` : null].filter(Boolean).join(" · ");
     // The title is the entry's main line when there is one, with the id small beneath it,

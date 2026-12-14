@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 RESUMED_NOTE = (
     "[This session was stopped and has now been continued. "
     "A turn or a tool call that was running when it stopped did not finish: "
-    "check what it left in the working directory before relying on it.]"
+    "check what it left in the working directory before relying on it. "
+    "A message below may be one you had already read.]"
 )
 RESUMED_NEW_NOTE = (
     "[This session was stopped and has now been continued. "
@@ -66,19 +67,39 @@ class Driver:
         self._resume_note: str | None = None
         self._carried: dict[str, Any] = {}
 
-    def resumed(self) -> None:
+    def resumed(self, turn: tuple[float | None, bool] | None = None) -> None:
         """This agent belongs to a session that was stopped and is being
         continued (``Runtime.resume``). Call before ``start``.
 
-        The messages already in its mailbox were delivered before the stop,
-        so the cursor starts after them. The engine is handed what it
-        recorded for picking its conversation up (``engine.restore(state)``,
-        ``state`` being what its ``resume_state()`` returned, or ``None``
-        for a session recorded before engines kept one); an engine without
+        ``turn`` is how its last turn stood at the stop, ``(started, ended)``
+        (``Runtime.resume``), or ``None`` when that is not known. After a
+        turn that ended, or not knowing, the cursor starts after every message
+        in the mailbox. After a turn that was cut off it starts after the last
+        message that turn was given: what came later is handed over now,
+        though the agent may have read some of it itself during the turn. An agent that never had a turn starts
+        as a new one does.
+
+        The engine is handed what it recorded for picking its conversation
+        up (``engine.restore(state, meta)``: ``state`` is what its
+        ``resume_state()`` returned, or ``None`` for a session recorded
+        before engines kept one, and ``meta`` the agent's journaled meta,
+        whose totals it goes on counting from). An engine without
         ``restore``, or one that returns false, starts a new conversation.
         Either way the agent's next prompt opens by saying what happened."""
         record = self.agent.record
-        self._cursor = record.inbox.latest_seq()
+        if turn is None:
+            self._cursor = record.inbox.latest_seq()
+        else:
+            started, ended = turn
+            if started is None:
+                return          # never ran: its messages, if any, are its first
+            if ended:
+                # A turn that ended left nothing waiting: what came during it the agent
+                # read itself (Recv, WaitFor), or the next turn would have begun.
+                self._cursor = record.inbox.latest_seq()
+            else:
+                given = [e.seq for e in record.inbox.read(since_seq=0, max_n=1_000_000, timeout_s=0.0) if e.ts <= started]
+                self._cursor = max(given, default=0)
         engine = getattr(self.agent, "engine", None)
         restore = getattr(engine, "restore", None)
         meta = dict(record.meta or {})

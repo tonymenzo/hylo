@@ -188,15 +188,24 @@ it unfold again: play it at any speed from ¼× to 2000×, skip the idle
 stretches, step from event to event, or drag to any moment. It ends on
 the same read-only view you started from.
 
-A stopped session can be continued. On a hub, the replay's top bar has a
-`continue` button and the session's menu a Continue entry; without a hub,
-`hylo web <config> --resume <session>`. The session comes back under its own
-id: its agents with their addresses and mailboxes, each one's conversation
-picked up where the engine keeps one (Codex and Claude Code do; an agent on
-another engine starts a new conversation and is told so), and agents that
-had been terminated stay terminated. A turn or a tool call that was running
-when the session stopped is not rerun. Not restored: capabilities passed on
-with `Introduce`, and tool permissions granted for the session. The server binds to loopback, and every API call
+A stopped session stays open. On a hub, its page keeps the message box:
+writing to an agent continues the session and delivers the message. The
+`continue` button in the top bar, and Continue in the session's menu, do it
+without a message; without a hub, `hylo web <config> --resume <session>`.
+The session comes back under its own id, whatever stopped it (you, a
+restart, a crash):
+
+- its agents, with their addresses, mailboxes, granted toolkits, the
+  addresses they were introduced to and the tools allowed them for the
+  session; agents that had been terminated stay terminated, except the root,
+  which comes back so the session can go on;
+- each agent's conversation, where the engine keeps one (Codex and Claude
+  Code do; an agent on another engine starts a new conversation and is told);
+- an agent whose turn was cut off by the stop is told so and starts again,
+  with the messages that arrived while that turn was running.
+
+A tool call that was running at the stop is not rerun: the agent decides
+what to redo. The server binds to loopback, and every API call
 needs the session token printed in the URL. On a remote host, use
 `ssh -L 8765:localhost:8765`.
 

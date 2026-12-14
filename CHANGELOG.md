@@ -6,16 +6,20 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
-## [0.4.13] — 2026-12-11
+## [0.4.13] — 2026-12-13
 
 ### Added
-- A stopped session can be continued. It was only replayed, so a session that ended early (its process killed, the machine restarted, an engine that failed) could not be taken further. On a hub, a replay of one of its sessions has a `continue` button in the top bar, and the session's menu in the list has Continue; without a hub, `hylo web <config> --resume <session>`. The session comes back under the same id and folder, and its journal and logs are added to.
-  - Its agents come back with their addresses, mailboxes and granted toolkits. Agents that had been terminated stay terminated. A session whose root was terminated is not continued.
+- A stopped session stays open. It could only be replayed, so a session that ended early (its process killed, the machine restarted, an engine that failed) could not be taken further. On a hub, a stopped session's page keeps its message box: writing to an agent continues the session and delivers the message. The `continue` button in the top bar, and Continue in the session's menu in the list, do it without a message; without a hub, `hylo web <config> --resume <session>`. The session comes back under the same id and folder, and its journal and logs are added to. The replay player is still there.
+  - Its agents come back with their addresses, mailboxes, granted toolkits, the addresses they were introduced to and the tools allowed them for the session. Agents that had been terminated stay terminated, except the root: a session whose root had ended comes back with its root alive (journaled as `revive`).
   - Codex and Claude Code agents pick their conversations up: each agent's thread is recorded in the journal (`agent_meta.resume`) and handed back to its engine. For a Codex session recorded before this release, the thread is the latest one in the agent's `CODEX_HOME`. An agent on another engine, or one whose conversation is no longer on disk, starts a new conversation.
-  - Each agent's next prompt opens with one line saying the session was stopped and continued, and whether its conversation was kept. Messages delivered before the stop are not delivered again. A turn or a tool call that was running when the session stopped is not rerun.
+  - An agent whose turn was cut off by the stop gets a `@system` message saying so and starts again, with the messages that arrived while that turn was running. An agent that was idle stays idle until it is written to. A tool call that was running is not rerun.
+  - Each agent's next prompt opens with one line saying the session was stopped and continued, and whether its conversation was kept.
   - The hub continues a session with the config its manifest recorded; no extension hook runs. A session that opened with a request does not make it again.
-  - Not restored: capabilities passed on with `Introduce`, and tool permissions granted for the session.
-- `Runtime.resume()`, `start_session(cfg, name, resume=True)` and `build_runtime(..., resume=True)` for a harness that embeds hylo. An engine takes part by defining `resume_state()` and `restore(state, meta)`.
+- The journal records `Introduce` (`introduce`) and a tool allowed for the session (`allow`), so a replay shows the first and a continued session keeps both.
+- `Runtime.resume()`, `Runtime.introduce()`, `start_session(cfg, name, resume=True)` and `build_runtime(..., resume=True)` for a harness that embeds hylo. An engine takes part by defining `resume_state()` and `restore(state, meta)`.
+
+### Changed
+- Hub: a stopped session is listed as stopped, not finished, and stopping one says it can be gone on with.
 
 ## [0.4.12] — 2026-12-07
 

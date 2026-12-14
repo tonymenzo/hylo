@@ -1243,7 +1243,7 @@
       this.detail = null;
       this.seenSeq = new Set();
       this.inspectorOpen = false;
-      this.el = h("section", { class: "chat pane" + (S.live ? "" : " readonly") });
+      this.el = h("section", { class: "chat pane" + (S.live || S.resumable ? "" : " readonly") });
       this.title = h("h2", { class: "pane-title" });
       this.head = h("div", { class: "chat-head" });
       this.inspector = h("div", { class: "inspector", hidden: true });
@@ -1262,11 +1262,11 @@
         h("div", { class: "chat-input-row" }, this.textarea), this.fileInput,
         h("div", { class: "hint" }, this.attachBtn, h("span", { class: "send-status", text: "" }), h("span", { class: "hint-end", text: "esc to leave" })));
       const dragging = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-      this.inputBox.addEventListener("dragover", (e) => { if (S.live && dragging(e)) { e.preventDefault(); this.inputBox.classList.add("drop"); } });
+      this.inputBox.addEventListener("dragover", (e) => { if ((S.live || S.resumable) && dragging(e)) { e.preventDefault(); this.inputBox.classList.add("drop"); } });
       this.inputBox.addEventListener("dragleave", (e) => { if (!this.inputBox.contains(e.relatedTarget)) this.inputBox.classList.remove("drop"); });
       this.inputBox.addEventListener("drop", (e) => {
         this.inputBox.classList.remove("drop");
-        if (!S.live || !dragging(e)) return;
+        if (!(S.live || S.resumable) || !dragging(e)) return;
         e.preventDefault();
         this.addFiles(e.dataTransfer.files);
       });
@@ -1286,6 +1286,8 @@
         this.textarea.style.height = "auto";
         this.textarea.style.height = Math.min(200, this.textarea.scrollHeight) + "px";
       });
+      const draft = S.meta && store.get(`hylo-draft:${S.meta.session}:${this.addr}`);
+      if (draft) { this.textarea.value = draft; store.set(`hylo-draft:${S.meta.session}:${this.addr}`, ""); }
       this.load();
     }
     nearBottom() { return this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight < 60; }
@@ -1494,10 +1496,13 @@
           S.columns.length > 1 ? h("button", { text: "✕", title: "close column", onclick: () => closeColumn(this) }) : null,
         ),
       );
-      this.textarea.disabled = !S.live || node?.status === "terminated";
+      // In a stopped session the root can be written to even if it had ended: continuing brings it back.
+      const gone = node?.status === "terminated" && !(S.resumable && node && !node.parent);
+      this.textarea.disabled = !(S.live || S.resumable) || gone;
       const model = (node || d).model;
-      this.inputBox.querySelector(".hint .send-status").textContent = node?.status === "terminated"
+      this.inputBox.querySelector(".hint .send-status").textContent = gone
         ? "agent terminated"
+        : S.resumable ? `to ${label} · the session is stopped: sending continues it`
         : `to ${label} · ${model ? shortModel(model) : "CLI default model"}`;
     }
     toggleInspector() {
@@ -1542,7 +1547,28 @@
       this.chips.hidden = !this.files.length;
       fill(this.chips, this.files.map((f) => fileChip(f.name, f.size, { onRemove: () => { this.files = this.files.filter((x) => x !== f); this.paintFiles(); } })));
     }
+    /** Writing to an agent of a stopped session: the session is continued
+     *  first, the message then goes to it as to any live one, and the page
+     *  is drawn again as a live session's. A message that was not sent is
+     *  kept for that page. */
+    async sendStopped(accepted = false) {
+      if (this.sending || (!this.textarea.value.trim() && !this.files.length)) return;
+      const status = this.inputBox.querySelector(".send-status");
+      this.sending = true;
+      status.textContent = "continuing the session…";
+      try {
+        if (!(await continueSession(accepted, () => this.sendStopped(true)))) return;   // asked about an API key
+      } catch (e) {
+        toast(`The session was not continued: ${String(e.message || e)}`, { err: true });
+        return;
+      } finally { this.sending = false; status.textContent = ""; }
+      S.live = true;
+      await this.send();
+      if (this.textarea.value) store.set(`hylo-draft:${S.meta.session}:${this.addr}`, this.textarea.value);
+      location.reload();
+    }
     async send() {
+      if (S.resumable && !S.live) return this.sendStopped();
       if (this.sending) return;
       const text = this.textarea.value.trim();
       const files = this.files;
@@ -2249,10 +2275,12 @@
     $(".brand").before(h("a", { class: "hub-link", href: "/", title: "All sessions", text: "‹ hub" }));
     const info = await X.info(S.token);
     if (!info) return;
+    // A stopped session of this hub can be written to: that continues it.
+    S.resumable = !S.live && BASE.startsWith("/s/");
     X.brand(info);
     document.title = `${info.name} · ${Title.title || S.meta.session}`;
     const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };
-    if (!S.live && BASE.startsWith("/s/")) continueButton();
+    if (S.resumable) continueButton();
     for (const entry of X.panels(info, "session")) {
       const pane = h("div", { class: "pane ext-pane" }, h("h2", { class: "pane-title", text: entry.panel.title }));
       const body = h("div", { class: "ext-body" });
@@ -2273,33 +2301,36 @@
     }
   }
 
-  /** A stopped session of this hub, shown as a replay: the button that
-   *  continues it. Its agents come back with their conversations and the
-   *  page is then the live session. */
+  /** Continue this stopped session (a hub's own, shown as a replay): its
+   *  agents come back with their conversations. Resolves true once it is
+   *  live again; the page is not reloaded here. A session that would run on
+   *  an API key is continued only once that is accepted, from the toast. */
+  async function continueSession(accepted = false, then = null) {
+    const name = S.meta.session;
+    const res = await fetch("/hub/api/sessions/resume", { method: "POST",
+      headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
+      body: JSON.stringify(accepted ? { name, api_key_ok: true } : { name }) });
+    const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
+    if (res.status === 409 && data.needs === "api_key_ok") {
+      const keys = (data.engines || []).map((e) => `${e.label} (${e.key})`).join(", ");
+      toast(`Continuing would be paid by an API key: ${keys}. Click here to continue on it.`,
+        { onclick: () => { (then || (() => continueSession(true).then((ok) => ok && location.reload())))(); }, ttl: 20000 });
+      return false;
+    }
+    if (!res.ok || !data.ok) throw new Error(data.error || "refused");
+    return true;
+  }
+  /** The button beside the badge of a stopped session: continue it without
+   *  writing to it (an agent whose turn was cut off then goes on). */
   function continueButton() {
     const btn = h("button", { id: "continue", class: "small-btn", text: "continue",
-      title: "Continue this session: its agents come back with their conversations, and you can write to them again" });
-    const go = async (accepted) => {
+      title: "Continue this session without writing to it: its agents come back with their conversations. Writing to an agent continues it too." });
+    btn.addEventListener("click", async () => {
       btn.disabled = true;
-      try {
-        const res = await fetch("/hub/api/sessions/resume", { method: "POST",
-          headers: { "X-Hylo-Token": S.token, "Content-Type": "application/json" },
-          body: JSON.stringify(accepted ? { name: S.meta.session, api_key_ok: true } : { name: S.meta.session }) });
-        const data = await res.json().catch(() => ({ ok: false, error: res.statusText }));
-        if (res.status === 409 && data.needs === "api_key_ok") {
-          const keys = (data.engines || []).map((e) => `${e.label} (${e.key})`).join(", ");
-          toast(`Continuing would be paid by an API key: ${keys}. Click here to continue on it.`, { onclick: () => go(true), ttl: 20000 });
-          btn.disabled = false;
-          return;
-        }
-        if (!res.ok || !data.ok) throw new Error(data.error || "refused");
-        location.reload();
-      } catch (e) {
-        btn.disabled = false;
-        toast(`The session was not continued: ${String(e.message || e)}`, { err: true });
-      }
-    };
-    btn.addEventListener("click", () => go(false));
+      try { if (await continueSession()) return location.reload(); }
+      catch (e) { toast(`The session was not continued: ${String(e.message || e)}`, { err: true }); }
+      btn.disabled = false;
+    });
     $("#mode-badge").after(btn);
   }
 

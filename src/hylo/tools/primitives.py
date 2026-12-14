@@ -573,7 +573,7 @@ def introduce_impl(
     if cap_addr not in caller_record.capabilities:
         return _err("cap_missing", f"caller does not hold {capability}")
 
-    runtime.record_for(child_addr).capabilities.extend(cap_addr)
+    runtime.introduce(child_addr, cap_addr)
     return {"ok": True}
 
 

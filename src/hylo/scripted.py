@@ -69,7 +69,8 @@ class ScriptedEngine:
     def restore(self, state: Any, meta: Any = None) -> bool:
         """In a continued session (``Driver.resumed``): what the mailbox
         holds was read before the stop. A script keeps no conversation."""
-        self._cursor = self.record.inbox.latest_seq()
+        driver = getattr(self.record, "driver", None)
+        self._cursor = getattr(driver, "_cursor", None) or 0
         return False
 
     def cost(self) -> float:

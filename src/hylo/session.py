@@ -95,6 +95,7 @@ def start_session(cfg: Any, name: str, *, resume: bool = False) -> Session:
         stream=True,  # agent text streams into chat views
         control_socket=control_path,
         resume=resume,
+        last_turn=lambda record: _last_turn(agents_dir / f"{record.addr.id}.jsonl"),
     )
     _session_logging(Path(runtime.session_dir or session_dir))
     try:
@@ -121,6 +122,32 @@ def start_session(cfg: Any, name: str, *, resume: bool = False) -> Session:
         control_path=control_path,
         session_dir=Path(runtime.session_dir or session_dir),
     )
+
+
+def _last_turn(log_path: Path) -> tuple[float | None, bool] | None:
+    """How an agent's last turn stood in its event log: ``(started, ended)``,
+    the time it began (``None``: no turn yet) and whether it finished.
+    ``None`` when the log cannot be read."""
+    import json
+
+    started: float | None = None
+    ended = True
+    try:
+        with open(log_path, encoding="utf-8") as fh:
+            for line in fh:
+                if '"turn_' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("kind") == "turn_start" and isinstance(event.get("ts"), (int, float)):
+                    started, ended = float(event["ts"]), False
+                elif event.get("kind") == "turn_end":
+                    ended = True
+    except OSError:
+        return None
+    return started, ended
 
 
 def _session_logging(session_dir: Path) -> None:

@@ -232,6 +232,8 @@ def summarize(session_dir: Path) -> dict[str, Any]:
             aid = (payload.get("addr") or {}).get("id")
             if aid and isinstance(ts, (int, float)):
                 terminated.setdefault(aid, ts)
+        elif kind == "revive":                 # a continued session's root, alive again
+            terminated.pop(payload.get("addr"), None)
 
     totals = {"turns": 0, "errored_turns": 0, "tool_calls": 0, "tool_errors": 0,
               "tokens_out": 0, "active_s": 0.0, "cost_usd": 0.0}

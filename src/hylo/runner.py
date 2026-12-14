@@ -36,12 +36,13 @@ def build_runtime(
     stream: bool = False,
     control_socket: "Path | None" = None,
     resume: bool = False,
+    last_turn: Callable[[AgentRecord], Any] | None = None,
 ) -> tuple[Runtime, Address]:
     """Build a ``Runtime`` and spawn the root agent per ``config``.
 
     ``resume`` continues the stored session ``session_id`` instead: its
-    agents are rebuilt from its journal (``Runtime.resume``) and no root is
-    spawned.
+    agents are rebuilt from its journal (``Runtime.resume``, which is given
+    ``last_turn``) and no root is spawned.
 
     Each spawned agent gets its own freshly-constructed engine. Engine
     selection is per-agent via ``spec.engine``.
@@ -161,7 +162,7 @@ def build_runtime(
     )
     if resume:
         try:
-            return runtime, runtime.resume()
+            return runtime, runtime.resume(last_turn=last_turn)
         except BaseException:
             runtime.shutdown()
             raise

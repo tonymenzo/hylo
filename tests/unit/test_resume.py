@@ -113,7 +113,7 @@ def test_the_journal_is_added_to_and_still_replays(tmp_path):
     again.shutdown()
 
 
-def test_refused_without_a_journal_or_with_the_root_ended(tmp_path):
+def test_refused_without_a_journal(tmp_path):
     rt = Runtime(store_dir=tmp_path, session_id="hylo-none")
     with pytest.raises(HyloError, match="no journal"):
         rt.resume()
@@ -121,13 +121,81 @@ def test_refused_without_a_journal_or_with_the_root_ended(tmp_path):
     with pytest.raises(HyloError, match="no store"):
         Runtime().resume()
 
-    first = Runtime(store_dir=tmp_path, session_id="hylo-two")
+
+
+def test_a_session_whose_root_had_ended_comes_back_with_its_root(tmp_path):
+    first = Runtime(store_dir=tmp_path, session_id="hylo-two", engine_factory=_registry([]).factory())
     root = first.root(AgentSpec(role_prompt="root", label="root"))
+    child = first._spawn(parent=root, spec=AgentSpec(role_prompt="kept", label="kept"))
     first.terminate(root, requested_by="test")
+    sdir = first.session_dir
     first.shutdown()
-    rt = Runtime(store_dir=tmp_path, session_id="hylo-two")
-    with pytest.raises(HyloError, match="root agent was ended"):
-        rt.resume()
+    assert Runtime.replay(sdir).record_for(root).status == "terminated"
+
+    seen: list = []
+    rt = Runtime(store_dir=tmp_path, session_id="hylo-two", engine_factory=_registry(seen).factory())
+    assert rt.resume() == root
+    assert rt.record_for(root).status == "idle" and rt.record_for(child).status == "terminated"
+    rt.send_external(to=root, body="again")
+    assert _wait(lambda: len(seen) == 1) and seen[0][2] == ["again"]
+    rt.shutdown()
+    # The record shows it alive from then on.
+    assert "revive" in [e["kind"] for e in Journal.read_all(sdir)]
+    assert Runtime.replay(sdir).record_for(root).status != "terminated"
+
+
+def test_what_arrived_after_the_last_turn_began_is_delivered_and_a_cut_off_turn_is_said(tmp_path):
+    root, kept, _ended = _stopped_session(tmp_path)
+    # While the root's last turn ran, a message came that the turn was never given.
+    first = _continued(tmp_path, [])
+    first.resume()
+    cut = time.time()
+    time.sleep(0.01)
+    first.send_external(to=first.root_addr, body="late")     # journaled; the session stops before a turn takes it
+    first._records[root].driver.stop()
+    first.shutdown()
+
+    seen: list = []
+    rt = _continued(tmp_path, seen)
+    # The root's last turn began at ``cut`` and never ended; the child's had ended.
+    rt.resume(last_turn=lambda record: (cut, False) if record.addr == root else (cut, True))
+    assert _wait(lambda: len(seen) >= 1)
+    label, prompt, bodies = seen[0]
+    assert label == "root" and "late" in bodies and "first" not in bodies
+    assert prompt.startswith(RESUMED_NEW_NOTE)
+    assert _wait(lambda: any(isinstance(b, dict) and b.get("kind") == "resumed" for _l, _p, bs in seen for b in bs))
+    assert all(label == "root" for label, _p, _b in seen)     # the child, whose turn had ended, is not started
+    rt.shutdown()
+
+
+def test_an_agent_whose_last_turn_ended_is_not_started(tmp_path):
+    root, kept, _ended = _stopped_session(tmp_path)
+    seen: list = []
+    rt = _continued(tmp_path, seen)
+    # Its turn began before its messages arrived and ended: it read them itself, during the turn.
+    rt.resume(last_turn=lambda record: (0.0, True))
+    time.sleep(0.2)
+    assert seen == [] and rt.record_for(root).driver._cursor == rt.record_for(root).inbox.latest_seq()
+    rt.shutdown()
+
+
+def test_introductions_and_session_permissions_are_kept(tmp_path):
+    first = Runtime(store_dir=tmp_path, session_id="hylo-three")
+    root = first.root(AgentSpec(role_prompt="root", label="root"))
+    a = first._spawn(parent=root, spec=AgentSpec(role_prompt="a", label="a"))
+    b = first._spawn(parent=root, spec=AgentSpec(role_prompt="b", label="b"))
+    assert b not in first.record_for(a).capabilities
+    first.introduce(a, b)
+    req = first.submit_permission_request(addr=a, tool_name="Bash", args={})
+    first.resolve_permission(req.req_id, "allow", scope="session")
+    sdir = first.session_dir
+    first.shutdown()
+
+    assert b in Runtime.replay(sdir).record_for(a).capabilities
+    rt = Runtime(store_dir=tmp_path, session_id="hylo-three")
+    rt.resume()
+    assert b in rt.record_for(a).capabilities and a not in rt.record_for(b).capabilities
+    assert rt.session_allow_contains(a, "Bash") and not rt.session_allow_contains(b, "Bash")
     rt.shutdown()
 
 
