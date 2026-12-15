@@ -268,11 +268,12 @@ class SessionView:
         sandbox = boxes.most_common(1)[0][0] if boxes else None
         # The calls toolbase captured (those inside background jobs are
         # only there). Its place is read from the session's own files,
-        # so never for a record confined to its folder.
-        captured = None
-        if not getattr(self, "_confined", False):
-            from hylo.trace import captured_dir
+        # so a record confined to its folder uses only the one it carries.
+        from hylo.trace import captured_dir, record_capture
 
+        if getattr(self, "_confined", False):
+            captured = record_capture(self.session_dir)   # only what the record holds
+        else:
             captured = captured_dir(self.session_dir, list(boxes))
         return trace.build(
             self.session_dir, sandbox=sandbox, live=self.live, files=files_too, rev=rev, trace_dir=captured

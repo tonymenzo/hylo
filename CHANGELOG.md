@@ -8,6 +8,17 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- An export carries the trace toolbase captured for the session, in `capture/`, so a record's trace
+  can be built again from the record alone with every call in it.
+- `hylo export --sandbox <dir> --trace-dir <dir>` (and `export_session(sandbox=, trace_dir=)`) exports
+  a session that was moved since it ran, an archived run say: where its files are now, and where
+  its captured trace is. The record is the same as one exported in place.
+
+### Changed
+- An export also scrubs the home path written with dashes for slashes (`-Users-ada-…`, as in the
+  name of a temporary folder), to `-HOME`.
+
 ### Fixed
 - A session's trace, in the trace view and in an export, now includes the calls a tool made inside
   a background job. Those are only in the trace toolbase captured for the session, which hylo did

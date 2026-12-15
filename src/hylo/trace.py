@@ -116,8 +116,12 @@ def captured_dir(session_dir: Path, sandboxes: Iterable[Path | str] = ()) -> Pat
     .toolbase/traces/<session>/`` under its name and its earlier ones.
 
     The paths come from the session's own files, so this is for a
-    session in a store, never for a record from elsewhere."""
+    session in a store, never for a record from elsewhere: a record
+    carries its capture inside it (``record_capture``)."""
     session_dir = Path(session_dir)
+    own = record_capture(session_dir)
+    if own is not None:
+        return own
     try:
         manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -154,6 +158,19 @@ def captured_dir(session_dir: Path, sandboxes: Iterable[Path | str] = ()) -> Pat
                 return path
         except OSError:
             continue
+    return None
+
+
+def record_capture(session_dir: Path) -> Path | None:
+    """The capture an export carries (``capture/`` beside its journal),
+    or None. Inside the record, so safe to read for any record."""
+    path = Path(session_dir) / "capture"
+    try:
+        calls = path / CALLS_FILE
+        if path.is_dir() and not path.is_symlink() and calls.is_file() and not calls.is_symlink():
+            return path
+    except OSError:
+        pass
     return None
 
 

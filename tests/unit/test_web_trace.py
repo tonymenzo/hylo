@@ -413,3 +413,18 @@ def test_a_records_trace_never_reads_a_capture_its_files_name(hubenv, fake_toolt
     shutil.copytree(store / "sessions" / "s1", records / "raw", ignore=shutil.ignore_patterns("*.sock"))
     assert _req(web, "GET", f"/r/{_record_id(web, 'raw')}/api/trace")[0] == 200
     assert "trace_dir" not in _calls()[-1]                              # the same manifest, in a record
+
+
+def test_a_record_is_traced_with_the_capture_it_carries(hubenv, fake_tooltrace, tmp_path):  # noqa: F811
+    """An export copies the capture into the record, and a record's trace,
+    when it has to be built, is built with that one and no other."""
+    from hylo.export import export_session
+
+    web, records, store = hubenv["web"], hubenv["records"], hubenv["store"]
+    captured = _capture(store / "sessions" / "s1", tmp_path / "project")
+    export_session(store / "sessions" / "s1", records / "rec", store_dir=store)
+    assert _calls()[-1]["trace_dir"] == str(captured)
+    assert (records / "rec" / "capture" / "calls.jsonl").is_file()
+    (records / "rec" / "trace.json").unlink()                           # so the replay builds it
+    assert _req(web, "GET", f"/r/{_record_id(web, 'rec')}/api/trace")[0] == 200
+    assert Path(_calls()[-1]["trace_dir"]).resolve() == (records / "rec" / "capture").resolve()
