@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
-## [Unreleased]
+## [0.4.14] — 2026-12-14
 
 ### Added
 - An export carries the trace toolbase captured for the session, in `capture/`, so a record's trace
