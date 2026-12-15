@@ -17,11 +17,12 @@ warning, and the session runs untraced.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 HARNESS = "hylo"
 MESSAGES_FILE = "messages.jsonl"
@@ -98,6 +99,79 @@ def resolve_trace_dir(
     if root is None:
         raise TraceUnavailable("no toolbase project to hold the trace; set toolbase.trace_dir")
     return (traces_dir(root) / (session_id or new_session_id())).absolute()
+
+
+CALLS_FILE = "calls.jsonl"
+
+
+def captured_dir(session_dir: Path, sandboxes: Iterable[Path | str] = ()) -> Path | None:
+    """The trace toolbase captured for a stored session, when it is still
+    on disk: the directory holding its ``calls.jsonl``, or None.
+
+    A session's own logs have each call an agent made, but not the calls
+    a tool made inside a background job; those are only in the capture.
+    Looked for where the run said it wrote it (``.hylo/run.json`` in a
+    sandbox, when that file is this session's), then where the session's
+    manifest puts it: ``toolbase.trace_dir``, else ``<toolbase project>/
+    .toolbase/traces/<session>/`` under its name and its earlier ones.
+
+    The paths come from the session's own files, so this is for a
+    session in a store, never for a record from elsewhere: a record
+    carries its capture inside it (``record_capture``)."""
+    session_dir = Path(session_dir)
+    own = record_capture(session_dir)
+    if own is not None:
+        return own
+    try:
+        manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    if not isinstance(manifest, dict):
+        manifest = {}
+    names = [session_dir.name, manifest.get("session"), *(manifest.get("previous_names") or [])]
+    names = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
+    candidates: list[Path] = []
+    for box in sandboxes:
+        box = Path(box)
+        try:
+            run = json.loads((box / ".hylo" / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(run, dict) and run.get("session") in names and isinstance(run.get("trace"), str) and run["trace"]:
+            candidates.append(box / run["trace"])   # an absolute one stands as it is
+    config = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+    recorded = manifest.get("toolbase") if isinstance(manifest.get("toolbase"), dict) else {}
+    configured = config.get("toolbase") if isinstance(config.get("toolbase"), dict) else {}
+    root = recorded.get("project_root") or configured.get("project_root")
+    root = Path(root) if isinstance(root, str) and root else None
+    named = configured.get("trace_dir")
+    if isinstance(named, str) and named:
+        path = Path(named).expanduser()
+        if path.is_absolute() or root is not None:
+            candidates.append(path if path.is_absolute() else root / path)
+    if root is not None:
+        candidates += [root / ".toolbase" / "traces" / n for n in names]
+    for path in candidates:
+        try:
+            calls = path / CALLS_FILE
+            if path.is_dir() and calls.is_file() and not calls.is_symlink():
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def record_capture(session_dir: Path) -> Path | None:
+    """The capture an export carries (``capture/`` beside its journal),
+    or None. Inside the record, so safe to read for any record."""
+    path = Path(session_dir) / "capture"
+    try:
+        calls = path / CALLS_FILE
+        if path.is_dir() and not path.is_symlink() and calls.is_file() and not calls.is_symlink():
+            return path
+    except OSError:
+        pass
+    return None
 
 
 def _project_root(project_root: Path | None) -> Path | None:

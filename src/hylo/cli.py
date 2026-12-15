@@ -201,6 +201,14 @@ def main(argv: list[str] | None = None) -> int:
     export_p.add_argument("--max-file-mb", type=float, default=50.0, help="Skip (and list) sandbox files larger than this.")
     export_p.add_argument("--no-scrub", action="store_true", help="Keep machine-specific absolute paths.")
     export_p.add_argument("--archive", action="store_true", help="Also write <out>.tar.gz.")
+    export_p.add_argument(
+        "--sandbox", type=Path, default=None,
+        help="Where the agents' files are now, for a session moved since it ran (the folder the run worked in).",
+    )
+    export_p.add_argument(
+        "--trace-dir", type=Path, default=None,
+        help="The trace toolbase captured for the session (the folder with calls.jsonl), when it is not where the run left it.",
+    )
 
     sessions_p = sub.add_parser(
         "sessions",
@@ -1134,6 +1142,8 @@ def _cmd_export(args) -> int:
             max_file_mb=args.max_file_mb,
             scrub=not args.no_scrub,
             archive=args.archive,
+            sandbox=args.sandbox,
+            trace_dir=args.trace_dir,
         )
     except (FileNotFoundError, FileExistsError) as exc:
         _ui.print_error(console, str(exc))

@@ -10,8 +10,11 @@ files intact.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
+
+import pytest
 
 from hylo.event_log import EventLog
 from hylo.export import export_session, open_export
@@ -200,3 +203,68 @@ def test_export_includes_a_working_directory_outside_the_store(tmp_path):
         assert _sandbox_of(agent, rt.session_dir, store, "relative/dir", out) is None
     finally:
         rt.shutdown()
+
+
+def test_a_moved_session_is_exported_from_where_its_files_are_now(tmp_path):
+    """An archived run: the session folder, the workspace and the trace
+    toolbase captured, all moved since. ``sandbox`` and ``trace_dir`` say
+    where they are; the record has the files and carries the capture."""
+    store = tmp_path / "project" / ".hylo" / "store"
+    workspace = tmp_path / "project" / "workspace"
+    workspace.mkdir(parents=True)
+    rt = Runtime(store_dir=store, session_id="s3", engine_factory=FakeEngine)   # never stepped
+    logs = rt.session_dir / "agents"
+
+    def listener(rec):
+        rec.event_log = EventLog(logs / f"{rec.addr.id}.jsonl")
+        rec.event_log.emit({"kind": "chunk", "text": "hello"})
+
+    rt._spawn_listener = listener
+    try:
+        rt.root(AgentSpec(role_prompt="lead", label="root", sandbox_dir=str(workspace)))
+        write_manifest(rt.session_dir, name="s3", config={"root": {"role_prompt": "lead"}}, runtime=rt)
+        (workspace / "LOG.md").write_text("the work\n")
+        rt._journal.flush()
+        archive = tmp_path / "archive"
+        shutil.copytree(rt.session_dir, archive / "session" / "s3", ignore=shutil.ignore_patterns("*.sock"))
+        shutil.move(str(workspace), archive / "files")
+        (archive / "captured").mkdir()
+        (archive / "captured" / "calls.jsonl").write_text(json.dumps({"cwd": str(Path.home() / "x")}) + "\n")
+        (archive / "captured" / "notes.txt").write_text("not part of a capture\n")
+        sdir = archive / "session" / "s3"
+
+        plain = export_session(sdir, tmp_path / "plain")
+        assert plain["sandbox_files"] == 0                       # the recorded folder is gone
+        assert not (tmp_path / "plain" / "capture").exists()
+        assert json.loads((tmp_path / "plain" / "manifest.json").read_text())["export"]["contents"]["capture"] is False
+
+        out = tmp_path / "rec"
+        rep = export_session(sdir, out, sandbox=archive / "files", trace_dir=archive / "captured")
+        assert rep["sandbox_files"] == 1
+        root_id = summarize(sdir)["agents"][0]["id"]
+        assert (out / "sandboxes" / root_id / "LOG.md").read_text() == "the work\n"
+        assert sorted(p.name for p in (out / "capture").iterdir()) == ["calls.jsonl"]
+        assert str(Path.home()) not in (out / "capture" / "calls.jsonl").read_text()   # scrubbed like the rest
+        assert json.loads((out / "manifest.json").read_text())["export"]["contents"]["capture"] is True
+
+        from hylo.trace import captured_dir, record_capture
+        assert record_capture(out) == out / "capture" and captured_dir(out) == out / "capture"
+        assert record_capture(tmp_path / "plain") is None
+
+        with pytest.raises(FileNotFoundError):
+            export_session(sdir, tmp_path / "bad1", sandbox=tmp_path / "nowhere")
+        with pytest.raises(FileNotFoundError):
+            export_session(sdir, tmp_path / "bad2", trace_dir=archive / "files")
+    finally:
+        rt.shutdown()
+
+
+def test_the_home_path_written_with_dashes_is_scrubbed(tmp_path):
+    from hylo.export import _scrubber
+
+    home = str(Path.home())
+    dashed = home.replace("/", "-")
+    clean = _scrubber(tmp_path / "s", tmp_path / "store")
+    assert clean(f"/tmp/run/{dashed}-code-project/out.json") == "/tmp/run/-HOME-code-project/out.json"
+    assert clean(f"{home}/x and {dashed}") == "${HOME}/x and -HOME"
+    assert clean(f"{dashed}ish") == f"{dashed}ish"           # a longer name is another name

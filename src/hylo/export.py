@@ -25,13 +25,23 @@ or keep as the audit trail of a benchmark run:
                   call, command, message and file, with hashes), when
                   tooltrace is installed: built here, where the files
                   are, so the record shows it without them
+  capture/        the trace toolbase captured for the session, when
+                  there is one: every toolkit call as it was made,
+                  those inside background jobs included, so the trace
+                  can be built again from the record alone
 
 ``hylo web --replay <export dir or .tar.gz>`` opens it in the web UI,
 read-only, with the scrubber, graph, timeline and files.
 
+A session that was moved since it ran (an archive, another machine's
+copy) names its agents' files where they were. ``sandbox`` says where
+they are now, and ``trace_dir`` where the captured trace is; the record
+is then the same as one exported in place.
+
 Paths in the record files are scrubbed by default: the session and
 store directories and your home become ``${SESSION}``, ``${STORE}`` and
-``${HOME}``. Sandbox files are copied verbatim (they're the work
+``${HOME}`` (and ``-HOME`` where a tool wrote the home path with dashes
+for slashes, as in a temporary folder's name). Sandbox files are copied verbatim (they're the work
 itself). Credentials never leave: Codex homes (which link your login)
 are not part of an export.
 """
@@ -65,10 +75,20 @@ def export_session(
     scrub: bool = True,
     archive: bool = False,
     trace: bool = True,
+    sandbox: Path | None = None,
+    trace_dir: Path | None = None,
 ) -> dict[str, Any]:
     session_dir = Path(session_dir).resolve()
     if not (session_dir / "journal.jsonl").is_file():
         raise FileNotFoundError(f"no journal in {session_dir}")
+    if sandbox is not None:
+        sandbox = Path(sandbox).expanduser().resolve()
+        if not sandbox.is_dir():
+            raise FileNotFoundError(f"no directory at {sandbox}")
+    if trace_dir is not None:
+        trace_dir = Path(trace_dir).expanduser().resolve()
+        if not (trace_dir / CALLS_FILE).is_file():
+            raise FileNotFoundError(f"no {CALLS_FILE} in {trace_dir}")
     store = Path(store_dir).resolve() if store_dir else session_dir.parent.parent
     out_dir = Path(out_dir)
     if out_dir.exists() and any(out_dir.iterdir()):
@@ -92,11 +112,14 @@ def export_session(
     copied: dict[str, int] = {}
     omitted: list[dict[str, Any]] = []
     shared: dict[str, str] = {}
+    recorded = _recorded_sandboxes(session_dir)
+    # Where the run worked, as it recorded it: the first agent's folder.
+    # ``sandbox`` is that folder now, and the others' are found under it.
+    moved = (next(iter(recorded.values()), None), sandbox) if sandbox is not None else None
     if sandboxes:
-        recorded = _recorded_sandboxes(session_dir)
         owner_of: dict[Path, str] = {}
         for a in summary["agents"]:
-            src = _sandbox_of(a, session_dir, store, recorded.get(a["id"]), out_dir)
+            src = _sandbox_of(a, session_dir, store, _present(recorded.get(a["id"]), moved), out_dir)
             if src is None:
                 continue
             # Agents given no directory of their own work in their parent's:
@@ -116,7 +139,11 @@ def export_session(
     )
     (out_dir / "summary.json").write_text(clean(json.dumps(summary, indent=2, default=str)) + "\n", encoding="utf-8")
 
-    has_trace = trace and _write_trace(session_dir, out_dir / TRACE_FILE, clean)
+    from hylo.trace import captured_dir
+
+    captured = trace_dir or captured_dir(session_dir, [_present(p, moved) or p for p in recorded.values()])
+    has_capture = captured is not None and _copy_capture(captured, out_dir / CAPTURE_DIR, clean)
+    has_trace = trace and _write_trace(session_dir, out_dir / TRACE_FILE, clean, sandbox=sandbox, captured=captured)
 
     manifest = read_manifest(session_dir) or {"schema_version": SCHEMA_VERSION, "session": session_dir.name}
     from hylo import __version__
@@ -135,6 +162,7 @@ def export_session(
             "shared_sandboxes": shared,
             "omitted_files": omitted,
             "trace": has_trace,
+            "capture": has_capture,
         },
         "view": "hylo web --replay <this directory or its .tar.gz>",
     }
@@ -159,9 +187,43 @@ def export_session(
 
 
 TRACE_FILE = "trace.json"
+CAPTURE_DIR = "capture"
+CALLS_FILE = "calls.jsonl"
+MAX_CAPTURE_BYTES = 256 * 1024 * 1024
 
 
-def _write_trace(session_dir: Path, out: Path, clean: Callable[[str], str]) -> bool:
+def _copy_capture(captured: Path, out: Path, clean: Callable[[str], str]) -> bool:
+    """The trace toolbase captured (its ``.jsonl`` files), scrubbed like
+    the rest. Without it a record's trace cannot be built again with the
+    calls made inside background jobs: only the capture has those."""
+    try:
+        files = [p for p in sorted(captured.glob("*.jsonl")) if p.is_file() and not p.is_symlink()]
+        if not any(p.name == CALLS_FILE for p in files) or sum(p.stat().st_size for p in files) > MAX_CAPTURE_BYTES:
+            return False
+        for p in files:
+            _copy_text(p, out / p.name, clean)
+        return True
+    except OSError:
+        shutil.rmtree(out, ignore_errors=True)
+        return False
+
+
+def _present(recorded: str | None, moved: tuple[str | None, Path] | None) -> str | None:
+    """Where a recorded working directory is now, when the run's folder
+    was moved: itself, or its place under the folder's new location."""
+    if moved is None or not recorded or not moved[0]:
+        return recorded
+    was, now = Path(moved[0]), moved[1]
+    try:
+        return str(now / Path(recorded).relative_to(was))
+    except ValueError:
+        return recorded
+
+
+def _write_trace(
+    session_dir: Path, out: Path, clean: Callable[[str], str], *,
+    sandbox: Path | None = None, captured: Path | None = None,
+) -> bool:
     """The trace view's data (``hylo.web.trace``), written where the
     session's files still are: an agent's work in a folder of its own
     choosing (``sandbox_dir``) is not copied into an export, so a record
@@ -174,7 +236,16 @@ def _write_trace(session_dir: Path, out: Path, clean: Callable[[str], str]) -> b
     except Exception:
         return False
     try:
-        data = viewer_data(session_dir, live=False, files=True, redact=False)
+        # With the calls toolbase captured, when there are any: the
+        # session's logs lack the ones made inside background jobs. And
+        # with the folder the files are in now, when the run's has moved
+        # (tooltrace reads the recorded path as another name for it).
+        options: dict[str, Any] = {}
+        if captured is not None:
+            options["trace_dir"] = captured
+        if sandbox is not None:
+            options["sandbox"] = sandbox
+        data = viewer_data(session_dir, live=False, files=True, redact=False, **options)
         text = clean(json.dumps(data, default=str, ensure_ascii=False, separators=(",", ":")))
         json.loads(text)  # scrubbing left it JSON
         out.write_text(text + "\n", encoding="utf-8")
@@ -210,6 +281,12 @@ def _scrubber(session_dir: Path, store: Path) -> Callable[[str], str]:
         for form in {str(path), str(path.resolve())}:
             if form and form != "/":
                 subs.append((re.compile(re.escape(form)), label))
+    # The home path with dashes for slashes, as some tools name a folder
+    # after the directory they ran in (``/tmp/x/-Users-ada-work``).
+    for form in {str(Path.home()), str(Path.home().resolve())}:
+        dashed = form.replace("/", "-")
+        if dashed.count("-") >= 2:
+            subs.append((re.compile(re.escape(dashed) + r"(?![A-Za-z0-9_.])"), "-HOME"))
     subs.sort(key=lambda s: -len(s[0].pattern))  # longest (most specific) first
 
     def scrub(text: str) -> str:

@@ -327,3 +327,104 @@ def test_with_the_real_package_a_session_gives_the_viewer_its_data(session, monk
     assert set(out["data"]) == {"meta", "nodes", "edges", "files"}
     agents = [n for n in out["data"]["nodes"] if n["kind"] == "agent"]
     assert {session["root"].id, session["a"].id, session["b"].id} <= {n["id"] for n in agents}
+
+
+# ---------- the calls toolbase captured ----------
+
+
+def _capture(session_dir: Path, project: Path, name: str | None = None) -> Path:
+    """A captured trace where the session's manifest puts it."""
+    path = session_dir / "manifest.json"
+    manifest = json.loads(path.read_text()) if path.is_file() else {}
+    manifest["toolbase"] = {**(manifest.get("toolbase") or {}), "project_root": str(project)}
+    path.write_text(json.dumps(manifest))
+    captured = project / ".toolbase" / "traces" / (name or session_dir.name)
+    captured.mkdir(parents=True)
+    (captured / "calls.jsonl").write_text("{}\n")
+    return captured
+
+
+def test_the_captured_trace_is_found_where_the_run_or_the_manifest_puts_it(tmp_path):
+    from hylo.trace import captured_dir
+
+    sdir, box = tmp_path / "sessions" / "s1", tmp_path / "box"
+    (box / ".hylo").mkdir(parents=True)
+    sdir.mkdir(parents=True)
+    assert captured_dir(sdir) is None and captured_dir(sdir, [box]) is None
+    # the run's own record of it, relative to the sandbox or absolute, when it is this session's
+    inside, outside = box / "traces" / "s1", tmp_path / "far"
+    for d in (inside, outside):
+        d.mkdir(parents=True)
+    (box / ".hylo" / "run.json").write_text(json.dumps({"session": "s1", "trace": "traces/s1"}))
+    assert captured_dir(sdir, [box]) is None                            # no calls.jsonl there
+    (inside / "calls.jsonl").write_text("{}\n")
+    (outside / "calls.jsonl").write_text("{}\n")
+    assert captured_dir(sdir, [tmp_path / "gone", box]) == inside
+    (box / ".hylo" / "run.json").write_text(json.dumps({"session": "s1", "trace": str(outside)}))
+    assert captured_dir(sdir, [box]) == outside
+    (box / ".hylo" / "run.json").write_text(json.dumps({"session": "another", "trace": str(outside)}))
+    assert captured_dir(sdir, [box]) is None                            # a later session's, in a shared sandbox
+    # the manifest: the default place under the toolbase project, by this name or an earlier one
+    captured = _capture(sdir, tmp_path / "project", name="before")
+    assert captured_dir(sdir) is None
+    (sdir / "manifest.json").write_text(json.dumps({
+        "toolbase": {"project_root": str(tmp_path / "project")}, "previous_names": ["before"]}))
+    assert captured_dir(sdir) == captured
+    # a configured trace_dir, relative to the project
+    (tmp_path / "project" / "kept").mkdir()
+    (tmp_path / "project" / "kept" / "calls.jsonl").write_text("{}\n")
+    (sdir / "manifest.json").write_text(json.dumps({
+        "toolbase": {"project_root": str(tmp_path / "project")}, "config": {"toolbase": {"trace_dir": "kept"}}}))
+    assert captured_dir(sdir) == tmp_path / "project" / "kept"
+    # a calls.jsonl that is a link is not one
+    (tmp_path / "project" / "kept" / "calls.jsonl").unlink()
+    os.symlink(outside / "calls.jsonl", tmp_path / "project" / "kept" / "calls.jsonl")
+    assert captured_dir(sdir) is None
+    (sdir / "manifest.json").write_text("not json")
+    assert captured_dir(sdir) is None
+
+
+def test_a_sessions_trace_and_its_export_are_built_with_the_captured_calls(session, fake_tooltrace, tmp_path):  # noqa: F811
+    """A tool's calls inside a background job are only in the capture."""
+    from hylo.export import export_session
+
+    session["rt"]._journal.flush()
+    trace.build(session["dir"], sandbox=None, live=False)
+    assert "trace_dir" not in _calls()[-1]                              # nothing captured: from the logs
+    captured = _capture(session["dir"], tmp_path / "project")
+    json.loads(session["view"].trace())
+    assert _calls()[-1]["trace_dir"] == str(captured)
+    # a stopped session is built again when a job's call arrives in the capture
+    first = json.loads(trace.build(session["dir"], sandbox=None, live=False, trace_dir=captured))
+    made = len(_calls())
+    assert json.loads(trace.build(session["dir"], sandbox=None, live=False, trace_dir=captured, rev=first["rev"]))["unchanged"]
+    (captured / "calls.jsonl").write_text("{}\n{}\n")
+    again = json.loads(trace.build(session["dir"], sandbox=None, live=False, trace_dir=captured, rev=first["rev"]))
+    assert again.get("unchanged") is not True and len(_calls()) == made + 1
+    export_session(session["dir"], tmp_path / "rec", store_dir=session["dir"].parent.parent)
+    assert _calls()[-1]["trace_dir"] == str(captured) and _calls()[-1]["files"] is True
+
+
+def test_a_records_trace_never_reads_a_capture_its_files_name(hubenv, fake_tooltrace, tmp_path):  # noqa: F811
+    web, records, store = hubenv["web"], hubenv["records"], hubenv["store"]
+    captured = _capture(store / "sessions" / "s1", tmp_path / "project")
+    assert _req(web, "GET", "/s/s1/api/trace")[0] == 200
+    assert _calls()[-1]["trace_dir"] == str(captured)                   # the user's own session
+    shutil.copytree(store / "sessions" / "s1", records / "raw", ignore=shutil.ignore_patterns("*.sock"))
+    assert _req(web, "GET", f"/r/{_record_id(web, 'raw')}/api/trace")[0] == 200
+    assert "trace_dir" not in _calls()[-1]                              # the same manifest, in a record
+
+
+def test_a_record_is_traced_with_the_capture_it_carries(hubenv, fake_tooltrace, tmp_path):  # noqa: F811
+    """An export copies the capture into the record, and a record's trace,
+    when it has to be built, is built with that one and no other."""
+    from hylo.export import export_session
+
+    web, records, store = hubenv["web"], hubenv["records"], hubenv["store"]
+    captured = _capture(store / "sessions" / "s1", tmp_path / "project")
+    export_session(store / "sessions" / "s1", records / "rec", store_dir=store)
+    assert _calls()[-1]["trace_dir"] == str(captured)
+    assert (records / "rec" / "capture" / "calls.jsonl").is_file()
+    (records / "rec" / "trace.json").unlink()                           # so the replay builds it
+    assert _req(web, "GET", f"/r/{_record_id(web, 'rec')}/api/trace")[0] == 200
+    assert Path(_calls()[-1]["trace_dir"]).resolve() == (records / "rec" / "capture").resolve()
