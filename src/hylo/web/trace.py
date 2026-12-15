@@ -118,11 +118,13 @@ def info() -> dict[str, Any] | None:
         return None
 
 
-def _signature(session_dir: Path) -> str:
-    """Changes whenever the journal or an agent's log does."""
+def _signature(session_dir: Path, trace_dir: Path | None = None) -> str:
+    """Changes whenever the journal, an agent's log or the captured
+    trace does."""
     h = hashlib.sha256()
     logs = sorted((session_dir / "agents").glob("*.jsonl")) if (session_dir / "agents").is_dir() else []
-    for p in [session_dir / "journal.jsonl", *logs]:
+    captured = sorted(Path(trace_dir).glob("*.jsonl")) if trace_dir is not None and Path(trace_dir).is_dir() else []
+    for p in [session_dir / "journal.jsonl", *logs, *captured]:
         try:
             st = p.stat()
         except OSError:
@@ -177,7 +179,8 @@ def forget(session_dir: Path) -> None:
 
 
 def build(
-    session_dir: Path, *, sandbox: Path | None, live: bool, files: bool = True, rev: str | None = None
+    session_dir: Path, *, sandbox: Path | None, live: bool, files: bool = True, rev: str | None = None,
+    trace_dir: Path | None = None,
 ) -> bytes:
     """The ``GET /api/trace`` answer, as JSON bytes: ``{"ok", "rev",
     "files", "build_s", "data"}``, or ``{"ok", "rev", "unchanged": true}``
@@ -187,6 +190,10 @@ def build(
     passed on, so tooltrace never goes looking for a directory the
     journal names (a record's journal is untrusted). None, or a
     directory that is not there, gives the trace without files.
+
+    ``trace_dir`` is the trace toolbase captured for the session
+    (``hylo.trace.captured_dir``), which has the calls made inside
+    background jobs; None builds from the session's logs alone.
 
     An export that carries its trace (``trace.json``, written by ``hylo
     export`` where the files were) is shown as it is: it lists the files
@@ -216,7 +223,7 @@ def build(
         files, sandbox = False, session_dir / ".no-sandbox"
     cache = _cache(f"{session_dir}|{sandbox}")
     with cache.lock:   # one build at a time; the others wait for it
-        sig = _signature(session_dir)
+        sig = _signature(session_dir, trace_dir)
         hit = cache.built.get(files)
         fresh = hit is not None and (
             hit[0] == sig or (live and time.monotonic() - hit[1] < MIN_REBUILD_S[files])
@@ -224,7 +231,8 @@ def build(
         if not fresh:
             t0 = time.monotonic()
             viewer_data = importlib.import_module("tooltrace.session").viewer_data
-            data = viewer_data(session_dir, sandbox=Path(sandbox), live=live, files=files, redact=False)
+            options = {"trace_dir": Path(trace_dir)} if trace_dir is not None else {}
+            data = viewer_data(session_dir, sandbox=Path(sandbox), live=live, files=files, redact=False, **options)
             body = json.dumps(data, default=str, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             now = time.monotonic()
             hit = cache.built[files] = (sig, now, round(now - t0, 3), body)

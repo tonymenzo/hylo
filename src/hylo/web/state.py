@@ -266,7 +266,17 @@ class SessionView:
             if box is not None:
                 boxes[box] += 1
         sandbox = boxes.most_common(1)[0][0] if boxes else None
-        return trace.build(self.session_dir, sandbox=sandbox, live=self.live, files=files_too, rev=rev)
+        # The calls toolbase captured (those inside background jobs are
+        # only there). Its place is read from the session's own files,
+        # so never for a record confined to its folder.
+        captured = None
+        if not getattr(self, "_confined", False):
+            from hylo.trace import captured_dir
+
+            captured = captured_dir(self.session_dir, list(boxes))
+        return trace.build(
+            self.session_dir, sandbox=sandbox, live=self.live, files=files_too, rev=rev, trace_dir=captured
+        )
 
     def run_record(self) -> dict[str, Any]:
         """The run's provenance and totals: the session manifest (frozen

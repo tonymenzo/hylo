@@ -174,7 +174,13 @@ def _write_trace(session_dir: Path, out: Path, clean: Callable[[str], str]) -> b
     except Exception:
         return False
     try:
-        data = viewer_data(session_dir, live=False, files=True, redact=False)
+        from hylo.trace import captured_dir
+
+        # With the calls toolbase captured, when they are still there:
+        # the session's logs lack the ones made inside background jobs.
+        captured = captured_dir(session_dir, _recorded_sandboxes(session_dir).values())
+        options = {"trace_dir": captured} if captured is not None else {}
+        data = viewer_data(session_dir, live=False, files=True, redact=False, **options)
         text = clean(json.dumps(data, default=str, ensure_ascii=False, separators=(",", ":")))
         json.loads(text)  # scrubbing left it JSON
         out.write_text(text + "\n", encoding="utf-8")

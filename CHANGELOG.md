@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Fixed
+- A session's trace, in the trace view and in an export, now includes the calls a tool made inside
+  a background job. Those are only in the trace toolbase captured for the session, which hylo did
+  not hand to tooltrace; it is now found where the run or the session's manifest puts it. A record
+  from elsewhere is still built from its own logs alone.
+
 ## [0.4.13] — 2026-12-13
 
 ### Added
