@@ -61,6 +61,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from hylo.models import cli_version
+
 ATTEMPT_TIMEOUT_S = 300.0      # a whole sign-in, start to finish
 START_TIMEOUT_S = 30.0         # until the CLI has printed its link
 STATUS_TIMEOUT_S = 20.0
@@ -350,6 +352,7 @@ class EngineLogins:
             )
         except (OSError, subprocess.SubprocessError):
             result = (False, "")
+        cli_version(adapter.program, path=self._path)  # known by the time the state is
         with self._lock:
             self._status[adapter.engine] = (time.monotonic(), result)
         return result
@@ -412,6 +415,8 @@ class EngineLogins:
             "id": adapter.engine,
             "label": adapter.label,
             "installed": program is not None,
+            # What the program says its version is, once it has been asked.
+            "version": None,
             "signed_in": False,
             "how": "",
             "checking": False,
@@ -420,6 +425,7 @@ class EngineLogins:
         }
         if program is None:
             return row
+        row["version"] = cli_version(adapter.program, path=self._path, wait=wait)
         with self._lock:
             attempt = self._attempts.get(adapter.engine)
         if attempt is not None:

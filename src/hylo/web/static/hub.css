@@ -227,6 +227,7 @@ button.primary { padding: calc(5 * var(--u)) calc(16 * var(--u)); }
 .engine:last-child { border-bottom: none; }
 .engine-head { display: flex; align-items: center; gap: calc(12 * var(--u)); flex-wrap: wrap; min-height: calc(26 * var(--u)); }
 .engine-name { min-width: 12ch; }
+.engine-version { font-variant-numeric: tabular-nums; min-width: 8ch; }
 .engine-state.ok { color: var(--green); }
 .engine-state.wait { color: var(--amber); }
 .engine-head > button, .engine-acts { margin-left: auto; }

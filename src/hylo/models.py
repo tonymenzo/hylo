@@ -32,6 +32,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import shutil
 import threading
 import urllib.request
@@ -473,18 +474,99 @@ def _codex_ask_models() -> dict | None:
     return None
 
 
-def _codex_entries(probe: bool = False) -> list[ModelEntry]:
-    from hylo.engines.codex import codex_default_model
+_CLI_VERSIONS: dict[tuple[str, float], str | None] = {}
+_VERSION_RE = re.compile(r"\d+\.\d+(?:\.\d+)?[0-9A-Za-z.+-]*")
 
+
+def _cli_key(program: str, path: str | None) -> tuple[str, float] | None:
+    exe = shutil.which(program, path=path)
+    if exe is None:
+        return None
+    try:
+        return (exe, os.stat(exe).st_mtime)
+    except OSError:
+        return None
+
+
+def cli_version(program: str, *, path: str | None = None, wait: bool = True) -> str | None:
+    """The version an installed command-line program reports
+    (``<program> --version``), or ``None`` when it is not installed or
+    says none. Asked once per installed file; with ``wait`` false the
+    program is never run, and ``None`` also means not asked yet."""
+    import subprocess
+
+    key = _cli_key(program, path)
+    if key is None:
+        return None
+    if key in _CLI_VERSIONS or not wait:
+        return _CLI_VERSIONS.get(key)
+    version = None
+    try:
+        done = subprocess.run(
+            [key[0], "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+        )
+        if done.returncode == 0:
+            found = _VERSION_RE.search((done.stdout or done.stderr).strip().split("\n")[0])
+            version = found.group(0) if found else None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _CLI_VERSIONS[key] = version
+    return version
+
+
+def _codex_cache() -> dict | None:
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     try:
         data = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _codex_cache_old(data: dict, *, wait: bool) -> bool | None:
+    """Whether Codex's cached model list was written by another version
+    of Codex than the one installed. The service lists its newer models
+    only to newer versions, so a list from before an upgrade lacks them
+    until Codex next runs. ``None`` when the installed version is not
+    known yet (``wait`` false)."""
+    wrote = data.get("client_version")
+    if not isinstance(wrote, str) or not wrote:
+        return False
+    key = _cli_key("codex", None)
+    if key is None:
+        return False
+    if not wait and key not in _CLI_VERSIONS:
+        return None
+    installed = cli_version("codex")
+    return installed is not None and installed != wrote
+
+
+def codex_list_outdated(*, wait: bool = True) -> bool | None:
+    """Whether the CLI should be asked for its model list: Codex has
+    written none, or wrote it under another version and has not been
+    asked since. ``None`` when that cannot be told without running a
+    program (``wait`` false)."""
+    data = _codex_cache()
+    if data is None:
+        return _CODEX_ASKED is None
+    old = _codex_cache_old(data, wait=wait)
+    return old if not old else _CODEX_ASKED is None
+
+
+def _codex_entries(probe: bool = False) -> list[ModelEntry]:
+    from hylo.engines.codex import codex_default_model
+
+    data = _codex_cache()
+    if data is None:
         # Codex writes that file the first time it runs, so a new installation
         # has none and every Codex model would be unknown: ask the CLI.
         data = (_codex_ask_models() if probe else None) or _CODEX_ASKED
         if data is None:
             return []
+    elif _codex_cache_old(data, wait=probe):
+        # Written before Codex was upgraded: what the installed CLI says now
+        # stands in for it (asked once; a signed-in CLI also rewrites the file).
+        data = _CODEX_ASKED or (_codex_ask_models() if probe else None) or data
     default = codex_default_model()
     out = []
     for m in sorted(

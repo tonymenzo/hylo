@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Added
+- Setup shows the installed version of each engine's command-line program beside its name.
+
+### Fixed
+- After Codex was upgraded, its model list stayed the one the older version had cached, so models
+  the service offers only to newer versions were missing from the model menu until Codex next ran.
+  A cached list written by another version than the one installed is now replaced by what the
+  installed program lists.
+
 ## [0.4.14] — 2026-12-14
 
 ### Added

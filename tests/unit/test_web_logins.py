@@ -176,7 +176,9 @@ class Env:
 
     def argv(self):
         log = self.state / "argv.log"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        # (Each program is also asked its version, once: not what these tests count.)
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [c for c in calls if c[1:] != ["--version"]]
 
     def close(self):
         self.web.stop()
@@ -244,7 +246,7 @@ def test_engines_are_listed_with_their_state(env):
     assert out["any_installed"] is True
     claude, codex = out["engines"]
     assert claude == {
-        "id": "claude_agent", "label": "Claude Code", "installed": True, "signed_in": False, "how": "", "checking": False,
+        "id": "claude_agent", "label": "Claude Code", "installed": True, "version": None, "signed_in": False, "how": "", "checking": False,
         "methods": [{"id": "subscription", "label": "Claude subscription"}, {"id": "console", "label": "Anthropic Console account"}],
         "attempt": None,
     }

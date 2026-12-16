@@ -1269,7 +1269,8 @@
       else if (r.signed_in) state = h("span", { class: "engine-state ok", text: r.how ? `signed in · ${r.how}` : "signed in" });
       else if (live) state = h("span", { class: "engine-state wait", text: "signing in…" });
       else state = h("span", { class: "engine-state dim", text: "not signed in" });
-      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: r.label }), state);
+      const head = h("div", { class: "engine-head" }, h("b", { class: "engine-name", text: r.label }),
+        r.version ? h("span", { class: "engine-version dim", title: "The installed version", text: r.version }) : null, state);
       if (r.installed && !live && !r.checking) {
         if (r.signed_in) {
           const sure = this.sure.has(r.id);
