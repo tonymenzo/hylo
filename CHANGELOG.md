@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
-## [Unreleased]
+## [0.4.15] — 2026-12-16
 
 ### Added
 - Setup shows the installed version of each engine's command-line program beside its name.
