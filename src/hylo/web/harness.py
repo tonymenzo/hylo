@@ -89,13 +89,15 @@ def start_claude_probe() -> bool:
     return True
 
 
-_CODEX_ASK = {"running": False}
+# ``old``: the list on show was written by another version of Codex, and is being replaced.
+_CODEX_ASK = {"running": False, "old": False}
 
 
 def start_codex_ask() -> None:
     """Codex's model list, asked of its CLI in the background when it has
-    written none yet (a new installation), so the next listing has it. No
-    request waits on it; ``HYLO_MODEL_PROBE=0`` turns it off."""
+    written none yet (a new installation) or wrote it under another
+    version (an upgrade), so the next listing has it. No request waits on
+    it; ``HYLO_MODEL_PROBE=0`` turns it off."""
     import os
 
     from hylo import models
@@ -110,10 +112,13 @@ def start_codex_ask() -> None:
 
     def run() -> None:
         try:
-            models._codex_ask_models()  # noqa: SLF001  (the CLI writes its cache)
+            if models.codex_list_outdated():
+                _CODEX_ASK["old"] = True
+                models._codex_ask_models()  # noqa: SLF001  (the CLI writes its cache)
         except Exception:
             pass
         finally:
+            _CODEX_ASK["old"] = False
             _CODEX_ASK["running"] = False
 
     threading.Thread(target=run, name="hylo-codex-models", daemon=True).start()
@@ -159,7 +164,7 @@ def hylo_models(engine: str, llms: Mapping[str, Mapping[str, Any]]) -> list[Mode
         ]
     if engine == "codex":
         found = models._codex_entries()  # noqa: SLF001
-        if not found:
+        if not found or models.codex_list_outdated(wait=False) is not False:
             start_codex_ask()
         return found
     if engine == "orchestral":
@@ -219,6 +224,11 @@ class Harness:
             entries = [e for e in self._source(engine, llms) if e.engine == engine]
         except Exception:
             entries = []          # no catalogue: the form falls back to free text
+        if engine == "codex" and entries and self._source is hylo_models:
+            from hylo import models
+
+            if models.codex_list_outdated(wait=False) is not False:
+                return entries    # from before an upgrade, and being replaced: not kept
         if entries or engine not in ADAPTERS:
             # An engine's own list that is still on its way is not kept as "none".
             with self._lock:
@@ -333,7 +343,7 @@ class Harness:
                     row["default_model"] = None
             row["models"] = [_row(e) for e in entries if not (row["id"] == "claude_agent" and e.model == "default")]
             # Its list is being asked of its program: the form says so and asks again.
-            row["loading"] = (row["id"] == "codex" and not entries and _CODEX_ASK["running"]) or (
+            row["loading"] = (row["id"] == "codex" and _CODEX_ASK["running"] and (not entries or _CODEX_ASK["old"])) or (
                 # Claude's aliases are known at once, the account's own table a few seconds
                 # later: until then the list is not the one to choose from.
                 row["id"] == "claude_agent" and self._source is hylo_models and bool(_PROBE["started"] and not _PROBE["done"])

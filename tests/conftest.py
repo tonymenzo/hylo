@@ -21,3 +21,11 @@ def _no_legacy_user_env(tmp_path_factory, monkeypatch):
     from hylo import env as env_mod
 
     monkeypatch.setattr(env_mod, "LEGACY_USER_ENV_PATH", tmp_path_factory.mktemp("legacy") / "absent.env")
+
+
+@pytest.fixture(autouse=True)
+def _no_codex_list_from_another_test():
+    """What one test's Codex said its models are is not the next test's list."""
+    from hylo import models
+
+    models.forget_codex_models()
