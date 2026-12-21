@@ -21,7 +21,9 @@ this file as its notes.
   names in `toolbase.script_call_skills` are served (they are held back otherwise).
   A script's call that fails, or never reaches the toolkit, is answered with MCP's `isError`, so
   the script, `tb call`'s exit status and the trace's `ok` agree. The count of calls is kept with the
-  session and carries over a resume. With a toolbase that has no client the setting does nothing
+  session and carries over a resume. Each call a script makes is shown in the agent's chat as a
+  tool call and its result, tagged with the script it came from, so the conversation stays a full
+  account of what was run; the model is sent none of that. With a toolbase that has no client the setting does nothing
   and says so.
 
 ### Fixed

@@ -1183,6 +1183,12 @@
         const name = tc.name || tc.tool_name;
         const args = tc.args ?? tc.arguments ?? {};
         const el = this.block(toolCallBlock(name, args, this.roots, this.schemas), ts, true);
+        // A call one of the agent's scripts made (runtime.script_tool_calls), not the agent itself.
+        if (tc.script) {
+          el.classList.add("from-script");
+          (el.querySelector(".callhead") || el.querySelector("summary") || el).append(
+            h("span", { class: "kit from-script-tag", text: `from ${tc.script}`, title: "Called by a script the agent ran, not by the agent itself" }));
+        }
         // Inside the opened call: its id, and the same call in the trace view.
         const foot = Trace.callFoot({ agent: this.addr, id: tc.id, ts, name });
         if (foot) (el.matches("details") ? el : el.querySelector("details") || el).append(foot);

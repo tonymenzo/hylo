@@ -1413,3 +1413,6 @@ span.doclink:not(.md-rel):not(.chip), .ws-name,
   box-sizing: border-box; width: max(100% + 12 * var(--u), 30ch); height: calc(26 * var(--u)); padding: 0 calc(6 * var(--u));
   background: var(--bg); color: var(--fg); border: 1px solid var(--green); border-radius: 5px; font: var(--fs)/1 var(--ui);
 }
+/* A tool call one of the agent's scripts made (runtime.script_tool_calls): a quiet tag after its name. */
+.toolcall .from-script-tag { margin-left: calc(8 * var(--u)); padding: 0 calc(6 * var(--u)); border: 1px solid var(--bg-3); border-radius: 999px;
+  color: var(--dim); font-size: 11px; white-space: nowrap; }

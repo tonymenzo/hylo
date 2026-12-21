@@ -166,7 +166,7 @@ class CodexEngine:
         # With runtime.script_tool_calls: where the agent's scripts find its tools.
         calls = getattr(self._runtime, "script_calls", None)
         if calls is not None:
-            env.update(calls.env_for(self._record, self._toolbase))
+            env.update(calls.env_for(self._record, self._toolbase, emit=self._emit_fn))
 
         self._emit({"kind": "thinking_start"})
         self._interrupted = False

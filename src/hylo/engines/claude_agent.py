@@ -397,7 +397,7 @@ class ClaudeAgentEngine:
         # With runtime.script_tool_calls: where the agent's scripts find its tools.
         calls = getattr(runtime, "script_calls", None)
         if calls is not None:
-            sdk_env.update(calls.env_for(record, toolbase_mount))
+            sdk_env.update(calls.env_for(record, toolbase_mount, emit=stream_emit))
 
         # Split the spec's tool list into "pre-approve at the CLI"
         # vs "route through can_use_tool". The CLI's ``--allowedTools``

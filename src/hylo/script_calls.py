@@ -17,7 +17,10 @@ with a token of its own, which names the agent but is not the agent's:
   hundred heavy jobs;
 - the trace records the call as the agent's, with ``origin`` saying it came
   from a script (toolbase 0.20 or later; without it the call is recorded as
-  any other).
+  any other);
+- the agent's chat shows each call and its result as it ends, marked with
+  the script that made it, so the conversation stays a full account of
+  what was run.
 
 The engine's shell finds the endpoint through ``TOOLBASE_CALL_FILE``, a
 file only this user can read, and the client module through PYTHONPATH.
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -41,6 +45,8 @@ if TYPE_CHECKING:
 
 CALL_FILE_ENV = "TOOLBASE_CALL_FILE"
 ORIGIN_META = "toolbase/origin"
+SHOWN_CHARS = 20_000                                  # of one result, in the chat
+_CALL_LINE = re.compile(r"\[toolbase call (c-[0-9A-Za-z]+)\]\s*$")
 
 
 def client_dir() -> str | None:
@@ -58,6 +64,7 @@ class _Caller:
         self.agent_token, self.agent_id, self.mount, self.path = agent_token, agent_id, mount, path
         self.made = 0
         self.revoked = False
+        self.emit: Any = None                          # the agent's event stream, for its chat
         self.slots = threading.BoundedSemaphore(max(1, at_once))
 
 
@@ -71,6 +78,7 @@ class ScriptCalls:
         self._callers: dict[str, _Caller] = {}          # script token -> caller
         self._by_agent: dict[str, str] = {}             # agent token -> script token
         self._env: dict[str, dict[str, str]] = {}       # agent id -> what its shell is given
+        self._show_lock = threading.Lock()
         self._dir: Path | None = None
         # Calls made so far, by agent id, kept with the session so that a
         # resumed session carries on counting where it stopped.
@@ -115,11 +123,13 @@ class ScriptCalls:
                 pass
         return self._dir
 
-    def env_for(self, record: "AgentRecord", mount: "ToolbaseMount | None") -> dict[str, str]:
+    def env_for(self, record: "AgentRecord", mount: "ToolbaseMount | None", emit: Any = None) -> dict[str, str]:
         """What to add to the environment of ``record``'s engine so its
         shell can call its tools: ``{}`` when the agent has no toolkit
         tools, or toolbase has no client. Registers the agent's script
-        token and writes its endpoint file on the first call."""
+        token and writes its endpoint file on the first call. ``emit`` is
+        the agent's event stream: each call a script makes is shown in the
+        agent's chat through it (``show``)."""
         where = client_dir()
         if mount is None or where is None:
             return {}
@@ -136,6 +146,8 @@ class ScriptCalls:
                 self._by_agent[record.token] = token
             caller = self._callers[token]
             caller.mount = mount
+            if emit is not None:
+                caller.emit = emit
         fd = os.open(str(caller.path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"url": server.url, "token": token}, fh)
@@ -199,6 +211,35 @@ class ScriptCalls:
 
     def end(self, caller: _Caller) -> None:
         caller.slots.release()
+
+    def show(self, caller: _Caller, name: str, args: dict[str, Any], text: Any, failed: bool,
+             info: dict[str, Any]) -> None:
+        """Put one call a script made in the agent's chat, as a tool call
+        and its result, marked with the script it came from. Without it a
+        reader of the conversation sees one shell command and nothing of
+        what it called. Shown when the call has ended, the call and its
+        result together; a long result is cut (the trace and the script's
+        own output have the rest). The model is sent none of this."""
+        emit = caller.emit
+        if emit is None:
+            return
+        body = text if isinstance(text, str) else json.dumps(text, default=str)
+        found = _CALL_LINE.search(body)
+        script = info.get("script")
+        call = {
+            "id": found.group(1) if found else "s-" + secrets.token_hex(6),
+            "name": name,
+            "args": args,
+            "script": os.path.basename(script) if isinstance(script, str) and script else "a script",
+        }
+        if len(body) > SHOWN_CHARS:
+            body = body[:SHOWN_CHARS] + f"\n[... {len(body) - SHOWN_CHARS} more characters; the trace has the call]"
+        try:
+            with self._show_lock:                      # one call's two events stay together
+                emit({"kind": "stream_end", "tool_calls": [call]})
+                emit({"kind": "tool", "tool_call_id": call["id"], "text": body, "failed": bool(failed)})
+        except Exception:
+            pass
 
 
 REVOKED = "this agent has ended; its scripts can no longer call its tools"

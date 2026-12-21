@@ -594,7 +594,7 @@ def make_orchestral_engine_factory(
             # this agent's Bash (hylo.tools.filesystem) at each command.
             calls = getattr(runtime, "script_calls", None)
             if calls is not None:
-                calls.env_for(record, mount)
+                calls.env_for(record, mount, emit=event_log.emit if event_log is not None else None)
 
         # When streaming, the engine emits chunks directly into the
         # agent's event log and the display hook MUST filter out

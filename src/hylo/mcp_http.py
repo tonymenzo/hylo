@@ -214,6 +214,7 @@ class McpHttpServer:
                 text, failed, refusal = await asyncio.to_thread(run)
             except Exception as exc:
                 return text_result(f"{type(exc).__name__}: {exc}", is_error=True)
+            calls.show(caller, name, args, refusal if refusal is not None else text, failed, info)
             if refusal is not None:
                 return text_result(refusal, is_error=True)
             return text_result(text, is_error=failed)
