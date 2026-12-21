@@ -148,6 +148,7 @@ def build_runtime(
         runtime.script_calls = ScriptCalls(
             runtime, max_calls=config.runtime.max_script_calls, at_once=config.runtime.script_calls_at_once,
         )
+        hub.script_calls_on = True
     # What the trace registers each agent as: the engine it runs on and
     # the model that engine will ask for (each engine's own default).
     runtime.trace_agent_info = lambda record: _trace_agent_info(record, runtime, config)

@@ -161,3 +161,27 @@ def test_toolbases_client_calls_through_from_a_script_and_the_trace_says_so(tmp_
     finally:
         mcp_http_for(rt).close()
         rt.shutdown()
+
+
+def test_a_skill_about_script_calls_is_served_only_while_they_are_on(tmp_path):
+    """A preset names the skill (toolbase.script_call_skills); it is held back until the session has script
+    calls on, and the agent's instructions then say how a script calls a tool and name the skill."""
+    from hylo.toolbase import parse_toolkits, toolkit_brief
+    from tests.unit.test_toolbase_skills import _hub, _write_toolkit
+
+    kit = _write_toolkit(tmp_path / "src")
+    hub = _hub(kit, script_call_skills=["hep__start"])
+    spec = AgentSpec(role_prompt="c", toolkits=parse_toolkits(["hep"]))
+    held = lambda: [f"{k}__{s.slug}" for k, s in hub.skills_for(hub.toolset_of(spec))]  # noqa: E731
+    assert "hep__start" not in held() and "hep__mg5" in held()
+    off = toolkit_brief(hub, spec, "codex")
+    assert "tb call" not in off and "hep__start" not in off
+    hub.script_calls_on = True
+    assert "hep__start" in held()
+    on = toolkit_brief(hub, spec, "codex")
+    assert "`tb call <Tool> '<JSON arguments>'`" in on and "from toolbase_client import call" in on
+    assert "Read the `hep__start` skill before the first use." in on
+    # A preset that names no such skill still tells the agent how.
+    plain = _hub(kit)
+    plain.script_calls_on = True
+    assert "tb call --describe" in toolkit_brief(plain, spec, "codex") and "before the first use" not in toolkit_brief(plain, spec, "codex")

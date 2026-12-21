@@ -17,6 +17,8 @@ this file as its notes.
   each call runs the same mounted tool the agent's would, and the trace records it as the agent's
   with `origin` saying it came from a script. `runtime.max_script_calls` (500) caps one agent's
   script calls over the session and `runtime.script_calls_at_once` (4) how many run at a time.
+  While it is on, an agent's instructions say how a script calls a tool, and the skills a preset
+  names in `toolbase.script_call_skills` are served (they are held back otherwise).
 
 ## [0.4.15] — 2026-12-16
 

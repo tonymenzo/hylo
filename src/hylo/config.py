@@ -236,6 +236,11 @@ class ToolbaseConfig(BaseModel):
     # toolbase with ``toolbase.trace``.
     trace: bool = False
     trace_dir: str | None = None
+    # Skills (``<toolkit>__<skill>``) about calling tools from scripts:
+    # served only while ``runtime.script_tool_calls`` is on, and named in
+    # the agent's instructions then. A toolkit ships the skill; the preset
+    # names it here.
+    script_call_skills: list[str] = Field(default_factory=list)
 
 
 class CodexConfig(BaseModel):
