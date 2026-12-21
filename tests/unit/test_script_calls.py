@@ -100,7 +100,7 @@ def test_script_calls_are_counted_and_held_to_a_few_at_once(tmp_path, monkeypatc
         done = [r for r in results if not r["isError"]]
         refused = [r for r in results if r["isError"]]
         assert len(done) == 5 and len(refused) == 2 and most[0] <= 2
-        assert "script_call_limit" in refused[0]["content"][0]["text"] and "max_script_calls" in refused[0]["content"][0]["text"]
+        assert "script_call_refused" in refused[0]["content"][0]["text"] and "max_script_calls" in refused[0]["content"][0]["text"]
         rt.script_calls.forget(root.token)                                 # the agent ended
         gone = _rpc(where["url"], where["token"], "tools/call", {"name": "calc__slow", "arguments": {}})
         assert gone["isError"] and "unauthorized" in gone["content"][0]["text"]
@@ -110,8 +110,9 @@ def test_script_calls_are_counted_and_held_to_a_few_at_once(tmp_path, monkeypatc
 
 
 def test_what_a_script_says_of_itself_is_kept_short_and_its_kind_is_fixed():
-    said = {"toolbase/origin": {"kind": "agent", "script": "/w/scan.py", "argv": ["a"] * 50, "pid": 7, "cwd": "/w", "x": {}}}
-    assert origin_of(said) == {"kind": "script", "script": "/w/scan.py", "cwd": "/w", "argv": ["a"] * 20, "pid": 7}
+    said = {"toolbase/origin": {"kind": "agent", "script": "/w/scan.py", "argv": ["a", "--key", "SECRET_MARKER"], "pid": 7,
+                                "cwd": "/w", "x": {"y": "SECRET_MARKER"}}}
+    assert origin_of(said) == {"kind": "script", "script": "/w/scan.py", "cwd": "/w", "pid": 7}     # never a command line
     assert origin_of(None) == {"kind": "script"} and origin_of({"toolbase/origin": "nonsense"}) == {"kind": "script"}
 
 
@@ -185,3 +186,245 @@ def test_a_skill_about_script_calls_is_served_only_while_they_are_on(tmp_path):
     plain = _hub(kit)
     plain.script_calls_on = True
     assert "tb call --describe" in toolkit_brief(plain, spec, "codex") and "before the first use" not in toolkit_brief(plain, spec, "codex")
+
+
+class _Gate:
+    """A tool that waits to be released, and records each run."""
+
+    def __init__(self):
+        self.started, self.release, self.ran = threading.Event(), threading.Event(), []
+
+    def get_name(self): return "calc__gate"
+    def get_tool_spec(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(description="waits", name="gate")
+    def get_input_schema(self): return {"type": "object", "properties": {}}
+    def execute(self, **kw):
+        self.started.set()
+        self.release.wait(10)
+        self.ran.append(kw.get("job"))
+        return "done"
+
+
+def test_a_call_waiting_for_a_place_does_not_run_once_its_agent_has_ended(tmp_path, monkeypatch):
+    gate = _Gate()
+    rt, root, mount, env, where = _setup(tmp_path, monkeypatch, at_once=1, tools=[gate])
+    try:
+        out = {}
+        def one(job):
+            out[job] = _rpc(where["url"], where["token"], "tools/call", {"name": "calc__gate", "arguments": {"job": job}})
+        first = threading.Thread(target=one, args=(1,)); first.start()
+        assert gate.started.wait(5)
+        second = threading.Thread(target=one, args=(2,)); second.start()
+        caller = rt.script_calls.caller(where["token"])
+        for _ in range(200):
+            if caller.made == 2:
+                break
+            time.sleep(0.01)
+        assert caller.made == 2                                   # the second is admitted and waiting
+        rt.script_calls.forget(root.token)                        # the agent ends
+        gate.release.set()
+        first.join(10); second.join(10)
+        assert gate.ran == [1]                                    # only the call that was already running
+        assert not out[1]["isError"]
+        assert out[2]["isError"] and "this agent has ended" in out[2]["content"][0]["text"]
+    finally:
+        mcp_http_for(rt).close()
+        rt.shutdown()
+
+
+def test_the_tool_is_the_mounts_at_the_time_the_call_runs(tmp_path, monkeypatch):
+    gate = _Gate()
+    rt, root, mount, env, where = _setup(tmp_path, monkeypatch, at_once=1, tools=[gate])
+    try:
+        out = {}
+        def one(job):
+            out[job] = _rpc(where["url"], where["token"], "tools/call", {"name": "calc__gate", "arguments": {"job": job}})
+        first = threading.Thread(target=one, args=(1,)); first.start()
+        assert gate.started.wait(5)
+        second = threading.Thread(target=one, args=(2,)); second.start()
+        time.sleep(0.2)
+        mount.tools = []                                          # the grant is withdrawn while the second waits
+        gate.release.set()
+        first.join(10); second.join(10)
+        assert gate.ran == [1] and out[2]["isError"] and "unknown_tool" in out[2]["content"][0]["text"]
+    finally:
+        mcp_http_for(rt).close()
+        rt.shutdown()
+
+
+def test_a_resumed_session_goes_on_counting(tmp_path, monkeypatch):
+    monkeypatch.setattr("hylo.script_calls.client_dir", lambda: str(tmp_path / "client"))
+    mount = _Mount(_fake_tool("calc__add"))
+    for resumed in (False, True):
+        rt = Runtime(store_dir=tmp_path / "store", session_id="one")
+        rt.script_calls = ScriptCalls(rt, max_calls=1)
+        record = rt.record_for(rt.resume() if resumed else rt.root(AgentSpec(role_prompt="r")))
+        env = rt.script_calls.env_for(record, mount)
+        caller = rt.script_calls.caller(json.loads(Path(env[CALL_FILE_ENV]).read_text())["token"])
+        if not resumed:
+            assert rt.script_calls.begin(caller) is None
+            rt.script_calls.end(caller)
+        refused = rt.script_calls.begin(caller)                   # one call was the session's whole allowance
+        assert refused is not None and "max_script_calls" in refused, resumed
+        mcp_http_for(rt).close()
+        rt.shutdown()
+
+
+def test_the_endpoint_file_is_found_from_any_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr("hylo.script_calls.client_dir", lambda: str(tmp_path / "client"))
+    monkeypatch.chdir(tmp_path)
+    rt = Runtime(store_dir=Path("store"))                         # a relative store, as a config may give
+    rt.script_calls = ScriptCalls(rt)
+    try:
+        root = rt.record_for(rt.root(AgentSpec(role_prompt="r")))
+        path = rt.script_calls.env_for(root, _Mount(_fake_tool("calc__add")))[CALL_FILE_ENV]
+        assert os.path.isabs(path)
+        (tmp_path / "elsewhere").mkdir()
+        seen = subprocess.run([sys.executable, "-c", "import json,sys;print(sorted(json.load(open(sys.argv[1]))))", path],
+                              cwd=tmp_path / "elsewhere", capture_output=True, text=True)
+        assert seen.stdout.strip() == "['token', 'url']", seen.stderr
+    finally:
+        mcp_http_for(rt).close()
+        rt.shutdown()
+
+
+def test_an_agent_whose_shell_hylo_starts_gets_the_same_environment(tmp_path, monkeypatch):
+    """Orchestral agents run Bash through hylo: their shell is given what a CLI engine's is."""
+    from hylo.tools.filesystem import _shell_env
+
+    rt, root, mount, env, where = _setup(tmp_path, monkeypatch)
+    try:
+        shell = _shell_env(rt, root)
+        assert shell[CALL_FILE_ENV] == env[CALL_FILE_ENV] and shell["PYTHONPATH"] == env["PYTHONPATH"]
+        other = rt.record_for(rt._spawn(parent=root.addr, spec=AgentSpec(role_prompt="c")))
+        assert CALL_FILE_ENV not in _shell_env(rt, other)            # an agent never registered has none
+        rt.script_calls.forget(root.token)
+        assert CALL_FILE_ENV not in _shell_env(rt, root)
+        rt.script_calls = None
+        assert CALL_FILE_ENV not in _shell_env(rt, root)             # and none with the setting off
+    finally:
+        mcp_http_for(rt).close()
+        rt.shutdown()
+
+
+def test_the_endpoint_stops_with_the_runtime(tmp_path, monkeypatch):
+    rt, root, mount, env, where = _setup(tmp_path, monkeypatch)
+    server = mcp_http_for(rt)
+    assert _rpc(where["url"], where["token"], "tools/list", {})["tools"]
+    thread = server._thread
+    assert thread is not None and thread.is_alive()
+    rt.shutdown()
+    thread.join(10)
+    assert not thread.is_alive() and server._thread is None
+    rt.shutdown()                                                    # twice is safe
+    with pytest.raises(OSError):
+        _rpc(where["url"], where["token"], "tools/list", {})
+
+
+def test_nothing_is_advertised_where_toolbase_has_no_client(tmp_path, monkeypatch, capsys):
+    """With the setting on and a toolbase from before the client, a session runs as with it off: no token,
+    no instruction lines, no skill, and a line saying why."""
+    import hylo.runner as runner
+    import hylo.script_calls as sc
+    from hylo.config import load_config_from_mapping
+
+    class Hub:
+        script_calls_on = False
+        session_trace = None
+        trace_error = None
+        def start_trace(self, *_a, **_k): return None
+
+    hub = Hub()
+    monkeypatch.setattr(runner, "build_hub_from_config", lambda cfg: hub)
+    monkeypatch.setattr(sc, "client_dir", lambda: None)
+    config = load_config_from_mapping({"llms": {}, "root": {"role_prompt": "r", "engine": "codex"},
+                                       "runtime": {"script_tool_calls": True, "store_dir": str(tmp_path / "store")}})
+    rt = None
+    try:
+        rt, _root = runner.build_runtime(config)
+        assert rt.script_calls is None and hub.script_calls_on is False
+        assert "no script client" in capsys.readouterr().err
+    finally:
+        if rt is not None:
+            rt.shutdown()
+    monkeypatch.setattr(sc, "client_dir", lambda: str(tmp_path / "client"))
+    rt = None
+    try:
+        rt, _root = runner.build_runtime(config)
+        assert rt.script_calls is not None and hub.script_calls_on is True
+    finally:
+        if rt is not None:
+            rt.shutdown()
+
+
+@needs_client
+def test_a_failed_call_fails_for_the_script_the_shell_and_the_trace_alike(tmp_path, monkeypatch):
+    """The whole path with toolbase's own forwarder and client. The forwarder answers a failure with text; the
+    script must not read that as a result."""
+    pytest.importorskip("toolbase.serve.outcome")
+    from unittest.mock import MagicMock
+
+    from toolbase import client
+    from toolbase._client import toolbase_client
+    from toolbase.serve.orchestrator import Orchestrator, ToolkitDiscovery, ToolkitRuntime, ToolkitState
+    from toolbase.serve.proxy_tool import make_proxy_tool
+    from toolbase.trace import Trace, read_jsonl
+
+    trace = Trace(tmp_path / "trace", agent="ag-1")
+    orch = Orchestrator(toolkits_dir=tmp_path / "no-toolkits", trace=trace)
+    upstream = MagicMock()
+    upstream.call_tool.return_value = "plain words, a real result"
+    for attr in ("_session", "_event_loop"):
+        setattr(upstream, attr, None)                               # the plain call path
+    orch._runtimes["demo"] = ToolkitRuntime(
+        name="demo", path=tmp_path / "demo", upstream_tool_names=["Tool"], mcp_client=upstream,
+        state=ToolkitState.READY,
+        discovery=ToolkitDiscovery(name="demo", path=tmp_path / "demo", meta={"environment": "venv", "version": "1"}))
+    schema = {"type": "object", "properties": {"name": {"type": "string"}, "api_key": {"type": "string"}}}
+    proxy = make_proxy_tool("Tool", "demo__Tool", "Demo", schema, orch._make_forwarder("demo"))
+    real = client_dir()
+    rt, root, mount, env, where = _setup(tmp_path, monkeypatch, tools=[proxy])
+    monkeypatch.setenv(CALL_FILE_ENV, env[CALL_FILE_ENV])
+    monkeypatch.setattr(toolbase_client, "_resolved", {})
+
+    def shell(payload):
+        return subprocess.run([sys.executable, "-c", "from toolbase.cli import main; main()", "call", "demo__Tool",
+                               json.dumps(payload)], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, CALL_FILE_ENV: env[CALL_FILE_ENV]})
+
+    def last():
+        return read_jsonl(trace.calls_path)[-1]
+
+    try:
+        good = client.call("demo__Tool", name="a tool's own argument")     # a real result, in plain text
+        assert not good.failed and good.call_id == last()["id"] and last()["ok"] is True
+        assert upstream.call_tool.call_args[0][1] == {"name": "a tool's own argument"}
+        assert shell({"name": "x"}).returncode == 0
+
+        done = shell({"api_key": "SECRET_MARKER"})                          # a value on the command line
+        assert done.returncode == 0 and "SECRET_MARKER" not in json.dumps(last())
+        assert last()["origin"]["kind"] == "script"
+
+        orch._classify_call_failure = lambda rt_, exc: False                 # an error of the tool's, not a dead process
+        upstream.call_tool.side_effect = ValueError("bad input")            # the toolkit raised
+        with pytest.raises(client.ToolError, match="bad input"):
+            client.call("demo__Tool")
+        unchecked = client.call_tool("demo__Tool", {}, check=False)
+        assert unchecked.failed and last()["ok"] is False and unchecked.call_id == last()["id"]
+        assert shell({}).returncode == 1
+
+        upstream.call_tool.side_effect = None
+        for state in (ToolkitState.FAILED, ToolkitState.STARTING):          # never reached the toolkit
+            orch._runtimes["demo"].state = state
+            orch._schedule_restart = lambda rt_: None
+            with pytest.raises(client.ToolError, match="Tool unavailable"):
+                client.call("demo__Tool")
+            assert client.call_tool("demo__Tool", {}, check=False).failed and last()["ok"] is False, state
+            assert shell({}).returncode == 1, state
+        orch._runtimes["demo"].state = ToolkitState.READY
+        assert not client.call("demo__Tool").failed and shell({}).returncode == 0
+    finally:
+        mcp_http_for(rt).close()
+        rt.shutdown()
+        orch.shutdown()

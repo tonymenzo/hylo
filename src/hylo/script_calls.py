@@ -57,6 +57,7 @@ class _Caller:
     def __init__(self, agent_token: str, agent_id: str, mount: "ToolbaseMount", path: Path, at_once: int) -> None:
         self.agent_token, self.agent_id, self.mount, self.path = agent_token, agent_id, mount, path
         self.made = 0
+        self.revoked = False
         self.slots = threading.BoundedSemaphore(max(1, at_once))
 
 
@@ -69,16 +70,45 @@ class ScriptCalls:
         self._lock = threading.Lock()
         self._callers: dict[str, _Caller] = {}          # script token -> caller
         self._by_agent: dict[str, str] = {}             # agent token -> script token
+        self._env: dict[str, dict[str, str]] = {}       # agent id -> what its shell is given
         self._dir: Path | None = None
+        # Calls made so far, by agent id, kept with the session so that a
+        # resumed session carries on counting where it stopped.
+        session_dir = getattr(runtime, "session_dir", None)
+        self._usage_path: Path | None = Path(session_dir) / "script_calls.json" if session_dir is not None else None
+        self._usage: dict[str, int] = self._read_usage()
+
+    def _read_usage(self) -> dict[str, int]:
+        if self._usage_path is None:
+            return {}
+        try:
+            data = json.loads(self._usage_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): int(v) for k, v in data.items() if isinstance(v, int) and not isinstance(v, bool)} \
+            if isinstance(data, dict) else {}
+
+    def _write_usage(self) -> None:
+        """Caller holds the lock."""
+        if self._usage_path is None:
+            return
+        try:
+            self._usage_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._usage_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._usage), encoding="utf-8")
+            os.replace(tmp, self._usage_path)
+        except OSError:
+            pass
 
     def _folder(self) -> Path:
         if self._dir is None:
             store = getattr(self._runtime, "store_dir", None)
             if store is not None:
-                self._dir = Path(store).expanduser() / "script_calls"
+                # Absolute: the agent's shell opens it from its own directory.
+                self._dir = Path(store).expanduser().resolve() / "script_calls"
                 self._dir.mkdir(parents=True, exist_ok=True)
             else:
-                self._dir = Path(tempfile.mkdtemp(prefix="hylo-script-calls-"))
+                self._dir = Path(tempfile.mkdtemp(prefix="hylo-script-calls-")).resolve()
             try:
                 os.chmod(self._dir, 0o700)
             except OSError:
@@ -102,6 +132,7 @@ class ScriptCalls:
                 token = "s-" + secrets.token_urlsafe(32)
                 path = self._folder() / f"{record.addr.id}.json"
                 self._callers[token] = _Caller(record.token, record.addr.id, mount, path, self.at_once)
+                self._callers[token].made = self._usage.get(record.addr.id, 0)
                 self._by_agent[record.token] = token
             caller = self._callers[token]
             caller.mount = mount
@@ -109,14 +140,26 @@ class ScriptCalls:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"url": server.url, "token": token}, fh)
         path_var = os.environ.get("PYTHONPATH", "")
-        return {CALL_FILE_ENV: str(caller.path),
-                "PYTHONPATH": where + (os.pathsep + path_var if path_var else "")}
+        env = {CALL_FILE_ENV: str(caller.path),
+               "PYTHONPATH": where + (os.pathsep + path_var if path_var else "")}
+        with self._lock:
+            self._env[record.addr.id] = env
+        return dict(env)
+
+    def env_of(self, agent_id: str) -> dict[str, str]:
+        """What ``env_for`` last gave this agent, for an engine whose shell
+        hylo starts itself; ``{}`` for an agent with none."""
+        with self._lock:
+            return dict(self._env.get(agent_id) or {})
 
     def forget(self, agent_token: str) -> None:
         """The agent has ended: its script token stops working."""
         with self._lock:
             token = self._by_agent.pop(agent_token, None)
             caller = self._callers.pop(token, None) if token else None
+            if caller is not None:
+                caller.revoked = True                   # a call already waiting for a place does not run
+                self._env.pop(caller.agent_id, None)
         if caller is not None:
             try:
                 caller.path.unlink()
@@ -134,31 +177,45 @@ class ScriptCalls:
             return self._callers.get(token)
 
     def begin(self, caller: _Caller) -> str | None:
-        """Take a place for one call; the reason it is refused, or None."""
+        """Take a place for one call; the reason it is refused, or None.
+        Waits for a place when the agent's scripts already have as many
+        calls running as they may. A caller revoked meanwhile is refused:
+        its agent has ended."""
         with self._lock:
+            if caller.revoked:
+                return REVOKED
             if caller.made >= self.max_calls:
                 return (f"this agent's scripts have made {caller.made} tool calls, the most a session allows "
                         f"(runtime.max_script_calls); make the remaining calls directly, or fewer of them")
             caller.made += 1
+            self._usage[caller.agent_id] = caller.made
+            self._write_usage()
         caller.slots.acquire()
+        with self._lock:
+            if caller.revoked:
+                caller.slots.release()
+                return REVOKED
         return None
 
     def end(self, caller: _Caller) -> None:
         caller.slots.release()
 
 
+REVOKED = "this agent has ended; its scripts can no longer call its tools"
+
+
 def origin_of(meta: Any) -> dict[str, Any]:
     """What a script said of itself in the request's ``_meta``, as the
-    trace keeps it. The kind is always ``script``: the token says so,
-    whatever the request claims."""
+    trace keeps it: which program, where it ran and its process. The kind
+    is always ``script`` (the token says so, whatever the request claims),
+    and a command line is never kept: it can hold values the trace removes
+    from a call's arguments."""
     said = meta.get(ORIGIN_META) if isinstance(meta, dict) else None
     out: dict[str, Any] = {"kind": "script"}
     if isinstance(said, dict):
         for key in ("script", "cwd"):
             if isinstance(said.get(key), str):
                 out[key] = said[key][:1024]
-        if isinstance(said.get("argv"), list):
-            out["argv"] = [str(a)[:512] for a in said["argv"][:20]]
         if isinstance(said.get("pid"), int) and not isinstance(said.get("pid"), bool):
             out["pid"] = said["pid"]
     return out

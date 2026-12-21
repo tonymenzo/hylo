@@ -179,41 +179,44 @@ class McpHttpServer:
 
         async def call_from_script(caller: Any, ctx: Any, params: Any) -> Any:
             """A script's call: the agent's toolkit tools only, counted,
-            and recorded in the trace as coming from a script."""
+            recorded in the trace as coming from a script, and answered
+            with ``isError`` when it failed, so the script, its exit status
+            and the trace's ``ok`` agree."""
             from hylo.script_calls import origin_of
 
             calls = self._runtime.script_calls
             name, args = params.name, dict(params.arguments or {})
-            tool = next((t for t in caller.mount.tools if t.get_name() == name), None)
-            if tool is None:
-                return text_result(
-                    {"ok": False, "code": "unknown_tool",
-                     "error": f"no toolkit tool {name!r} is served to this agent's scripts"},
-                    is_error=True,
-                )
             info = origin_of(request_meta(ctx, params))
 
             def run() -> Any:
+                """``(text, failed, refusal)``."""
                 refused = calls.begin(caller)
                 if refused is not None:
-                    return None, refused
+                    return None, True, {"ok": False, "code": "script_call_refused", "error": refused}
                 try:
+                    # Chosen once a place is held: the mount as it is now, not as it was while waiting.
+                    tool = next((t for t in caller.mount.tools if t.get_name() == name), None)
+                    if tool is None:
+                        return None, True, {"ok": False, "code": "unknown_tool",
+                                            "error": f"no toolkit tool {name!r} is served to this agent's scripts"}
                     try:
+                        from toolbase.serve.outcome import capture_outcome
                         from toolbase.trace import origin
                     except Exception:
-                        return tool.execute(**args), None
-                    with origin(info):
-                        return tool.execute(**args), None
+                        return tool.execute(**args), False, None      # an older toolbase: as any other call
+                    with origin(info), capture_outcome() as outcome:
+                        text = tool.execute(**args)
+                    return text, outcome.ok is False, None
                 finally:
                     calls.end(caller)
 
             try:
-                result, refused = await asyncio.to_thread(run)
+                text, failed, refusal = await asyncio.to_thread(run)
             except Exception as exc:
                 return text_result(f"{type(exc).__name__}: {exc}", is_error=True)
-            if refused is not None:
-                return text_result({"ok": False, "code": "script_call_limit", "error": refused}, is_error=True)
-            return text_result(result, is_error=False)
+            if refusal is not None:
+                return text_result(refusal, is_error=True)
+            return text_result(text, is_error=failed)
 
         def text_result(payload: Any, *, is_error: bool) -> Any:
             text = payload if isinstance(payload, str) else json.dumps(payload, default=str)

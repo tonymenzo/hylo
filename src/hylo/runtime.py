@@ -555,6 +555,13 @@ class Runtime:
         calls = getattr(self, "script_calls", None)
         if calls is not None:
             calls.close()
+        # The loopback MCP endpoint is this runtime's: its listener and thread end with it.
+        endpoint = getattr(self, "_mcp_http", None)
+        if endpoint is not None:
+            try:
+                endpoint.close()
+            except Exception:
+                pass
         if not self._shutdown:
             for record in list(self._records.values()):
                 note = getattr(record.driver, "note_meta", None)

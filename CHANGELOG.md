@@ -19,6 +19,14 @@ this file as its notes.
   script calls over the session and `runtime.script_calls_at_once` (4) how many run at a time.
   While it is on, an agent's instructions say how a script calls a tool, and the skills a preset
   names in `toolbase.script_call_skills` are served (they are held back otherwise).
+  A script's call that fails, or never reaches the toolkit, is answered with MCP's `isError`, so
+  the script, `tb call`'s exit status and the trace's `ok` agree. The count of calls is kept with the
+  session and carries over a resume. With a toolbase that has no client the setting does nothing
+  and says so.
+
+### Fixed
+- The runtime's loopback MCP endpoint is closed when the runtime shuts down; its listener thread
+  used to outlive it.
 
 ## [0.4.15] — 2026-12-16
 

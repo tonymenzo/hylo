@@ -254,6 +254,16 @@ def _agent_env(runtime: "Runtime | None" = None) -> dict[str, str]:
             if k not in named and not any(m in k.upper() for m in _SECRET_MARKERS)}
 
 
+def _shell_env(runtime: "Runtime | None", record: Any) -> dict[str, str]:
+    """``_agent_env`` plus, with ``runtime.script_tool_calls`` on, where
+    this agent's scripts find its tools (``hylo.script_calls``)."""
+    env = _agent_env(runtime)
+    calls = getattr(runtime, "script_calls", None)
+    if calls is not None and record is not None:
+        env.update(calls.env_of(record.addr.id))
+    return env
+
+
 def _shell() -> str | None:
     """The shell ``Bash`` commands run under: bash when there is one
     (``$HYLO_SHELL`` overrides), else ``None`` for Python's default
@@ -296,7 +306,7 @@ def bash_impl(
             shell=True,
             executable=_shell(),
             cwd=str(sandbox),
-            env=_agent_env(runtime),
+            env=_shell_env(runtime, record),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
