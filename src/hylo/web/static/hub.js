@@ -674,6 +674,8 @@
     }
     const approve = $("#adv-approve .active")?.dataset.value;
     if (approve) out.auto_approve = approve === "true";
+    const scripts = $("#adv-scripts .active")?.dataset.value;
+    if (scripts) out.script_tool_calls = scripts === "true";
     return Object.keys(out).length ? out : null;
   }
   function paintAdvanced() {
@@ -686,6 +688,7 @@
     $("#adv-wait").placeholder = show(d.max_wait_s, "1800");
     $("#adv-output").placeholder = show(d.tool_output_max_chars, "40000");
     $('#adv-approve [data-value=""]').title = d.auto_approve == null ? "As the preset says" : `The preset's: ${d.auto_approve ? "automatic" : "ask"}`;
+    $('#adv-scripts [data-value=""]').title = d.script_tool_calls == null ? "As the preset says (off unless it says otherwise)" : `The preset's: ${d.script_tool_calls ? "on" : "off"}`;
   }
 
   // ---------- new session: the harness and the models ----------
@@ -1438,8 +1441,8 @@
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     Composer.wire();
     wireHarness();
-    for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
-      for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
+    for (const b of document.querySelectorAll("#adv-approve button, #adv-scripts button")) b.addEventListener("click", () => {
+      for (const o of b.parentElement.querySelectorAll("button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
     });
     Dialog.wire();
     $("#side-toggle").addEventListener("click", toggleSide);

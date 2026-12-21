@@ -394,6 +394,10 @@ class ClaudeAgentEngine:
         sdk_env: dict[str, str] = {}
         if self._has_account and os.environ.get("ANTHROPIC_API_KEY"):
             sdk_env["ANTHROPIC_API_KEY"] = ""
+        # With runtime.script_tool_calls: where the agent's scripts find its tools.
+        calls = getattr(runtime, "script_calls", None)
+        if calls is not None:
+            sdk_env.update(calls.env_for(record, toolbase_mount))
 
         # Split the spec's tool list into "pre-approve at the CLI"
         # vs "route through can_use_tool". The CLI's ``--allowedTools``
@@ -741,6 +745,9 @@ class ClaudeAgentEngine:
     def close_toolkits(self) -> None:
         if self._toolbase is not None:
             self._toolbase.close()
+        calls = getattr(self._runtime, "script_calls", None)
+        if calls is not None:
+            calls.forget(self._record.token)
 
     # ----- internals -----
 

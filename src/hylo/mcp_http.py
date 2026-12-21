@@ -19,6 +19,11 @@ to it:
   ``ToolbaseMount`` its engine registered. A CLI starts a fresh MCP
   session per turn, so a live grant shows up on the next turn.
 
+With ``runtime.script_tool_calls`` on, a script the agent runs calls here
+too, with a token of its own (``hylo.script_calls``): it sees the agent's
+toolkit tools only, its calls are counted, and the trace says they came
+from a script.
+
 A token the runtime doesn't know gets an empty tool list and refused
 calls. DNS-rebinding protection (Host / Origin checks) is on.
 """
@@ -146,6 +151,70 @@ class McpHttpServer:
 
             return token if resolve_token(token) is not None else None
 
+        def script_caller(ctx: Any) -> Any:
+            """The script this request comes from (``hylo.script_calls``), or None."""
+            calls = getattr(self._runtime, "script_calls", None)
+            if calls is None:
+                return None
+            request = getattr(ctx, "request", None)
+            header = request.headers.get("authorization", "") if request is not None else ""
+            scheme, _, token = header.partition(" ")
+            if scheme.lower() != "bearer" or not token.startswith("s-"):
+                return None
+            return calls.caller(token)
+
+        def request_meta(ctx: Any, params: Any) -> Any:
+            for src in (getattr(params, "meta", None), getattr(ctx, "meta", None)):
+                if src is None:
+                    continue
+                if isinstance(src, dict):
+                    return src
+                dump = getattr(src, "model_dump", None)
+                if callable(dump):
+                    try:
+                        return dump(by_alias=True)
+                    except Exception:
+                        continue
+            return None
+
+        async def call_from_script(caller: Any, ctx: Any, params: Any) -> Any:
+            """A script's call: the agent's toolkit tools only, counted,
+            and recorded in the trace as coming from a script."""
+            from hylo.script_calls import origin_of
+
+            calls = self._runtime.script_calls
+            name, args = params.name, dict(params.arguments or {})
+            tool = next((t for t in caller.mount.tools if t.get_name() == name), None)
+            if tool is None:
+                return text_result(
+                    {"ok": False, "code": "unknown_tool",
+                     "error": f"no toolkit tool {name!r} is served to this agent's scripts"},
+                    is_error=True,
+                )
+            info = origin_of(request_meta(ctx, params))
+
+            def run() -> Any:
+                refused = calls.begin(caller)
+                if refused is not None:
+                    return None, refused
+                try:
+                    try:
+                        from toolbase.trace import origin
+                    except Exception:
+                        return tool.execute(**args), None
+                    with origin(info):
+                        return tool.execute(**args), None
+                finally:
+                    calls.end(caller)
+
+            try:
+                result, refused = await asyncio.to_thread(run)
+            except Exception as exc:
+                return text_result(f"{type(exc).__name__}: {exc}", is_error=True)
+            if refused is not None:
+                return text_result({"ok": False, "code": "script_call_limit", "error": refused}, is_error=True)
+            return text_result(result, is_error=False)
+
         def text_result(payload: Any, *, is_error: bool) -> Any:
             text = payload if isinstance(payload, str) else json.dumps(payload, default=str)
             return types.CallToolResult(
@@ -153,6 +222,16 @@ class McpHttpServer:
             )
 
         async def list_tools(ctx: Any, params: Any) -> Any:
+            script = script_caller(ctx)
+            if script is not None:
+                return types.ListToolsResult(tools=[
+                    types.Tool(
+                        name=tool.get_name(),
+                        description=tool.get_tool_spec().description or tool.get_name(),
+                        input_schema=tool.get_input_schema() or {"type": "object", "properties": {}},
+                    )
+                    for tool in script.mount.tools
+                ])
             token = caller_token(ctx)
             if token is None:
                 return types.ListToolsResult(tools=[])
@@ -171,6 +250,9 @@ class McpHttpServer:
             return types.ListToolsResult(tools=tools)
 
         async def call_tool(ctx: Any, params: Any) -> Any:
+            script = script_caller(ctx)
+            if script is not None:
+                return await call_from_script(script, ctx, params)
             token = caller_token(ctx)
             if token is None:
                 return text_result(

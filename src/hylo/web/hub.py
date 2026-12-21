@@ -164,7 +164,7 @@ def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
     Every value is checked here; nothing is taken as a path or a command."""
     if advanced is None:
         return
-    if not isinstance(advanced, dict) or set(advanced) - {"model", "auto_approve", *ADVANCED_LIMITS}:
+    if not isinstance(advanced, dict) or set(advanced) - {"model", "auto_approve", "script_tool_calls", *ADVANCED_LIMITS}:
         raise HubError("advanced: unknown setting")
     runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
     root = config.get("root") if isinstance(config.get("root"), dict) else {}
@@ -179,6 +179,10 @@ def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
         if not isinstance(advanced["auto_approve"], bool):
             raise HubError("advanced: auto_approve must be true or false")
         runtime["auto_approve"] = advanced["auto_approve"]
+    if advanced.get("script_tool_calls") is not None:
+        if not isinstance(advanced["script_tool_calls"], bool):
+            raise HubError("advanced: script_tool_calls must be true or false")
+        runtime["script_tool_calls"] = advanced["script_tool_calls"]
     if advanced.get("model") is not None:
         # Free text, for an engine hylo lists no models for. The form's
         # model control goes through ``Harness.apply``, which checks it
@@ -376,6 +380,8 @@ def preset_details(path: Path) -> dict[str, Any]:
             out[key] = value
     if isinstance(runtime.get("auto_approve"), bool):
         out["auto_approve"] = runtime["auto_approve"]
+    if isinstance(runtime.get("script_tool_calls"), bool):
+        out["script_tool_calls"] = runtime["script_tool_calls"]
     out["toolkits"] = _toolkit_items(root.get("toolkits"))
     if isinstance(root.get("toolbase_loadout"), str):
         out["loadout"] = root["toolbase_loadout"]

@@ -552,6 +552,9 @@ class Runtime:
         # stopped mid-turn (a harness timeout, an agent blocked in WaitFor)
         # never reaches the turn end where the driver records it, and
         # its cost would be lost.
+        calls = getattr(self, "script_calls", None)
+        if calls is not None:
+            calls.close()
         if not self._shutdown:
             for record in list(self._records.values()):
                 note = getattr(record.driver, "note_meta", None)

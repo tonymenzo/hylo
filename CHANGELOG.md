@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+### Added
+- `runtime.script_tool_calls` (off by default; "Calls from scripts" under Advanced in the new-session
+  form). With it on, a script an agent runs in its shell can call the agent's toolkit tools itself
+  (`tb call`, or `from toolbase_client import call`; toolbase 0.20 or later), so a scan over many
+  points is one command and one summary for the model. The script reaches the runtime's own endpoint
+  with a token of its own: it sees the agent's toolkit tools only (never Spawn or the grant tools),
+  each call runs the same mounted tool the agent's would, and the trace records it as the agent's
+  with `origin` saying it came from a script. `runtime.max_script_calls` (500) caps one agent's
+  script calls over the session and `runtime.script_calls_at_once` (4) how many run at a time.
+
 ## [0.4.15] — 2026-12-16
 
 ### Added
