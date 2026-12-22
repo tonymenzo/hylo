@@ -1073,8 +1073,9 @@ def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
         guide = sorted(s for s in skills if s in getattr(hub, "script_call_skills", ()))
         lines.append("")
         lines.append(
-            "A script you run in your shell can call these tools too, when the same tool is needed at many "
-            "points or its output is large: `tb call <Tool> '<JSON arguments>'`, or in Python "
+            "A script you run in your shell can call these tools too, for a run of calls whose results need "
+            "no decision from you in between. Call a tool directly when its result decides what you do "
+            "next. In a script: `tb call <Tool> '<JSON arguments>'`, or in Python "
             "`from toolbase_client import call` and `call(\"<Tool>\", name=value, ...)`. "
             "`tb call --list` and `tb call --describe <Tool>` show the tools and their arguments."
             + (f" Read the `{guide[0]}` skill before the first use." if guide else "")

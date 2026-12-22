@@ -1217,6 +1217,8 @@
       if (foot) (rich || el).append(foot);
       g.body.append(el);
       g.n += 1;
+      const tool = String(ev.name || "").split("__").pop();
+      g.tools.set(tool, (g.tools.get(tool) || 0) + 1);
       if (bad) g.failed += 1;
       this.paintScriptGroup(g);
     }
@@ -1228,7 +1230,7 @@
           h("span", { class: "glyph", text: "\u25C7 " }), h("span", { class: "name", text: ev.script || "a script" }), count)),
         body);
       el.title = "Tool calls made by a script the agent ran, not by the agent itself";
-      const g = { key, script: ev.script || "", el, body, count, n: 0, failed: 0, closed: false, host: null, note: null };
+      const g = { key, script: ev.script || "", el, body, count, n: 0, tools: new Map(), failed: 0, closed: false, host: null, note: null };
       // The command that ran the script: one still running, if the engine reports a command as
       // it starts; else the latest command already shown that runs the script and has no
       // group yet (one that started it and returned at once); else none yet, and the group
@@ -1277,7 +1279,11 @@
     }
     paintScriptGroup(g) {
       const said = `${g.n} tool call${g.n === 1 ? "" : "s"}${g.failed ? `, ${g.failed} failed` : ""}`;
-      g.count.textContent = said;
+      // The group's own line also says which tools, most called first, so a long run reads closed.
+      const tools = [...g.tools].sort((a, b) => b[1] - a[1]);
+      const named = tools.slice(0, 4).map(([name, n]) => `${n} ${name}`);
+      if (tools.length > 4) named.push(`${tools.length - 4} more`);
+      g.count.textContent = g.n > 1 ? `${said} \u00B7 ${named.join(" \u00B7 ")}` : said;
       g.el.classList.toggle("failed", g.failed > 0);
       if (g.note) { g.note.textContent = `\u25C7 ${said}`; g.note.classList.toggle("bad", g.failed > 0); }
     }
