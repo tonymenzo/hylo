@@ -431,32 +431,35 @@ def test_a_failed_call_fails_for_the_script_the_shell_and_the_trace_alike(tmp_pa
 
 
 def test_each_call_a_script_makes_is_shown_in_the_agents_chat(tmp_path, monkeypatch):
-    """The conversation stays a full account: a script's call appears as a tool call and its result, marked
-    with the script, when the call ends. A failed or refused one is shown as failed."""
+    """The conversation stays a full account: each call a script makes is one event holding the call, its
+    result, the script and the script's process, when the call ends. A failed or refused one says so."""
     rt, root, mount, env, where = _setup(tmp_path, monkeypatch, max_calls=2)
     seen = []
     rt.script_calls.env_for(root, mount, emit=seen.append)           # the engine hands over its event stream
     try:
         meta = {"toolbase/origin": {"script": "/work/scripts/scan.py", "cwd": "/work", "pid": 3}}
         _rpc(where["url"], where["token"], "tools/call", {"name": "calc__add", "arguments": {"x": 1}, "_meta": meta})
-        end, result = seen
-        assert end["kind"] == "stream_end" and len(end["tool_calls"]) == 1
-        call = end["tool_calls"][0]
-        assert call["name"] == "calc__add" and call["args"] == {"x": 1} and call["script"] == "scan.py"
-        assert result == {"kind": "tool", "tool_call_id": call["id"], "text": "ran calc__add", "failed": False}
+        (event,) = seen
+        assert {k: event[k] for k in ("kind", "name", "args", "script", "pid", "text", "failed")} == {
+            "kind": "script_call", "name": "calc__add", "args": {"x": 1}, "script": "scan.py", "pid": 3,
+            "text": "ran calc__add", "failed": False}
+        assert event["id"]
         seen.clear()
         _rpc(where["url"], where["token"], "tools/call", {"name": "calc__absent", "arguments": {}})
-        assert seen[0]["tool_calls"][0]["script"] == "a script" and seen[1]["failed"] and "unknown_tool" in seen[1]["text"]
+        assert seen[0]["script"] == "a script" and "pid" not in seen[0] and seen[0]["failed"] and "unknown_tool" in seen[0]["text"]
         seen.clear()
         _rpc(where["url"], where["token"], "tools/call", {"name": "calc__add", "arguments": {}})   # past the allowance
-        assert seen[1]["failed"] and "max_script_calls" in seen[1]["text"]
+        assert seen[0]["failed"] and "max_script_calls" in seen[0]["text"]
         # The id is the trace's when the result carries one, so the chat and the trace name the same call.
         seen.clear()
-        rt.script_calls.show(rt.script_calls.caller(where["token"]), "calc__add", {}, "fine\n[toolbase call c-abc123]", False, {})
-        assert seen[0]["tool_calls"][0]["id"] == "c-abc123"
+        caller = rt.script_calls.caller(where["token"])
+        rt.script_calls.show(caller, "calc__add", {}, "fine\n[toolbase call c-abc123]", False, {})
+        assert seen[0]["id"] == "c-abc123"
         seen.clear()
-        rt.script_calls.show(rt.script_calls.caller(where["token"]), "calc__add", {}, "x" * 50_000, False, {})
-        assert len(seen[1]["text"]) < 21_000 and "more characters" in seen[1]["text"]
+        rt.script_calls.show(caller, "calc__add", {}, "x" * 50_000, False, {})
+        assert len(seen[0]["text"]) < 21_000 and "more characters" in seen[0]["text"]
+        # No engine event is borrowed: a script's call never closes a reply or resets the agent's own calls.
+        assert all(e["kind"] == "script_call" for e in seen)
     finally:
         mcp_http_for(rt).close()
         rt.shutdown()

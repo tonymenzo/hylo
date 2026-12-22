@@ -78,7 +78,6 @@ class ScriptCalls:
         self._callers: dict[str, _Caller] = {}          # script token -> caller
         self._by_agent: dict[str, str] = {}             # agent token -> script token
         self._env: dict[str, dict[str, str]] = {}       # agent id -> what its shell is given
-        self._show_lock = threading.Lock()
         self._dir: Path | None = None
         # Calls made so far, by agent id, kept with the session so that a
         # resumed session carries on counting where it stopped.
@@ -214,30 +213,35 @@ class ScriptCalls:
 
     def show(self, caller: _Caller, name: str, args: dict[str, Any], text: Any, failed: bool,
              info: dict[str, Any]) -> None:
-        """Put one call a script made in the agent's chat, as a tool call
-        and its result, marked with the script it came from. Without it a
-        reader of the conversation sees one shell command and nothing of
-        what it called. Shown when the call has ended, the call and its
-        result together; a long result is cut (the trace and the script's
-        own output have the rest). The model is sent none of this."""
+        """Put one call a script made in the agent's chat: a ``script_call``
+        event holding the call, its result, the script and the script's
+        process. The page draws the calls of one run together, under the
+        command that ran the script, marked apart from the agent's own.
+        Without it a reader of the conversation sees one shell command and
+        nothing of what it called. Emitted when the call has ended; a long
+        result is cut (the trace and the script's own output have the
+        rest). The model is sent none of this."""
         emit = caller.emit
         if emit is None:
             return
         body = text if isinstance(text, str) else json.dumps(text, default=str)
         found = _CALL_LINE.search(body)
         script = info.get("script")
-        call = {
+        if len(body) > SHOWN_CHARS:
+            body = body[:SHOWN_CHARS] + f"\n[... {len(body) - SHOWN_CHARS} more characters; the trace has the call]"
+        event = {
+            "kind": "script_call",
             "id": found.group(1) if found else "s-" + secrets.token_hex(6),
             "name": name,
             "args": args,
             "script": os.path.basename(script) if isinstance(script, str) and script else "a script",
+            "text": body,
+            "failed": bool(failed),
         }
-        if len(body) > SHOWN_CHARS:
-            body = body[:SHOWN_CHARS] + f"\n[... {len(body) - SHOWN_CHARS} more characters; the trace has the call]"
+        if isinstance(info.get("pid"), int):
+            event["pid"] = info["pid"]                 # one run of the script: its calls are shown together
         try:
-            with self._show_lock:                      # one call's two events stay together
-                emit({"kind": "stream_end", "tool_calls": [call]})
-                emit({"kind": "tool", "tool_call_id": call["id"], "text": body, "failed": bool(failed)})
+            emit(event)
         except Exception:
             pass
 

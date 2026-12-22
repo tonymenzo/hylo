@@ -1073,6 +1073,9 @@
         case "stream_end":
           this.finishStream(ev.tool_calls || [], ev.ts);
           return;
+        case "script_call":
+          this.scriptCall(ev);
+          return;
         default:
           if (this.stream) this.finishStream([]);
       }
@@ -1175,6 +1178,109 @@
       if (text.trim()) this.block(h("div", { class: "resp" }, renderMarkdown(text)), ts);
       this.toolCalls(toolCalls, ts);
     }
+    /** A call one of the agent's scripts made (runtime.script_tool_calls): the agent ran a
+     *  command, and the command called the tool. The calls of one run of a script are drawn
+     *  together, in a group that says how many there were and how many failed, and each is
+     *  marked apart from a call the agent made itself. The group belongs to the command that
+     *  ran the script: inside it when that command is still running (an engine that reports
+     *  a command as it starts), and taken in by it when it is reported afterwards (Codex
+     *  reports a command when it ends, so its calls arrive first). */
+    scriptCall(ev) {
+      const CC = window.HyloCode;
+      // One group for one run of a script (its name and its process), whatever the agent does
+      // meanwhile: a script left running while the agent looks at its log still has one group.
+      const key = `${ev.script || ""}|${ev.pid ?? ""}`;
+      const groups = this.scriptGroups || (this.scriptGroups = new Map());
+      let g = groups.get(key);
+      if (!g || !g.el.isConnected || (ev.pid == null && g.closed)) { g = this.openScriptGroup(ev, key); groups.set(key, g); }
+      const args = ev.args ?? {};
+      const el = toolCallBlock(ev.name, args, this.roots, this.schemas);
+      el.classList.add("blk", "follow", "from-script");
+      if (ev.ts) el.dataset.ts = ev.ts;
+      el.title = `Called by ${ev.script || "a script"}, not by the agent itself`;
+      const glyph = el.querySelector(".glyph");
+      if (glyph) glyph.textContent = "\u25C7 ";      // a hollow diamond: a script's call
+      const text = ev.text || "", failed = !!ev.failed;
+      const rich = el.matches("details.toolcall.rich") ? el : null;
+      let bad = failed;
+      if (CC && rich) {
+        const res = CC.resultForCall(text, failed, { name: ev.name, args: CC.relArgs(args, this.roots), el });
+        const summary = rich.querySelector(":scope > summary");
+        (summary.querySelector(":scope > .callhead") || summary).append(h("span", { class: "res-chip" + (res.bad ? " bad" : ""), text: res.chip }));
+        bad = !!res.bad;
+        if (res.body) rich.append(h("div", { class: "resbody" }, res.body));
+      } else if (text) {
+        el.append(h("pre", { text }));
+      }
+      if (bad) el.classList.add("failed");
+      const foot = Trace.callFoot({ agent: this.addr, id: ev.id, ts: ev.ts, name: ev.name });
+      if (foot) (rich || el).append(foot);
+      g.body.append(el);
+      g.n += 1;
+      if (bad) g.failed += 1;
+      this.paintScriptGroup(g);
+    }
+    openScriptGroup(ev, key) {
+      const count = h("span", { class: "sg-count" });
+      const body = h("div", { class: "sg-body" });
+      const el = h("details", { class: "toolcall scriptgroup" },
+        h("summary", null, h("span", { class: "callhead" },
+          h("span", { class: "glyph", text: "\u25C7 " }), h("span", { class: "name", text: ev.script || "a script" }), count)),
+        body);
+      el.title = "Tool calls made by a script the agent ran, not by the agent itself";
+      const g = { key, script: ev.script || "", el, body, count, n: 0, failed: 0, closed: false, host: null, note: null };
+      // The command that ran the script: one still running, if the engine reports a command as
+      // it starts; else the latest command already shown that runs the script and has no
+      // group yet (one that started it and returned at once); else none yet, and the group
+      // stands alone until a command that runs the script is reported (toolCalls).
+      const running = (this.pendingCalls || []).find((c) => c.el?.isConnected && this.isShellCall(c.name, c.args));
+      const earlier = g.script ? [...(this.shellCalls || [])].reverse().find((c) => c.el.isConnected && !c.el.classList.contains("ran-script") && !c.el.querySelector?.(".ran-script") && this.runsScript(c.cmd, g.script)) : null;
+      if (running) this.hostScriptGroup(g, running.el);
+      else if (earlier) this.hostScriptGroup(g, earlier.el);
+      else { this.block(el, ev.ts, true); this.looseGroups = [...(this.looseGroups || []), g]; }
+      return g;
+    }
+    /** Whether a shell command runs the script, as against reading or writing it: an
+     *  interpreter (or the file itself) with the script's name after it, or a program piped
+     *  to the interpreter for a script that came on standard input. */
+    runsScript(cmd, script) {
+      if (!script || !cmd) return false;
+      if (script === "<stdin>") return /(?:^|[\s;&|(])python[\d.]*\s+-(?:\s|$)/.test(cmd);
+      const name = script.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // An interpreter with the script after it on the same command ...
+      const interpreted = new RegExp(`(?:^|[\\s;&|(])(?:python[\\d.]*|bash|sh|zsh|node|uv\\s+run)\\s(?:[^\\n;|&]*[\\s/])?${name}(?![\\w.-])`);
+      // ... or the file itself as the command (./scan.sh, scripts/scan.py).
+      const itself = new RegExp(`(?:^|[;&|(\\n])\\s*(?:[\\w.-]*/)+${name}(?![\\w.-])`);
+      return interpreted.test(cmd) || itself.test(cmd);
+    }
+    isShellCall(name, args) {
+      const CC = window.HyloCode;
+      return CC ? CC.toolKind(name, args) === "shell" : /^(shell|bash)$/i.test(String(name || ""));
+    }
+    /** Put a script's group inside the call that ran the script, and say on that call's line
+     *  how many tool calls it made. */
+    hostScriptGroup(g, callEl) {
+      const host = callEl.matches?.("details") ? callEl : callEl.querySelector?.("details");
+      if (!host) return false;
+      const foot = host.querySelector(":scope > .call-foot");
+      if (foot) host.insertBefore(g.el, foot); else host.append(g.el);
+      g.el.classList.remove("blk", "follow");
+      if (this.run) this.run = this.run.filter((x) => x !== g.el);
+      g.host = host;
+      this.looseGroups = (this.looseGroups || []).filter((x) => x !== g);
+      g.note = h("span", { class: "sg-note" });
+      const head = host.querySelector(":scope > summary > .callhead") || host.querySelector(":scope > summary");
+      if (head) head.append(g.note);
+      host.classList.add("ran-script");
+      this.paintScriptGroup(g);
+      return true;
+    }
+    paintScriptGroup(g) {
+      const said = `${g.n} tool call${g.n === 1 ? "" : "s"}${g.failed ? `, ${g.failed} failed` : ""}`;
+      g.count.textContent = said;
+      g.el.classList.toggle("failed", g.failed > 0);
+      if (g.note) { g.note.textContent = `\u25C7 ${said}`; g.note.classList.toggle("bad", g.failed > 0); }
+    }
     toolCalls(calls, ts) {
       // A new model response means the previous batch's results are
       // all in: results pair with this batch, in order.
@@ -1183,11 +1289,15 @@
         const name = tc.name || tc.tool_name;
         const args = tc.args ?? tc.arguments ?? {};
         const el = this.block(toolCallBlock(name, args, this.roots, this.schemas), ts, true);
-        // A call one of the agent's scripts made (runtime.script_tool_calls), not the agent itself.
-        if (tc.script) {
-          el.classList.add("from-script");
-          (el.querySelector(".callhead") || el.querySelector("summary") || el).append(
-            h("span", { class: "kit from-script-tag", text: `from ${tc.script}`, title: "Called by a script the agent ran, not by the agent itself" }));
+        if (this.isShellCall(name, args)) {
+          const cmd = String(args?.command ?? args?.cmd ?? "");
+          // Remembered, for a script's calls that arrive after the command that started it.
+          this.shellCalls = [...(this.shellCalls || []).slice(-39), { el, cmd }];
+          // A script's group that stands alone is taken in by the command that ran the script,
+          // reported after its calls (Codex reports a command when it ends).
+          const loose = this.looseGroups || [];
+          for (const g of loose) if (!g.host && this.runsScript(cmd, g.script)) { this.hostScriptGroup(g, el); g.closed = true; }
+          this.looseGroups = loose.filter((g) => !g.host);
         }
         // Inside the opened call: its id, and the same call in the trace view.
         const foot = Trace.callFoot({ agent: this.addr, id: tc.id, ts, name });
