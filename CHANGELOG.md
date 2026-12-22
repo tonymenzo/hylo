@@ -9,7 +9,7 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
-- `runtime.script_tool_calls` (off by default; "Calls from scripts" under Advanced in the new-session
+- `runtime.script_tool_calls` (off by default; "Programmatic tool calling" under Advanced in the new-session
   form). With it on, a script an agent runs in its shell can call the agent's toolkit tools itself
   (`tb call`, or `from toolbase_client import call`; toolbase 0.20 or later), so a scan over many
   points is one command and one summary for the model. The script reaches the runtime's own endpoint
