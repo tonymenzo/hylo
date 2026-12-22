@@ -470,7 +470,13 @@ class ToolbaseHub:
         trace: bool = False,
         trace_dir: str | Path | None = None,
         version_pins: Callable[[], Mapping[str, str]] | None = None,
+        script_call_skills: Iterable[str] = (),
     ) -> None:
+        # Skills about calling tools from scripts (``<toolkit>__<skill>``),
+        # held back unless the session has that on (``script_calls_on``,
+        # set by the runner from ``runtime.script_tool_calls``).
+        self.script_call_skills: frozenset[str] = frozenset(script_call_skills)
+        self.script_calls_on: bool = False
         self.project_root = (
             Path(project_root).expanduser() if project_root else _discover_project_root()
         )
@@ -631,6 +637,8 @@ class ToolbaseHub:
             for slug in sorted(held):
                 skill = info.skills.get(slug)
                 if skill is None or skill.bundle in info.unavailable_bundles:
+                    continue
+                if not self.script_calls_on and f"{kit}__{skill.slug}" in self.script_call_skills:
                     continue
                 out.append((kit, skill))
         return out
@@ -1061,6 +1069,17 @@ def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
             "Skills (read the matching one before using its tools): "
             + ", ".join(f"`{s}`" for s in skills)
         )
+    if tools and getattr(hub, "script_calls_on", False):
+        guide = sorted(s for s in skills if s in getattr(hub, "script_call_skills", ()))
+        lines.append("")
+        lines.append(
+            "A script you run in your shell can call these tools too, for a run of calls whose results need "
+            "no decision from you in between. Call a tool directly when its result decides what you do "
+            "next. In a script: `tb call <Tool> '<JSON arguments>'`, or in Python "
+            "`from toolbase_client import call` and `call(\"<Tool>\", name=value, ...)`. "
+            "`tb call --list` and `tb call --describe <Tool>` show the tools and their arguments."
+            + (f" Read the `{guide[0]}` skill before the first use." if guide else "")
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -1471,6 +1490,7 @@ def build_hub_from_config(cfg: Any) -> ToolbaseHub | None:
         toolkit_config=cfg.config,
         trace=bool(getattr(cfg, "trace", False)),
         trace_dir=getattr(cfg, "trace_dir", None),
+        script_call_skills=getattr(cfg, "script_call_skills", None) or (),
     )
 
 

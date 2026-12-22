@@ -672,9 +672,14 @@
       if (el.value === "") continue;
       out[el.dataset.adv] = Math.round(Number(el.value) * Number(el.dataset.scale || 1));
     }
-    const approve = $("#adv-approve .active")?.dataset.value;
-    if (approve) out.auto_approve = approve === "true";
+    // A switch is sent only once it has been set by hand; until then it shows the preset's.
+    for (const seg of document.querySelectorAll("#advanced .seg[data-adv]")) {
+      if (seg.dataset.touched) out[seg.dataset.adv] = seg.querySelector(".active").dataset.value === "true";
+    }
     return Object.keys(out).length ? out : null;
+  }
+  function setSeg(seg, value) {
+    for (const o of seg.querySelectorAll("button")) { const on = o.dataset.value === value; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
   }
   function paintAdvanced() {
     const d = (presetById(S.preset) || {}).details || {};
@@ -685,7 +690,9 @@
     $("#adv-time").placeholder = show(d.wall_clock_s, "none", 60);
     $("#adv-wait").placeholder = show(d.max_wait_s, "1800");
     $("#adv-output").placeholder = show(d.tool_output_max_chars, "40000");
-    $('#adv-approve [data-value=""]').title = d.auto_approve == null ? "As the preset says" : `The preset's: ${d.auto_approve ? "automatic" : "ask"}`;
+    for (const seg of document.querySelectorAll("#advanced .seg[data-adv]")) {
+      if (!seg.dataset.touched) setSeg(seg, String(d[seg.dataset.adv] === true));
+    }
   }
 
   // ---------- new session: the harness and the models ----------
@@ -1438,8 +1445,9 @@
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     Composer.wire();
     wireHarness();
-    for (const b of document.querySelectorAll("#adv-approve button")) b.addEventListener("click", () => {
-      for (const o of document.querySelectorAll("#adv-approve button")) { const on = o === b; o.classList.toggle("active", on); o.setAttribute("aria-checked", on ? "true" : "false"); }
+    for (const b of document.querySelectorAll("#adv-approve button, #adv-scripts button")) b.addEventListener("click", () => {
+      b.parentElement.dataset.touched = "1";
+      setSeg(b.parentElement, b.dataset.value);
     });
     Dialog.wire();
     $("#side-toggle").addEventListener("click", toggleSide);

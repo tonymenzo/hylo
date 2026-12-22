@@ -147,6 +147,9 @@ class OrchestralEngine:
     def close_toolkits(self) -> None:
         if self._toolbase is not None:
             self._toolbase.close()
+        calls = getattr(self._runtime, "script_calls", None)
+        if calls is not None:
+            calls.forget(self._record.token)
 
     def _on_llm_retry(self, attempt: int, max_retries: int, delay_s: float, exc: BaseException) -> bool:
         if self._record.status == "terminated" or self._interrupt.is_set():
@@ -587,6 +590,11 @@ def make_orchestral_engine_factory(
                 announce=event_log.emit if event_log is not None else None,
             )
             mount.prestart()
+            # With runtime.script_tool_calls: registered here, and given to
+            # this agent's Bash (hylo.tools.filesystem) at each command.
+            calls = getattr(runtime, "script_calls", None)
+            if calls is not None:
+                calls.env_for(record, mount, emit=event_log.emit if event_log is not None else None)
 
         # When streaming, the engine emits chunks directly into the
         # agent's event log and the display hook MUST filter out

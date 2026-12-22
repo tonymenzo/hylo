@@ -1413,3 +1413,14 @@ span.doclink:not(.md-rel):not(.chip), .ws-name,
   box-sizing: border-box; width: max(100% + 12 * var(--u), 30ch); height: calc(26 * var(--u)); padding: 0 calc(6 * var(--u));
   background: var(--bg); color: var(--fg); border: 1px solid var(--green); border-radius: 5px; font: var(--fs)/1 var(--ui);
 }
+/* Tool calls a script the agent ran made (runtime.script_tool_calls), not the agent itself: the calls
+   of one run in a group with an edge of its own, a hollow diamond where the agent's calls have a dot. */
+.scriptgroup { margin: calc(4 * var(--u)) 0; border-left: 2px solid var(--cyan); padding-left: calc(8 * var(--u)); }
+.scriptgroup > summary { cursor: pointer; }
+.scriptgroup > summary .name { color: var(--cyan); }
+.scriptgroup > summary .sg-count { color: var(--dim); margin-left: calc(8 * var(--u)); }
+.scriptgroup.failed > summary .sg-count { color: var(--red); }
+.scriptgroup > .sg-body { padding: calc(2 * var(--u)) 0 calc(2 * var(--u)) calc(4 * var(--u)); }
+.toolcall.from-script .glyph, .scriptgroup > summary .glyph { color: var(--cyan); }
+.toolcall .sg-note { margin-left: calc(8 * var(--u)); color: var(--cyan); font-size: 11px; white-space: nowrap; }
+.toolcall .sg-note.bad { color: var(--red); }

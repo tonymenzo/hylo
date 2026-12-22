@@ -75,6 +75,15 @@ class RuntimeConfig(BaseModel):
     # agent (with a note to check on its workers), whatever timeout it
     # asked for. 0 or null: uncapped.
     max_wait_s: float | None = 1800.0
+    # Let a script an agent runs in its shell call the agent's toolkit
+    # tools (``tb call``, ``toolbase_client``), through the runtime's own
+    # endpoint: checked and traced as the agent's calls are. Off: a tool is
+    # called only by asking for it. See ``hylo.script_calls``.
+    script_tool_calls: bool = False
+    # With it on: the most calls one agent's scripts may make over the
+    # session, and the most at one time.
+    max_script_calls: int = 500
+    script_calls_at_once: int = 4
     # Show a reply's text as it is written (Claude Code: a few chunks a
     # second), not only when each message is complete. False: whole
     # messages, as before 0.3.6. The record holds the same text either way.
@@ -227,6 +236,11 @@ class ToolbaseConfig(BaseModel):
     # toolbase with ``toolbase.trace``.
     trace: bool = False
     trace_dir: str | None = None
+    # Skills (``<toolkit>__<skill>``) about calling tools from scripts:
+    # served only while ``runtime.script_tool_calls`` is on, and named in
+    # the agent's instructions then. A toolkit ships the skill; the preset
+    # names it here.
+    script_call_skills: list[str] = Field(default_factory=list)
 
 
 class CodexConfig(BaseModel):

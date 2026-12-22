@@ -6,6 +6,37 @@ follow [Semantic Versioning](https://semver.org/) (pre-1.0: a minor
 version may change behavior). Each GitHub release carries its section of
 this file as its notes.
 
+## [Unreleased]
+
+## [0.4.16] — 2026-12-22
+
+### Added
+- `runtime.script_tool_calls` (off by default; "Programmatic tool calling" under Advanced in the new-session
+  form). With it on, a script an agent runs in its shell can call the agent's toolkit tools itself
+  (`tb call`, or `from toolbase_client import call`; toolbase 0.20 or later), so a scan over many
+  points is one command and one summary for the model. The script reaches the runtime's own endpoint
+  with a token of its own: it sees the agent's toolkit tools only (never Spawn or the grant tools),
+  each call runs the same mounted tool the agent's would, and the trace records it as the agent's
+  with `origin` saying it came from a script. `runtime.max_script_calls` (500) caps one agent's
+  script calls over the session and `runtime.script_calls_at_once` (4) how many run at a time.
+  While it is on, an agent's instructions say how a script calls a tool, and the skills a preset
+  names in `toolbase.script_call_skills` are served (they are held back otherwise).
+  A script's call that fails, or never reaches the toolkit, is answered with MCP's `isError`, so
+  the script, `tb call`'s exit status and the trace's `ok` agree. The count of calls is kept with the
+  session and carries over a resume. Each call a script makes is shown in the agent's chat as a
+  tool call and its result, grouped under the command that ran the script and marked with a hollow
+  diamond, so the conversation stays a full account of what was run; the group's line gives the
+  number of calls and the tools called. The model is sent none of that. With a toolbase that has no client the setting does nothing
+  and says so.
+
+### Changed
+- In the new-session form, "Tools that ask first" and "Programmatic tool calling" under Advanced
+  are two-way switches that show the selected preset's value. They had a third "Preset" choice.
+
+### Fixed
+- The runtime's loopback MCP endpoint is closed when the runtime shuts down; its listener thread
+  used to outlive it.
+
 ## [0.4.15] — 2026-12-16
 
 ### Added

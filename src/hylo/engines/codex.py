@@ -163,6 +163,10 @@ class CodexEngine:
         self._on_key = _key_for_codex(env, signed_in=(home / "auth.json").exists())
         env["CODEX_HOME"] = str(home)
         env[_TOKEN_ENV] = self._record.token
+        # With runtime.script_tool_calls: where the agent's scripts find its tools.
+        calls = getattr(self._runtime, "script_calls", None)
+        if calls is not None:
+            env.update(calls.env_for(self._record, self._toolbase, emit=self._emit_fn))
 
         self._emit({"kind": "thinking_start"})
         self._interrupted = False
@@ -372,6 +376,9 @@ class CodexEngine:
 
     def close_toolkits(self) -> None:
         self._mcp.register_mount(self._record.token, None)
+        calls = getattr(self._runtime, "script_calls", None)
+        if calls is not None:
+            calls.forget(self._record.token)
         if self._toolbase is not None:
             self._toolbase.close()
 

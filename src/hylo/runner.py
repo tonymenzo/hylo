@@ -141,6 +141,22 @@ def build_runtime(
     )
     runtime.stream_replies = bool(config.runtime.stream_replies)
     runtime.auto_mode = bool(config.runtime.auto_approve)
+    runtime.script_calls = None
+    if config.runtime.script_tool_calls and hub is not None:
+        from hylo.script_calls import ScriptCalls, client_dir
+
+        if client_dir() is None:
+            # Nothing is advertised that a script could not use: no token, no
+            # instruction lines, no skill.
+            import sys
+
+            print("hylo: runtime.script_tool_calls is on, but this toolbase has no script client "
+                  "(toolbase 0.20 or later); tools are called directly, as with it off", file=sys.stderr)
+        else:
+            runtime.script_calls = ScriptCalls(
+                runtime, max_calls=config.runtime.max_script_calls, at_once=config.runtime.script_calls_at_once,
+            )
+            hub.script_calls_on = True
     # What the trace registers each agent as: the engine it runs on and
     # the model that engine will ask for (each engine's own default).
     runtime.trace_agent_info = lambda record: _trace_agent_info(record, runtime, config)
