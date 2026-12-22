@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.16] — 2026-12-22
+
 ### Added
 - `runtime.script_tool_calls` (off by default; "Programmatic tool calling" under Advanced in the new-session
   form). With it on, a script an agent runs in its shell can call the agent's toolkit tools itself
@@ -22,9 +24,14 @@ this file as its notes.
   A script's call that fails, or never reaches the toolkit, is answered with MCP's `isError`, so
   the script, `tb call`'s exit status and the trace's `ok` agree. The count of calls is kept with the
   session and carries over a resume. Each call a script makes is shown in the agent's chat as a
-  tool call and its result, tagged with the script it came from, so the conversation stays a full
-  account of what was run; the model is sent none of that. With a toolbase that has no client the setting does nothing
+  tool call and its result, grouped under the command that ran the script and marked with a hollow
+  diamond, so the conversation stays a full account of what was run; the group's line gives the
+  number of calls and the tools called. The model is sent none of that. With a toolbase that has no client the setting does nothing
   and says so.
+
+### Changed
+- In the new-session form, "Tools that ask first" and "Programmatic tool calling" under Advanced
+  are two-way switches that show the selected preset's value. They had a third "Preset" choice.
 
 ### Fixed
 - The runtime's loopback MCP endpoint is closed when the runtime shuts down; its listener thread
