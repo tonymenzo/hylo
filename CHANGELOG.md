@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.17] — 2026-12-23
+
 ### Added
 - `ReloadToolkits(agent)`: restart an agent's toolkit servers on the current code of a linked
   checkout (a toolkit installed with `tb install -e`). An agent that edits a toolkit it is served
