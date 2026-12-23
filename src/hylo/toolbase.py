@@ -495,7 +495,9 @@ class ToolbaseHub:
             parse_toolkits(authority) if self._authority_mode == "explicit" else {}
         )
         self._catalog_loader = catalog_loader or (
-            lambda: load_toolbase_catalog(self.project_root, self.toolkit_config)
+            lambda: load_toolbase_catalog(
+                self.project_root, self.toolkit_config, pins=self._catalog_pins()
+            )
         )
         self._server_factory = server_factory or _default_server_factory
         self._loadout_resolver = loadout_resolver or self._resolve_named_loadout
@@ -549,6 +551,17 @@ class ToolbaseHub:
         from toolbase.serve.loadouts import resolve_loadout
 
         return dict(resolve_loadout(self.project_root, cli_loadout=self.loadout).versions)
+
+    def _catalog_pins(self) -> dict[str, str]:
+        """The versions this session's loadout pins, for the catalog. The
+        catalog has to describe the installs the agents are served, and
+        those are chosen by the session's loadout, not by whatever project
+        the process was started in. Read on every load, so a refresh sees a
+        pin that changed. Empty when there is no loadout to read."""
+        try:
+            return {k: str(v) for k, v in (self._version_pins() or {}).items()}
+        except Exception:
+            return {}
 
     def _note_served(self, toolset: Toolset) -> None:
         """Record each toolkit of ``toolset`` with its version: the
@@ -1237,18 +1250,33 @@ def toolbase_available() -> bool:
 def load_toolbase_catalog(
     project_root: Path | None = None,
     toolkit_config: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    pins: Mapping[str, str] | None = None,
 ) -> Catalog:
     """Read every installed toolkit from toolbase's cache.
 
     Tool names are the served names (``display_name`` or the class name
     minus ``Tool``) — the same names ``tb activate`` and loadouts use.
+
+    ``pins`` are the versions the session's loadout chooses, ``{toolkit:
+    version}``. With them the catalog reads the install each one names,
+    which is the one the agents are served; without them toolbase picks
+    by the project the current directory is in. A toolbase older than
+    0.21 cannot take them, and is read as before.
     """
+    import inspect
+
     from toolbase.naming import mcp_tool_name
     from toolbase.serve.orchestrator import discover_toolkits
     from toolbase.skills import discover_skills, parse_frontmatter
 
+    if pins and "pins" in inspect.signature(discover_toolkits).parameters:
+        discovered = discover_toolkits(pins=dict(pins))
+    else:
+        discovered = discover_toolkits()
+
     catalog = Catalog()
-    for disc in discover_toolkits():
+    for disc in discovered:
         if disc.skip_reason is not None:
             continue
         # ``disc.meta`` is the cache's install record (env, counts); the

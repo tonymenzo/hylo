@@ -835,3 +835,77 @@ def test_named_loadout_excludes_its_disabled_skills(monkeypatch):
     toolset = hub._resolve_named_loadout("lo")
     assert [(k, s.slug) for k, s in hub.skills_for(toolset)] == [("hep", "mg5")]
     assert expand("hep", toolset["hep"], _catalog()).tools == {"MadGraph", "Pythia", "Decay", "Units"}
+
+
+# ---------- the catalog reads the installs the session's loadout pins ----------
+
+
+def _discovery(seen: dict):
+    """A stand-in for toolbase's ``discover_toolkits`` that records the pins
+    it was handed and finds nothing."""
+    def discover_toolkits(toolkits_dir=None, *, pins=None):
+        seen["pins"] = pins
+        return []
+    return discover_toolkits
+
+
+def test_catalog_is_loaded_with_the_loadout_pins(monkeypatch):
+    """The catalog describes what agents are served. That is chosen by the
+    session's loadout, so its pins go to discovery; otherwise toolbase picks
+    by the project the process happens to be started in."""
+    pytest.importorskip("toolbase.serve.orchestrator")
+    from toolbase.serve import orchestrator
+
+    seen: dict = {}
+    monkeypatch.setattr(orchestrator, "discover_toolkits", _discovery(seen))
+    hub = ToolbaseHub(
+        authority="loadout", server_factory=FakeServers(),
+        version_pins=lambda: {"hep": "editable-fix", "units": 2},
+    )
+    hub.catalog()
+    assert seen["pins"] == {"hep": "editable-fix", "units": "2"}
+
+
+def test_catalog_refresh_reads_the_pins_again(monkeypatch):
+    pytest.importorskip("toolbase.serve.orchestrator")
+    from toolbase.serve import orchestrator
+
+    seen: dict = {}
+    pins = {"hep": "1.0.0"}
+    monkeypatch.setattr(orchestrator, "discover_toolkits", _discovery(seen))
+    hub = ToolbaseHub(authority="loadout", server_factory=FakeServers(), version_pins=lambda: dict(pins))
+    hub.catalog()
+    assert seen["pins"] == {"hep": "1.0.0"}
+    pins["hep"] = "editable-fix"
+    hub.catalog(refresh=True)
+    assert seen["pins"] == {"hep": "editable-fix"}
+
+
+def test_catalog_loads_without_pins_when_there_is_no_loadout(monkeypatch):
+    pytest.importorskip("toolbase.serve.orchestrator")
+    from toolbase.serve import orchestrator
+
+    def no_loadout():
+        raise RuntimeError("no active loadout")
+
+    seen: dict = {"pins": "unset"}
+    monkeypatch.setattr(orchestrator, "discover_toolkits", _discovery(seen))
+    ToolbaseHub(authority="all", server_factory=FakeServers(), version_pins=no_loadout).catalog()
+    assert seen["pins"] is None
+
+
+def test_catalog_still_loads_on_a_toolbase_that_takes_no_pins(monkeypatch):
+    """toolbase before 0.21: ``discover_toolkits()`` has no ``pins``."""
+    pytest.importorskip("toolbase.serve.orchestrator")
+    from toolbase.serve import orchestrator
+
+    calls = []
+
+    def discover_toolkits(toolkits_dir=None):
+        calls.append(toolkits_dir)
+        return []
+
+    monkeypatch.setattr(orchestrator, "discover_toolkits", discover_toolkits)
+    hub = ToolbaseHub(authority="loadout", server_factory=FakeServers(), version_pins=lambda: {"hep": "1.0.0"})
+    assert hub.catalog().toolkits == {}
+    assert calls == [None]
