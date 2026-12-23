@@ -8,6 +8,16 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- `ReloadToolkits(agent)`: restart an agent's toolkit servers on the current code of a linked
+  checkout (a toolkit installed with `tb install -e`). An agent that edits a toolkit it is served
+  can try the edit itself, where before only an agent spawned after the edit ran it. It reloads the
+  caller, or one of its descendants. As with a grant, a running turn keeps its tools: the servers
+  restart when the agent's next turn starts, which a `toolkit_reload` notice from `@system` starts,
+  and the conversation carries over. The catalog is re-read, so tool lists, descriptions and skills
+  are the current ones. It is refused with `not_reloadable` when none of the agent's toolkits is a
+  linked checkout, so a session that pins released versions cannot have its tools change under it.
+
 ### Fixed
 - The toolkit catalog reads the installs the session's loadout pins. A loadout's `versions:` chose
   what an agent's servers ran only when the process was started in the loadout's own project, and

@@ -64,6 +64,7 @@ from hylo.tools.primitives import (
 )
 from hylo.tools.toolkits import (
     GrantToolkitsTool,
+    ReloadToolkitsTool,
     RequestToolkitsTool,
     ToolCatalogTool,
 )
@@ -100,6 +101,7 @@ _BRIDGE_TARGETS: dict[str, tuple[type, str]] = {
     "tool_catalog": (ToolCatalogTool, "ToolCatalog"),
     "grant_toolkits": (GrantToolkitsTool, "GrantToolkits"),
     "request_toolkits": (RequestToolkitsTool, "RequestToolkits"),
+    "reload_toolkits": (ReloadToolkitsTool, "ReloadToolkits"),
     "model_catalog": (ModelCatalogTool, "ModelCatalog"),
 }
 

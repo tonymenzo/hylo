@@ -47,6 +47,7 @@ from hylo.tools.primitives import (
 )
 from hylo.tools.toolkits import (
     GrantToolkitsTool,
+    ReloadToolkitsTool,
     RequestToolkitsTool,
     ToolCatalogTool,
 )
@@ -82,6 +83,7 @@ _TOOLKIT_TARGETS: list[tuple[str, type]] = [
     ("ToolCatalog", ToolCatalogTool),
     ("GrantToolkits", GrantToolkitsTool),
     ("RequestToolkits", RequestToolkitsTool),
+    ("ReloadToolkits", ReloadToolkitsTool),
 ]
 TOOLKIT_TOOL_NAMES: tuple[str, ...] = tuple(n for n, _ in _TOOLKIT_TARGETS)
 

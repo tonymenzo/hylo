@@ -261,6 +261,10 @@ class ToolkitInfo:
     bundle_descriptions: dict[str, str] = field(default_factory=dict)
     # The installed toolkit's directory (skills are read from it).
     path: Path | None = None
+    # A linked checkout (``tb install -e``): its code is read from a
+    # working tree that can change under a running session, so its
+    # servers may be restarted to pick the change up (``ReloadToolkits``).
+    linked: bool = False
 
     @property
     def bundles(self) -> dict[str, list[str]]:
@@ -516,6 +520,9 @@ class ToolbaseHub:
         self.on_served: Callable[[], None] | None = None
         self._version_pins = version_pins or self._loadout_version_pins
         self._pins: dict[str, str] | None = None
+        # How many times each agent's servers were asked to restart
+        # (``request_reload``); part of its mount's key.
+        self._reloads: dict[str, int] = {}
 
     # ----- provenance trace -----
 
@@ -593,6 +600,27 @@ class ToolbaseHub:
             if self._catalog is None or refresh:
                 self._catalog = self._catalog_loader()
             return self._catalog
+
+    # ----- reload -----
+
+    def linked_toolkits(self, toolset: Toolset) -> list[str]:
+        """The toolkits of ``toolset`` served from a linked checkout."""
+        catalog = self.catalog()
+        return sorted(k for k in toolset if (info := catalog.get(k)) is not None and info.linked)
+
+    def request_reload(self, agent_id: str) -> int:
+        """Have ``agent_id``'s mount restart its servers at its next sync,
+        and re-read the catalog now so descriptions and skills are the
+        current ones. Returns the agent's reload count."""
+        with self._lock:
+            n = self._reloads.get(agent_id, 0) + 1
+            self._reloads[agent_id] = n
+        self.catalog(refresh=True)
+        return n
+
+    def reload_count(self, agent_id: str) -> int:
+        with self._lock:
+            return self._reloads.get(agent_id, 0)
 
     # ----- authority -----
 
@@ -805,6 +833,11 @@ class ToolbaseMount:
         key. Caller holds the lock."""
         toolset = self.wanted()
         key = toolset_key(toolset)
+        # A requested reload changes the key, so the servers restart and
+        # the engine is handed the tool list again, as after a grant.
+        reloads = self._hub.reload_count(self._record.addr.id) if key else 0
+        if reloads:
+            key = f"{key}#reload{reloads}"
         if key == self._applied:
             return key
         old, self._serving = self._serving, None
@@ -1293,6 +1326,7 @@ def load_toolbase_catalog(
             ),
             description=str(manifest.get("description") or ""),
             path=Path(disc.path),
+            linked=bool(meta.get("editable")) or Path(disc.path).name.startswith("editable"),
         )
         info.bundle_descriptions = bundle_descriptions(manifest)
         for entry in manifest.get("tools") or []:

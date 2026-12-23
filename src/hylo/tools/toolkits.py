@@ -1,4 +1,5 @@
-"""Toolkit tools: ``tool_catalog``, ``grant_toolkits``, ``request_toolkits``.
+"""Toolkit tools: ``tool_catalog``, ``grant_toolkits``, ``request_toolkits``,
+``reload_toolkits``.
 
 The curation surface for toolbase toolkits (see ``hylo.toolbase``).
 A parent reads the catalog of what it holds, hands slices of it to
@@ -152,6 +153,43 @@ def _grant_note_for_granter(runtime: Any, caller: Any, target: Any, notice: Any)
         "now, and that turn has the tools. Message it if its brief doesn't say "
         "what to do with them."
     )
+
+
+def reload_toolkits_impl(*, token: str, agent: str = "") -> dict[str, Any]:
+    resolved = resolve_token(token)
+    if resolved is None:
+        return _err("no_runtime", "tool is not bound to a runtime")
+    runtime, caller = resolved
+    if isinstance(_hub_or_err(runtime), dict):
+        return _hub_or_err(runtime)
+    if not agent or agent in ("self", caller.id):
+        target = caller
+    else:
+        target = _resolve_addr(agent, runtime, caller)
+    if target is None:
+        return _err("no_such_address", f"unknown address: {agent}")
+    try:
+        linked, _body = runtime.reload_toolkits(caller=caller, target=target)
+    except ToolkitDenied as e:
+        return _err("not_reloadable", str(e))
+    except NotPermitted as e:
+        return _err("not_permitted", str(e))
+    except Terminated as e:
+        return _err("terminated", str(e))
+    name = "you" if target == caller else (target.label or target.id)
+    if target == caller:
+        note = (
+            "Reloaded from your next turn, NOT this one: a running turn keeps "
+            "the tools it started with. End this turn; the reload notice sent "
+            "to your inbox starts the next one at once, on the current code."
+        )
+    else:
+        note = (
+            f"{name} runs the current code from its next turn, which the reload "
+            "notice hylo sent it starts as soon as it is idle. Its conversation "
+            "is kept, so it still remembers the old tools' replies."
+        )
+    return {"ok": True, "agent": target.id, "toolkits": linked, "note": note}
 
 
 def load_skill_impl(*, token: str, name: str, file: str = "") -> dict[str, Any]:
@@ -349,6 +387,31 @@ class RequestToolkitsTool(StatelessRuntimeTool):
         )
 
 
+class ReloadToolkitsTool(StatelessRuntimeTool):
+    """Restart toolkit servers so they run the current code of a linked
+    checkout (a toolkit installed with ``tb install -e``), after its
+    source was edited this session. Reloads your own servers, or with
+    ``agent`` a descendant's. A running turn keeps the tools it started
+    with: the reload takes effect from the target's next turn
+    (conversation intact), which hylo starts with a reload notice. Tool
+    lists, descriptions and skills are re-read too. Use it to try your
+    own edit; a tool is better judged by a newly spawned agent, which
+    reads its description without knowing what you meant.
+
+    Error codes: ``not_reloadable`` (no toolkit of the target's is a
+    linked checkout; an installed release cannot change),
+    ``not_permitted`` (target isn't you or your descendant)."""
+
+    agent: str = RuntimeField(
+        default="",
+        description="Address id or label of a descendant; empty for yourself.",
+    )
+    runtime_token: str = StateField(description="(internal) caller token.")
+
+    def _run(self) -> dict[str, Any]:
+        return reload_toolkits_impl(token=self.runtime_token, agent=self.agent or "")
+
+
 class LoadSkillTool(StatelessRuntimeTool):
     """Read one of your toolkits' skills: an author's how-to guide for
     using its tools well. ``ToolCatalog(toolkit=...)`` lists the skills
@@ -369,4 +432,5 @@ TOOLKIT_TOOL_CLASSES = (
     GrantToolkitsTool,
     RequestToolkitsTool,
     LoadSkillTool,
+    ReloadToolkitsTool,
 )

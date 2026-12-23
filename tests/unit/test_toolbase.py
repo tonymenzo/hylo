@@ -909,3 +909,143 @@ def test_catalog_still_loads_on_a_toolbase_that_takes_no_pins(monkeypatch):
     hub = ToolbaseHub(authority="loadout", server_factory=FakeServers(), version_pins=lambda: {"hep": "1.0.0"})
     assert hub.catalog().toolkits == {}
     assert calls == [None]
+
+
+# ---------- ReloadToolkits: restart servers on a linked checkout's current code ----------
+
+
+def _linked_catalog(linked: tuple[str, ...] = ("calc",)):
+    def loader() -> Catalog:
+        cat = _catalog()
+        for kit in linked:
+            cat.toolkits[kit].linked = True
+        return cat
+    return loader
+
+
+def _linked_rt(servers: FakeServers, linked: tuple[str, ...] = ("calc",)) -> Runtime:
+    return Runtime(toolbase=ToolbaseHub(
+        project_root="/nonexistent", authority="all",
+        catalog_loader=_linked_catalog(linked), server_factory=servers,
+    ))
+
+
+def test_reload_restarts_the_servers_at_the_next_sync():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    servers = FakeServers()
+    rt = _linked_rt(servers)
+    _root, rec = _record(rt, ["calc__add"])
+    events: list[dict] = []
+    mount = ToolbaseMount(rt.toolbase, rec, sandbox=None, announce=events.append)
+    assert [t.get_name() for t in mount.sync()] == ["calc__add"]
+    assert mount.sync() is None
+
+    out = reload_toolkits_impl(token=rec.token)
+    assert out["ok"] and out["toolkits"] == ["calc"] and out["agent"] == rec.addr.id
+    assert "next turn" in out["note"]
+    assert servers.closed == []  # nothing changes under a running turn
+
+    again = mount.sync()  # the next turn: same tools, new servers
+    assert [t.get_name() for t in again] == ["calc__add"]
+    assert servers.closed == [0] and len(servers.started) == 2
+    assert len(events) == 2  # the agent's log shows the reload
+    assert mount.sync() is None  # one reload, one restart
+    mount.close()
+    rt.shutdown()
+
+
+def test_reload_sends_a_notice_that_starts_the_next_turn():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    rt = _linked_rt(FakeServers())
+    _root, rec = _record(rt, ["calc__add"])
+    reload_toolkits_impl(token=rec.token)
+    envs = rec.inbox.peek_all() if hasattr(rec.inbox, "peek_all") else list(rec.inbox._items)
+    notice = [e for e in envs if (e.headers or {}).get("kind") == "toolkit_reload"]
+    assert len(notice) == 1
+    assert notice[0].body["toolkits"] == ["calc"] and notice[0].body["reload"] == 1
+    assert notice[0].from_.id == "@system" or "system" in notice[0].from_.id
+    rt.shutdown()
+
+
+def test_reload_refuses_a_released_install():
+    """A session that pins a release keeps the tools it started with."""
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    servers = FakeServers()
+    rt = _linked_rt(servers, linked=())
+    _root, rec = _record(rt, ["calc__add"])
+    mount = ToolbaseMount(rt.toolbase, rec, sandbox=None)
+    mount.sync()
+    out = reload_toolkits_impl(token=rec.token)
+    assert out["ok"] is False and out["code"] == "not_reloadable"
+    assert "linked checkout" in str(out)
+    assert mount.sync() is None and servers.closed == []
+    rt.shutdown()
+
+
+def test_reload_refuses_an_agent_with_no_toolkits():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    rt = _linked_rt(FakeServers())
+    _root, rec = _record(rt, None)
+    assert reload_toolkits_impl(token=rec.token)["code"] == "not_reloadable"
+    rt.shutdown()
+
+
+def test_reload_names_only_the_linked_toolkits():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    rt = _linked_rt(FakeServers(), linked=("hep",))
+    _root, rec = _record(rt, ["calc__add", "hep/llp"])
+    assert reload_toolkits_impl(token=rec.token)["toolkits"] == ["hep"]
+    rt.shutdown()
+
+
+def test_a_parent_reloads_a_descendant_and_nobody_else():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    servers = FakeServers()
+    rt = _linked_rt(servers)
+    root, rec = _record(rt, ["calc__add"])
+    other = rt.record_for(rt._spawn(parent=root, spec=AgentSpec(role_prompt="o", toolkits=parse_toolkits(["calc__add"]))))
+    child_mount = ToolbaseMount(rt.toolbase, rec, sandbox=None)
+    other_mount = ToolbaseMount(rt.toolbase, other, sandbox=None)
+    child_mount.sync(), other_mount.sync()
+
+    out = reload_toolkits_impl(token=rt.record_for(root).token, agent=rec.addr.id)
+    assert out["ok"] and out["agent"] == rec.addr.id
+    assert child_mount.sync() is not None   # restarted
+    assert other_mount.sync() is None       # a sibling is untouched
+
+    refused = reload_toolkits_impl(token=other.token, agent=rec.addr.id)
+    assert refused["ok"] is False and refused["code"] in ("not_permitted", "no_such_address")
+    rt.shutdown()
+
+
+def test_reload_re_reads_the_catalog():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    loads = []
+    base = _linked_catalog()
+
+    def loader() -> Catalog:
+        loads.append(1)
+        return base()
+
+    rt = Runtime(toolbase=ToolbaseHub(authority="all", catalog_loader=loader, server_factory=FakeServers()))
+    _root, rec = _record(rt, ["calc__add"])
+    before = len(loads)
+    assert reload_toolkits_impl(token=rec.token)["ok"]
+    assert len(loads) > before
+    rt.shutdown()
+
+
+def test_reload_without_toolbase():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r"))
+    assert reload_toolkits_impl(token=rt.record_for(root).token)["code"] == "toolbase_unavailable"
+    rt.shutdown()
