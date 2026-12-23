@@ -1166,6 +1166,81 @@ class Runtime:
             wakeup.set()
         return merged, body
 
+    def reload_toolkits(
+        self, *, caller: Address, target: Address
+    ) -> "tuple[list[str], dict[str, Any]]":
+        """Restart ``target``'s toolkit servers so they run the current
+        code of a linked checkout (``tb install -e``).
+
+        ``target`` is the caller or one of its descendants, and must be
+        served at least one toolkit from a linked checkout: a released
+        install cannot change, and a session that pins one must keep
+        running the tools it started with. As with a grant, no running
+        turn's tools change: the servers restart when the target's next
+        turn starts, and a ``toolkit_reload`` notice from ``@system``
+        starts that turn. Returns the linked toolkits and the notice body.
+        """
+        hub = self._require_toolbase()
+        with self._lock:
+            self._require_alive(target)
+            record = self._records[target]
+            if caller != target:
+                cur = record.parent
+                while cur is not None and cur != caller:
+                    cur = self._records[cur].parent
+                if cur is None:
+                    raise NotPermitted(f"{caller.id} is not an ancestor of {target.id}")
+            toolset = hub.toolset_of(record.spec)
+        if not toolset:
+            raise ToolkitDenied(f"{target.label or target.id} is served no toolkits, so there is nothing to reload")
+        hub.catalog(refresh=True)
+        linked = hub.linked_toolkits(toolset)
+        if not linked:
+            raise ToolkitDenied(
+                "none of these toolkits is served from a linked checkout "
+                f"({', '.join(sorted(toolset))}): an installed release does not "
+                "change, so there is nothing to reload"
+            )
+        count = hub.request_reload(target.id)
+        who = "you asked" if caller == target else f"{caller.label or caller.id} asked"
+        body = {
+            "kind": RELOAD_NOTICE,
+            "note": (
+                f"[hylo] {who} for your toolkit servers to restart on the current "
+                f"code of {', '.join(linked)}. A running turn keeps the tools it "
+                "started with: if you read this mid-turn, end the turn, and the "
+                "next one, which this notice starts, calls the reloaded tools. "
+                "If this notice started your turn, they are reloaded now. A tool's "
+                "description or arguments may have changed; ToolCatalog shows them."
+            ),
+            "toolkits": linked,
+            "reload": count,
+            "requested_by": caller.label or caller.id,
+        }
+        with self._lock:
+            self._require_alive(target)
+            record = self._records[target]
+            self._journal.write(
+                "toolkits_reload",
+                {"addr": target.model_dump(), "requested_by": caller.model_dump(), "toolkits": linked},
+            )
+            msg_id = new_message_id()
+            env = Envelope(
+                seq=0,
+                msg_id=msg_id,
+                from_=SYSTEM,
+                to=target,
+                thread_id=msg_id,
+                body=body,
+                headers={"kind": RELOAD_NOTICE},
+                ts=time.time(),
+            )
+            record.inbox.put(env, before_publish=self._journal_send)
+            wakeup = record.wakeup
+        if wakeup is not None:
+            wakeup.set()
+        return linked, body
+
     def _replay_toolkits(self, payload: dict[str, Any]) -> None:
         addr = Address.model_validate(payload["addr"])
         record = self._records.get(addr)
@@ -1932,6 +2007,8 @@ class Runtime:
 # The driver pushes it even when ``Recv`` / ``WaitFor`` already read it,
 # which is what starts the turn the granted tools are callable in.
 GRANT_NOTICE = "toolkit_grant"
+# The same for ``ReloadToolkits``: the reloaded servers are the next turn's.
+RELOAD_NOTICE = "toolkit_reload"
 
 
 def granted_tool_names(runtime: Any, record: AgentRecord, before: Any) -> list[str]:

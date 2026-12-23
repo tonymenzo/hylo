@@ -679,6 +679,14 @@ root:
 - `RequestToolkits(toolkits, reason)` lets a child ask its parent for
   tools. The parent grants them, escalates to its own parent, or
   declines.
+- `ReloadToolkits(agent)` restarts an agent's toolkit servers on the
+  current code of a linked checkout (`tb install -e`), for a session that
+  works on a toolkit and is served its own working copy. It reloads the
+  caller, or a descendant; the reload takes effect from that agent's next
+  turn, conversation intact, and tool lists, descriptions and skills are
+  re-read. It is refused (`not_reloadable`) when none of the agent's
+  toolkits is a linked checkout, so a session that pins releases keeps
+  the tools it started with.
 
 Each agent's toolkits are served in-process from toolbase's cache.
 Nothing is written to your loadouts. File-aware tools are scoped to

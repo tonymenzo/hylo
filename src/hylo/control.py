@@ -886,6 +886,7 @@ def _build_tool_registry() -> dict[str, type]:
     from hylo.tools.models import ModelCatalogTool
     from hylo.tools.toolkits import (
         GrantToolkitsTool,
+        ReloadToolkitsTool,
         RequestToolkitsTool,
         ToolCatalogTool,
     )
@@ -913,6 +914,7 @@ def _build_tool_registry() -> dict[str, type]:
         "tool_catalog": ToolCatalogTool,
         "grant_toolkits": GrantToolkitsTool,
         "request_toolkits": RequestToolkitsTool,
+        "reload_toolkits": ReloadToolkitsTool,
         "model_catalog": ModelCatalogTool,
     }
 

@@ -189,11 +189,12 @@ class Driver:
             # read as a second, new message and invite a second reply.
             pulled = record.pulled
             if pulled:
-                # A grant notice is pushed even when already read: its
-                # tools are callable only from the turn it starts.
+                # A grant or reload notice is pushed even when already
+                # read: the tools are callable only from the turn it starts.
                 envelopes = [
                     e for e in envelopes
-                    if e.seq not in pulled or (e.headers or {}).get("kind") == "toolkit_grant"
+                    if e.seq not in pulled
+                    or (e.headers or {}).get("kind") in ("toolkit_grant", "toolkit_reload")
                 ]
                 pulled.difference_update([s for s in list(pulled) if s <= self._cursor])
                 if not envelopes:
