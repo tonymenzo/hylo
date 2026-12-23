@@ -8,6 +8,17 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Fixed
+- The toolkit catalog reads the installs the session's loadout pins. A loadout's `versions:` chose
+  what an agent's servers ran only when the process was started in the loadout's own project, and
+  never what the catalog described: `ToolCatalog`, the skills and the bundle lists came from
+  whatever toolbase resolved for the current directory, usually the highest installed version. The
+  hub now hands the loadout's pins to toolbase's discovery on every catalog load, a refresh
+  included, so the catalog and the servers name the same install. This is what lets a session be
+  served a linked checkout of a toolkit (`editable`, or `editable-<label>`) while other directories
+  keep a released version. It needs toolbase 0.21 or later; with an older one the catalog is read
+  as before.
+
 ## [0.4.16] — 2026-12-22
 
 ### Added
