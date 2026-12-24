@@ -146,7 +146,9 @@ def _grant_note_for_granter(runtime: Any, caller: Any, target: Any, notice: Any)
             f"callable from its next turn, not this one. hylo sent {name} a grant "
             "notice saying so, which starts its next turn as soon as the current "
             "one ends; you don't need to message it for that, only to tell it "
-            "what to do with them if its brief doesn't."
+            "what to do with them if its brief doesn't. Next time grant first "
+            "and send the work after: a message starts a turn with the tools "
+            "held when it arrives."
         )
     return (
         f"{name} was idle: the grant notice hylo sent it starts its next turn "
@@ -180,14 +182,18 @@ def reload_toolkits_impl(*, token: str, agent: str = "") -> dict[str, Any]:
     if target == caller:
         note = (
             "Reloaded from your next turn, NOT this one: a running turn keeps "
-            "the tools it started with. End this turn; the reload notice sent "
-            "to your inbox starts the next one at once, on the current code."
+            "the servers it started with, so until it ends a call to a tool of "
+            f"{', '.join(linked)} is refused (reload_pending) and runs nothing. "
+            "End this turn; the reload notice sent to your inbox starts the next "
+            "one at once, on the current code."
         )
     else:
         note = (
             f"{name} runs the current code from its next turn, which the reload "
-            "notice hylo sent it starts as soon as it is idle. Its conversation "
-            "is kept, so it still remembers the old tools' replies."
+            "notice hylo sent it starts as soon as it is idle. If it is mid-turn, "
+            f"its calls to tools of {', '.join(linked)} are refused (reload_pending) "
+            "until that turn ends. Its conversation is kept, so it still "
+            "remembers the old tools' replies."
         )
     return {"ok": True, "agent": target.id, "toolkits": linked, "note": note}
 
@@ -393,7 +399,10 @@ class ReloadToolkitsTool(StatelessRuntimeTool):
     source was edited this session. Reloads your own servers, or with
     ``agent`` a descendant's. A running turn keeps the tools it started
     with: the reload takes effect from the target's next turn
-    (conversation intact), which hylo starts with a reload notice. Tool
+    (conversation intact), which hylo starts with a reload notice. Until
+    that turn, a call to a tool of the linked checkout is refused with
+    ``reload_pending`` and runs nothing, so no reply comes from the code
+    before the edit: reload, then end the turn. Tool
     lists, descriptions and skills are re-read too. Use it to try your
     own edit; a tool is better judged by a newly spawned agent, which
     reads its description without knowing what you meant.

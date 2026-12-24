@@ -437,6 +437,32 @@ class ToolbaseServing:
                 pass
 
 
+def _refuse_while_stale(
+    execute: Callable[..., Any], hub: "ToolbaseHub", agent: str, served_at: int, kit: str
+) -> Callable[..., Any]:
+    """``execute`` for servers started at reload count ``served_at``:
+    refuses once the agent's count has moved on."""
+
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        if hub.reload_count(agent) != served_at:
+            return json.dumps({
+                "ok": False,
+                "code": RELOAD_PENDING,
+                "error": (
+                    f"not run: a reload of {kit} was asked for, and this turn's "
+                    "servers still hold the code from before it. End this turn; "
+                    "the reload notice starts the next one, where this call runs "
+                    "the current code."
+                ),
+            })
+        return execute(*args, **kwargs)
+
+    return guarded
+
+
+# The code of the refusal above.
+RELOAD_PENDING = "reload_pending"
+
 ServerFactory = Callable[..., ToolbaseServing]
 CatalogLoader = Callable[[], Catalog]
 
@@ -846,12 +872,29 @@ class ToolbaseMount:
         if toolset:
             sandbox = self._sandbox() if callable(self._sandbox) else self._sandbox
             self._serving = self._hub.serve(toolset, sandbox=sandbox, agent=self._record.addr.id)
+            self._guard_against_stale_calls(toolset, reloads)
         try:
             self._sync_skills(toolset)
         except Exception:
             self._skills = []
         self._applied = key
         return key
+
+    def _guard_against_stale_calls(self, toolset: Toolset, served_at: int) -> None:
+        """Between ``ReloadToolkits`` and the turn that restarts the
+        servers, these servers still run the code from before the edit.
+        A call in that window to a tool of a linked checkout is refused
+        instead of answered by the old code, which nothing in the reply
+        would show. Tools of a released install are untouched."""
+        linked = set(self._hub.linked_toolkits(toolset))
+        if not linked or self._serving is None:
+            return
+        hub, agent = self._hub, self._record.addr.id
+        for tool in self._serving.tools:
+            kit = tool.get_name().partition("__")[0]
+            if kit not in linked:
+                continue
+            object.__setattr__(tool, "execute", _refuse_while_stale(tool.execute, hub, agent, served_at, kit))
 
     def prestart(self) -> threading.Thread | None:
         """Start this agent's toolkit servers now, on a background

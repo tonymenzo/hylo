@@ -199,6 +199,11 @@ class Driver:
                 pulled.difference_update([s for s in list(pulled) if s <= self._cursor])
                 if not envelopes:
                     continue
+            # Several reloads asked for during one turn are one restart:
+            # the turn they start is told once, by the last notice.
+            reloads = [e for e in envelopes if (e.headers or {}).get("kind") == "toolkit_reload"]
+            if len(reloads) > 1:
+                envelopes = [e for e in envelopes if e not in reloads[:-1]]
             # Budget gate: when a ceiling anywhere on this agent's
             # ancestor chain is spent, skip the step (the messages are
             # consumed but never reach the engine — no further tokens

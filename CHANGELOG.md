@@ -8,6 +8,17 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Fixed
+- A call made after `ReloadToolkits`, in the turn that asked for it, no longer runs the code from
+  before the edit. The servers restart only when the next turn starts, and until then a call
+  reached the old ones with nothing in its reply to show it. Such a call to a tool of a linked
+  checkout is now refused with `reload_pending` and runs nothing; tools of an installed release
+  are unaffected. The tool's reply and description say so.
+- Several reloads asked for during one turn start the next turn with one reload notice, the last,
+  where each one was pushed, an already read one included.
+- `GrantToolkits` to an agent that is mid-turn tells the granter to grant before sending the work
+  next time, since a message starts a turn with the tools held when it arrives.
+
 ## [0.4.17] — 2026-12-23
 
 ### Added
