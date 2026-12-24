@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.18] — 2026-12-24
+
 ### Fixed
 - A call made after `ReloadToolkits`, in the turn that asked for it, no longer runs the code from
   before the edit. The servers restart only when the next turn starts, and until then a call
