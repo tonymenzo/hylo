@@ -8,6 +8,7 @@ toolbase install, no subprocesses, no LLM calls.
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -1048,4 +1049,38 @@ def test_reload_without_toolbase():
     rt = Runtime()
     root = rt.root(AgentSpec(role_prompt="r"))
     assert reload_toolkits_impl(token=rt.record_for(root).token)["code"] == "toolbase_unavailable"
+    rt.shutdown()
+
+
+def test_a_call_between_the_reload_and_the_next_turn_is_refused():
+    from hylo.tools.toolkits import reload_toolkits_impl
+
+    servers = FakeServers()
+    rt = _linked_rt(servers)
+    _root, rec = _record(rt, ["calc__add", "hep__Units"])
+    mount = ToolbaseMount(rt.toolbase, rec, sandbox=None)
+    add, units = sorted(mount.sync(), key=lambda t: t.get_name())
+    assert add.execute() == "ran calc__add"
+
+    out = reload_toolkits_impl(token=rec.token)
+    assert "reload_pending" in out["note"]
+    refused = json.loads(add.execute())  # same turn: the old servers
+    assert refused["ok"] is False and refused["code"] == "reload_pending"
+    assert "End this turn" in refused["error"] and "calc" in refused["error"]
+    assert units.execute() == "ran hep__Units"  # a released install did not change
+
+    again = {t.get_name(): t for t in mount.sync()}  # the next turn
+    assert again["calc__add"].execute() == "ran calc__add"
+    assert json.loads(add.execute())["code"] == "reload_pending"  # a handle kept from before stays refused
+    mount.close()
+    rt.shutdown()
+
+
+def test_a_session_of_released_installs_has_no_guard():
+    rt = Runtime(toolbase=_hub(FakeServers()))
+    _root, rec = _record(rt, ["calc__add"])
+    mount = ToolbaseMount(rt.toolbase, rec, sandbox=None)
+    [add] = mount.sync()
+    assert "execute" not in vars(add)
+    mount.close()
     rt.shutdown()

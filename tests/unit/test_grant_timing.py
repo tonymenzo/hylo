@@ -251,3 +251,49 @@ def test_codex_grantee_calls_granted_tools_from_its_next_turn(tmp_path):
     assert turn2["resume"] and "calc__mul" in turn2["start"]
     assert turn2["mul"] == {"error": False, "text": "ran calc__mul"}
     assert "mcp__hylo__calc__mul" in turn2["prompt"].split("\n\n")[0]
+
+
+class _ReloadsTwiceMidTurn:
+    """Asks for a reload, reads the notice, asks again, ends the turn."""
+
+    def __init__(self, record, runtime) -> None:
+        self.record, self.runtime = record, runtime
+        self.prompts: list[str] = []
+        self.second = threading.Event()
+
+    def step(self, prompt: str) -> str:
+        from hylo.tools.toolkits import reload_toolkits_impl
+
+        self.prompts.append(prompt)
+        if len(self.prompts) == 1:
+            assert reload_toolkits_impl(token=self.record.token)["ok"]
+            recv_impl(token=self.record.token)
+            assert reload_toolkits_impl(token=self.record.token)["ok"]
+        else:
+            self.second.set()
+        return "ok"
+
+
+def test_two_reloads_in_one_turn_start_the_next_with_one_notice():
+    from tests.unit.test_toolbase import _linked_rt
+
+    engines: list[_ReloadsTwiceMidTurn] = []
+
+    def factory(record, runtime):
+        if record.parent is None:
+            from tests.unit.test_driver import MockEngine
+
+            return MockEngine()
+        engines.append(_ReloadsTwiceMidTurn(record, runtime))
+        return engines[-1]
+
+    rt = _linked_rt(FakeServers())
+    rt._engine_factory = factory
+    root = rt.root(AgentSpec(role_prompt="r", label="root"))
+    kid = rt._spawn(parent=root, spec=AgentSpec(role_prompt="c", label="b", toolkits=parse_toolkits(["calc__add"])))
+    rt.send_external(kid, "edit and reload")
+    assert engines and engines[0].second.wait(5), "the reload did not start a next turn"
+    assert "1 new message" in engines[0].prompts[1]
+    assert engines[0].prompts[1].count("toolkit_reload") == 1
+    assert "'reload': 2" in engines[0].prompts[1]
+    rt.shutdown()
