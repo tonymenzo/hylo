@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.19] — 2026-12-28
+
 ### Fixed
 - Claude Code engine: an agent spawned with a `sandbox_dir` of its own, below the root's, ran
   without the session's `.claude/settings.json` (Claude Code reads project settings from the
