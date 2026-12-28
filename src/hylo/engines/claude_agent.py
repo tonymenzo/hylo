@@ -169,6 +169,38 @@ async def _probe_models(env: dict[str, str]) -> None:
             pass
 
 
+def _settings_above(sandbox_dir: Path | None, runtime: Any) -> str | None:
+    """The project settings an agent working below the session's directory
+    would otherwise run without.
+
+    Claude Code reads ``.claude/settings.json`` from the directory a session
+    starts in and from no directory above it. Whoever starts a hylo session
+    puts the session's rules there, in the root's sandbox: what its shell may
+    read and reach. An agent spawned with a ``sandbox_dir`` of its own, a
+    subdirectory of that one, would start where there is no such file and
+    run with none of those rules. So the settings file of the root's sandbox
+    is handed to its session directly, where it applies whatever the
+    directory.
+
+    ``None`` for an agent in the root's own sandbox (the CLI reads the file
+    itself), for one outside it, and where there is no such file.
+    """
+    if sandbox_dir is None:
+        return None
+    try:
+        root_addr = runtime.root_addr
+        top = runtime.sandbox_of(root_addr) if root_addr is not None else None
+        here = Path(sandbox_dir).expanduser().resolve()
+    except Exception:  # noqa: BLE001 - a runtime stand-in without these; nothing to inherit
+        return None
+    if top is None or here == top or top not in here.parents:
+        return None
+    # The root's file and no nearer one: a directory in between is one an
+    # agent can write, and its file must not stand in for the session's.
+    candidate = top / ".claude" / "settings.json"
+    return str(candidate) if candidate.is_file() else None
+
+
 class ClaudeAgentEngine:
     """Engine that runs each agent as a ``ClaudeSDKClient`` session."""
 
@@ -426,6 +458,11 @@ class ClaudeAgentEngine:
         opts = ClaudeAgentOptions(
             system_prompt=system_prompt or self._build_system_prompt(record, runtime),
             cwd=str(sandbox_dir) if sandbox_dir is not None else None,
+            settings=_settings_above(sandbox_dir, runtime),
+            # The session's own directory only. Left unset, the CLI also loads
+            # ``user``: the human's ~/.claude settings, memory and skills, which
+            # are no part of the session and differ from one machine to the next.
+            setting_sources=["project"],
             allowed_tools=preapproved + bridged_tools,
             # Claude Code's own subagents would run out of hylo's sight
             # (no grants, no models.allow, no run record); an agent
@@ -444,7 +481,6 @@ class ClaudeAgentEngine:
         )
         self._options = opts
         self.system_prompt_text = opts.system_prompt  # provenance
-        self._base_setting_sources = opts.setting_sources
         self._client = ClaudeSDKClient(opts)
         self._last_context: tuple[int, int] | None = None
         self._context_fetch_in_flight: bool = False
@@ -790,9 +826,8 @@ class ClaudeAgentEngine:
                 if explicit.get(name, "allow") == "allow":
                     allowed.append(name)
         # Granted skills were surfaced into ``<sandbox>/.claude/skills``.
-        # Name them so the CLI allows exactly those, and load settings
-        # from the sandbox project only: ``user`` would pull in the
-        # human's own ~/.claude skills, settings and memory.
+        # Name them so the CLI allows exactly those. Settings still come
+        # from the sandbox project only, as for every agent.
         skills = self._toolbase.skill_names()
         if self._connected:
             await self._client.disconnect()
@@ -803,7 +838,7 @@ class ClaudeAgentEngine:
             allowed_tools=allowed,
             resume=self._session_id,
             skills=skills or None,
-            setting_sources=["project"] if skills else self._base_setting_sources,
+            setting_sources=["project"],
         )
         self._client = ClaudeSDKClient(self._options)
         # The mount announces the change in the agent's log.

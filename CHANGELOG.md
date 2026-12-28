@@ -8,6 +8,16 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Fixed
+- Claude Code engine: an agent spawned with a `sandbox_dir` of its own, below the root's, ran
+  without the session's `.claude/settings.json` (Claude Code reads project settings from the
+  directory a session starts in and none above), so the rules its operator set there, such as
+  what its shell may read, did not apply to it. The root sandbox's settings file is now handed
+  to such an agent's session directly.
+- Claude Code engine: an agent granted no skills loaded the user's own `~/.claude` settings and
+  memory. Every agent now loads the session's project settings only, as agents with skills
+  already did.
+
 ## [0.4.18] — 2026-12-24
 
 ### Fixed
