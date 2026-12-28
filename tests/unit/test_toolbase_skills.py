@@ -189,7 +189,7 @@ def test_claude_engine_names_granted_skills_and_loads_only_the_sandbox_project(t
                 rt.toolbase, rec, sandbox, skills_dir=sandbox / ".claude" / "skills"
             ),
         )
-        assert engine._options.setting_sources is None
+        assert engine._options.setting_sources == ["project"]      # before any skill, as after
         asyncio.run(engine._sync_toolkits())
     opts = engine._options
     assert sorted(opts.skills) == ["hep__mg5", "hep__start"]

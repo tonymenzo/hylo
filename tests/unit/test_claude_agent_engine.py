@@ -1013,3 +1013,40 @@ def test_the_account_is_asked_of_the_cli_without_the_key(monkeypatch):
     finally:
         ca._detect_subscription.cache_clear()
         ca._detect_account.cache_clear()
+
+
+def test_an_agent_below_the_session_directory_keeps_the_sessions_settings(tmp_path):
+    """Claude Code reads project settings from the directory it starts in
+    and none above; an agent spawned in a subdirectory of the root's sandbox
+    is handed the settings file it would otherwise run without."""
+    pytest.importorskip("claude_agent_sdk")
+    from unittest.mock import patch
+
+    from hylo.engines.claude_agent import ClaudeAgentEngine
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+
+    top = tmp_path / "session"
+    (top / ".claude").mkdir(parents=True)
+    rules = top / ".claude" / "settings.json"
+    rules.write_text('{"sandbox": {"enabled": true}}')
+    (top / "work" / "deep").mkdir(parents=True)
+    rt = Runtime(store_dir=tmp_path / "store")
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent", sandbox_dir=str(top)))
+
+    def options(directory):
+        with patch("claude_agent_sdk.ClaudeSDKClient"):
+            return ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=directory)._options
+
+    assert options(top).settings is None                         # the CLI reads it itself
+    assert options(top / "work").settings == str(rules.resolve())
+    assert options(top / "work" / "deep").settings == str(rules.resolve())
+    # A file an agent wrote on the way down does not stand in for the session's.
+    (top / "work" / ".claude").mkdir()
+    (top / "work" / ".claude" / "settings.json").write_text("{}")
+    assert options(top / "work").settings == str(rules.resolve())
+    assert options(top / "work" / "deep").settings == str(rules.resolve())
+    # Outside the session's directory there is nothing to inherit.
+    assert options(tmp_path / "elsewhere").settings is None
+    # Every agent loads the session's settings only, never the human's own.
+    assert options(top).setting_sources == ["project"] and options(top / "work").setting_sources == ["project"]
