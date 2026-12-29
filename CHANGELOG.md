@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.23] — 2026-12-29
+
 ### Added
 
 - Sessions an agent started are in the tree of the session it belongs to. An extension names
