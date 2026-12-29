@@ -121,6 +121,7 @@ class McpHttpServer:
             _MODEL_TARGETS,
             _TOOLKIT_TARGETS,
             _build_input_schema,
+            tool_failed,
         )
 
         hylo_tools: dict[str, type] = {}
@@ -222,7 +223,7 @@ class McpHttpServer:
         def text_result(payload: Any, *, is_error: bool) -> Any:
             text = payload if isinstance(payload, str) else json.dumps(payload, default=str)
             return types.CallToolResult(
-                content=[types.TextContent(type="text", text=text)], is_error=is_error
+                content=[types.TextContent(type="text", text=str(text))], is_error=is_error
             )
 
         async def list_tools(ctx: Any, params: Any) -> Any:
@@ -292,7 +293,7 @@ class McpHttpServer:
                         result = await asyncio.to_thread(tool.execute, **args)
                     except Exception as exc:
                         return text_result(f"{type(exc).__name__}: {exc}", is_error=True)
-                    return text_result(result, is_error=False)
+                    return text_result(result, is_error=tool_failed(result))
             return text_result(
                 {"ok": False, "code": "unknown_tool", "error": f"no tool {name!r} for this agent"},
                 is_error=True,

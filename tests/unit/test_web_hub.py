@@ -1645,6 +1645,87 @@ def test_a_select_field_may_label_its_options(tmp_path):
             {"name": "note", "type": "text", "option_labels": {"x": "X"}}]}))
 
 
+def test_a_field_may_sit_under_advanced_and_follow_the_axes(tmp_path):
+    """A field names its place (the form, or Advanced under a heading) and
+    the axis choices it is offered for; one not offered takes its default."""
+    axes = {"axes": [{"id": "pace", "options": [{"id": "steady"}, {"id": "quick"}]}],
+            "presets": [{"when": {"pace": "steady"}, "unavailable": "no"}, {"when": {"pace": "quick"}, "unavailable": "no"}]}
+    field = {"name": "passes", "type": "number", "default": 2}
+    ok = load_extension(_make_ext(tmp_path / "a", {"id": "a", "name": "Lab", "preset_axes": axes, "fields": [
+        {**field, "where": "advanced", "heading": "Review", "when": {"pace": "steady"}},
+        {"name": "depth", "type": "number", "where": "advanced", "when": {"pace": ["steady", "quick"]}},
+        {"name": "note", "type": "text"}]}))
+    first, second, third = ok.public()["fields"]
+    assert (first["where"], first["heading"], first["when"]) == ("advanced", "Review", {"pace": ["steady"]})
+    assert (second["heading"], second["when"]) == ("Lab", {"pace": ["steady", "quick"]})
+    assert "where" not in third and "when" not in third
+    assert ok.clean_fields({"note": "x"})["passes"] == 2
+    bad = [
+        {**field, "where": "sidebar"},
+        {**field, "heading": "Review"},                                # a heading only under Advanced
+        {"name": "long", "type": "textarea", "where": "advanced"},
+        {**field, "when": {"speed": "steady"}},                        # not an axis
+        {**field, "when": {"pace": "slow"}},                           # not an option
+        {**field, "when": {"pace": []}},
+        {**field, "when": {}},
+    ]
+    for i, spec in enumerate(bad):
+        with pytest.raises(ExtensionError):
+            load_extension(_make_ext(tmp_path / f"b{i}", {"id": "b", "preset_axes": axes, "fields": [spec]}))
+    with pytest.raises(ExtensionError):                                # no axes to follow
+        load_extension(_make_ext(tmp_path / "c", {"id": "c", "fields": [{**field, "when": {"pace": "steady"}}]}))
+
+
+def test_an_axis_may_be_a_row_only_under_earlier_choices_or_state_a_value(tmp_path):
+    """An axis with ``when`` is part of a combination only under the
+    choices it names, and one with a ``value`` is a row with no choice."""
+    opts = lambda *ids: [{"id": i} for i in ids]  # noqa: E731
+    axes = [{"id": "mode", "options": opts("ask", "build")},
+            {"id": "size", "when": {"mode": "ask"}, "options": opts("one", "many")},
+            {"id": "target", "label": "Target", "when": {"mode": "build"}, "value": "lab", "description": "The lab's own."}]
+    presets = [{"when": {"mode": "ask", "size": "one"}, "unavailable": "no"},
+               {"when": {"mode": "ask", "size": "many"}, "unavailable": "no"},
+               {"when": {"mode": "build"}, "unavailable": "no"}]
+    make = lambda name, a, p, **more: load_extension(_make_ext(tmp_path / name, {"id": "a", "preset_axes": {"axes": a, "presets": p}, **more}))  # noqa: E731
+    ok = make("ok", axes, presets, fields=[{"name": "n", "type": "number", "when": {"mode": "build"}}])
+    rows = ok.public()["preset_axes"]["axes"]
+    assert rows[1]["when"] == {"mode": ["ask"]} and rows[2] == {
+        "id": "target", "label": "Target", "when": {"mode": ["build"]}, "value": "lab", "description": "The lab's own."}
+    assert [e["when"] for e in ok.public()["preset_axes"]["presets"]] == [p["when"] for p in presets]
+    bad = [
+        (axes, presets[:2]),                                                         # build has no entry
+        (axes, presets + [{"when": {"mode": "build", "size": "one"}, "unavailable": "no"}]),   # size does not apply
+        ([axes[0], {**axes[1], "when": {"size": "one"}}], presets),                 # when names no earlier axis
+        ([axes[0], {**axes[2], "options": opts("x", "y")}], presets),               # options and a value
+        ([axes[0], {**axes[1], "description": "words"}], presets),                  # a description without a value
+        ([axes[2]], presets[2:]),                                                    # nothing to choose
+    ]
+    for i, (a, p) in enumerate(bad):
+        with pytest.raises(ExtensionError):
+            make(f"bad{i}", a, p)
+    with pytest.raises(ExtensionError):                                              # a field cannot follow a row with no choice
+        make("field", axes, presets, fields=[{"name": "n", "type": "number", "when": {"target": "lab"}}])
+
+
+def test_an_axis_option_may_show_a_text_field_in_its_row(tmp_path):
+    opts = [{"id": "known"}, {"id": "other", "field": "name"}]
+    presets = [{"when": {"what": "known"}, "unavailable": "no"}, {"when": {"what": "other"}, "unavailable": "no"}]
+    make = lambda d, o, fields: load_extension(_make_ext(tmp_path / d, {  # noqa: E731
+        "id": "a", "fields": fields, "preset_axes": {"axes": [{"id": "what", "options": o}], "presets": presets}}))
+    ok = make("ok", opts, [{"name": "name", "type": "text"}])
+    assert ok.public()["fields"][0]["hosted"] is True
+    assert ok.public()["preset_axes"]["axes"][0]["options"][1]["field"] == "name"
+    for i, fields in enumerate([
+        [],                                                                  # no such field
+        [{"name": "name", "type": "number"}],                                # not a line of text
+        [{"name": "name", "type": "text", "where": "advanced"}],             # it has a place already
+    ]):
+        with pytest.raises(ExtensionError):
+            make(f"bad{i}", opts, fields)
+    with pytest.raises(ExtensionError):                                      # one field, one option
+        make("twice", [{"id": "known", "field": "name"}, {"id": "other", "field": "name"}], [{"name": "name", "type": "text"}])
+
+
 # ---------- fonts for a skin ----------
 
 

@@ -102,6 +102,8 @@ class Method:
     link: bool = True
     # The CLI prints a code to type on the provider's page.
     user_code: re.Pattern[str] | None = None
+    # The CLI prints that code before the link, not after it.
+    code_first: bool = False
     # The CLI waits for something on stdin, and what the page calls it.
     needs_code: bool = False
     code_label: str = "Code"
@@ -136,6 +138,9 @@ class Adapter:
     key_env: str = ""
     key_envs: tuple[str, ...] = ()
     failures: tuple[Failure, ...] = ()
+    # ``engine``: an agent engine. ``hosting``: an account where code is kept,
+    # which no session runs on; it is listed apart and is never an engine's choice.
+    kind: str = "engine"
 
     def explain(self, output: str) -> tuple[str, str] | None:
         """``(sentence, next step)`` for a failed sign-in whose output
@@ -179,6 +184,40 @@ class _Codex(Adapter):
             return False, ""
         # A ChatGPT account is Codex's subscription sign-in; the word matches the other engine's.
         return True, "subscription" if "chatgpt" in text else KEY if "api key" in text else ""
+
+
+class _ExitCode(Adapter):
+    """A CLI whose status command exits with 0 when signed in."""
+
+    def signed_in(self, code: int, stdout: str, stderr: str) -> tuple[bool, str]:
+        return code == 0, ""
+
+
+# Accounts where code is kept, signed in to with the host's own CLI. No
+# session runs on one; what is signed in is whatever on this machine uses
+# that CLI's login (a push the user asks for, an extension's own command).
+# Each is tied to one host: the hostname is part of the fixed command line.
+HOSTING: dict[str, Adapter] = {
+    "github": _ExitCode(
+        engine="github",
+        label="GitHub",
+        program="gh",
+        status_args=("auth", "status", "--hostname", "github.com"),
+        logout_args=("auth", "logout", "--hostname", "github.com"),
+        hosts=frozenset({"github.com"}),
+        methods=(
+            Method(
+                "device", "GitHub account",
+                ("auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"),
+                user_code=re.compile(r"(?<![A-Za-z0-9-])([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Za-z0-9-])"),
+                code_first=True,
+            ),
+        ),
+        # A token in the environment answers for the account in the status.
+        key_envs=("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"),
+        kind="hosting",
+    ),
+}
 
 
 # Keyed by hylo's engine names (``root.engine`` in a config). The
@@ -309,7 +348,8 @@ class EngineLogins:
         start_timeout_s: float = START_TIMEOUT_S,
         hints: dict[str, list[str]] | None = None,
     ) -> None:
-        self._adapters = dict(ADAPTERS if adapters is None else adapters)
+        # Engines, and the code-hosting accounts beside them (``Adapter.kind``).
+        self._adapters = {**ADAPTERS, **HOSTING} if adapters is None else dict(adapters)
         # By engine: lines an extension adds under a failed sign-in.
         self.hints: dict[str, list[str]] = {k: list(v) for k, v in (hints or {}).items()}
         self._path = path
@@ -414,6 +454,7 @@ class EngineLogins:
         row: dict[str, Any] = {
             "id": adapter.engine,
             "label": adapter.label,
+            "kind": adapter.kind,
             "installed": program is not None,
             # What the program says its version is, once it has been asked.
             "version": None,
@@ -447,7 +488,12 @@ class EngineLogins:
     def listing(self, *, wait: bool = False) -> dict[str, Any]:
         """Every engine's row, at once: what is known now."""
         rows = [self.engine(name, wait=wait) for name in self._adapters]
-        return {"ok": True, "engines": rows, "any_installed": any(r["installed"] for r in rows)}
+        return {
+            "ok": True,
+            "engines": [r for r in rows if r["kind"] == "engine"],
+            "hosting": [r for r in rows if r["kind"] == "hosting"],
+            "any_installed": any(r["installed"] for r in rows),
+        }
 
     # ----- an attempt -----
 
@@ -532,9 +578,9 @@ class EngineLogins:
             return
         user_code = None
         if method.user_code is not None:
-            match = method.user_code.search(text[found.end():])
+            match = method.user_code.search(text[:found.start()] if method.code_first else text[found.end():])
             if match is None:
-                return      # the code comes after the link
+                return      # the code comes after the link (or, for some, before it)
             user_code = match.group(1)
         with attempt.lock:
             if attempt.state != "starting":

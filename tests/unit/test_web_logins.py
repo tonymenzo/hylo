@@ -130,6 +130,34 @@ sys.exit(64)
 '''.replace("CODEX_URL", CODEX_URL).replace("NOISE", NOISE)
 
 
+# As the real `gh` without a terminal: the code and the link on stderr, then it waits to be approved.
+FAKE_GH = r'''
+import json, os, sys, time
+from pathlib import Path
+D = Path(__file__).resolve().parent.parent / "state"
+args = sys.argv[1:]
+with (D / "argv.log").open("a") as fh:
+    fh.write(json.dumps(["gh", *args]) + "\n")
+if args == ["auth", "status", "--hostname", "github.com"]:
+    if os.environ.get("GH_TOKEN"):               # a token in the environment answers for the account
+        print("github.com\n  Logged in to github.com account token-holder (GH_TOKEN)"); sys.exit(0)
+    on = (D / "gh.in").exists()
+    print("github.com\n  Logged in to github.com account someone (keyring)" if on else "You are not logged into any GitHub hosts.", file=sys.stderr)
+    sys.exit(0 if on else 1)
+if args == ["auth", "logout", "--hostname", "github.com"]:
+    (D / "gh.in").unlink(missing_ok=True); sys.exit(0)
+if args == ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"]:
+    print("\n! First copy your one-time code: AB12-CD34\nNOISE\nOpen this URL to continue in your web browser: https://github.com/login/device", file=sys.stderr, flush=True)
+    for _ in range(600):
+        if (D / "approve").exists():
+            (D / "gh.in").write_text("in"); print("Logged in as someone", file=sys.stderr); sys.exit(0)
+        time.sleep(0.05)
+    sys.exit(1)
+sys.exit(64)
+'''.replace("NOISE", NOISE)
+FAKES = {"gh": FAKE_GH}
+
+
 def _install(bin_dir: Path, name: str, source: str) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     path = bin_dir / name
@@ -143,7 +171,7 @@ class Env:
         self.state.mkdir()
         (tmp / "bin").mkdir()
         for name in engines:
-            _install(tmp / "bin", name, FAKE_CLAUDE if name == "claude" else FAKE_CODEX)
+            _install(tmp / "bin", name, FAKES.get(name) or (FAKE_CLAUDE if name == "claude" else FAKE_CODEX))
         self.logins = EngineLogins(path=str(tmp / "bin"), **timeouts)
         self.hub = Hub(store_dir=tmp / "store", sessions=FakeSessions(), work_dir=tmp / "work", logins=self.logins)
         self.web = HubServer(self.hub, port=0).start()
@@ -163,13 +191,17 @@ class Env:
         route itself never waits)."""
         for _ in range(400):
             out = self.req("GET", "/hub/api/engines")[1]
-            if not any(r["checking"] for r in out["engines"]):
+            if not any(r["checking"] for r in out["engines"] + out["hosting"]):
                 return out
             time.sleep(0.02)
         raise AssertionError("an engine's state never arrived")
 
     def engine(self, name):
         return next(r for r in self.engines()["engines"] if r["id"] == name)
+
+    def engine_row(self, name):
+        out = self.engines()
+        return next(r for r in out["engines"] + out["hosting"] if r["id"] == name)
 
     def mode(self, mode):
         (self.state / "mode").write_text(mode)
@@ -246,7 +278,7 @@ def test_engines_are_listed_with_their_state(env):
     assert out["any_installed"] is True
     claude, codex = out["engines"]
     assert claude == {
-        "id": "claude_agent", "label": "Claude Code", "installed": True, "version": None, "signed_in": False, "how": "", "checking": False,
+        "id": "claude_agent", "label": "Claude Code", "kind": "engine", "installed": True, "version": None, "signed_in": False, "how": "", "checking": False,
         "methods": [{"id": "subscription", "label": "Claude subscription"}, {"id": "console", "label": "Anthropic Console account"}],
         "attempt": None,
     }
@@ -263,6 +295,39 @@ def test_engines_come_from_hylos_engine_names():
         assert adapter.engine == name and adapter.hosts and adapter.methods
         for method in adapter.methods:
             assert all(isinstance(a, str) for a in method.args)
+
+
+# ---------- an account where code is kept ----------
+
+
+def test_a_hosting_account_is_listed_apart_and_is_no_engine(tmp_path, monkeypatch):
+    from hylo.web.logins import HOSTING
+
+    assert set(HOSTING) == {"github"} and not set(HOSTING) & set(ADAPTERS)
+    for name, adapter in HOSTING.items():
+        assert adapter.engine == name and adapter.kind == "hosting" and adapter.hosts
+        # One host, named in every command line: a request cannot choose another.
+        for line in (adapter.status_args, adapter.logout_args, *(m.args for m in adapter.methods)):
+            assert line[line.index("--hostname") + 1] in adapter.hosts
+    monkeypatch.setenv("GH_TOKEN", "ghp_notTheAccount0123456789")       # must not be taken for the account
+    env = Env(tmp_path, engines=("claude", "gh"))
+    try:
+        out = env.engines()
+        assert [r["id"] for r in out["engines"]] == ["claude_agent", "codex"]
+        (github,) = out["hosting"]
+        assert github["kind"] == "hosting" and github["installed"] and not github["signed_in"]
+        assert github["methods"] == [{"id": "device", "label": "GitHub account"}]
+
+        status, row = env.post("login", engine="github")
+        assert status == 200 and row["attempt"]["state"] == "waiting"
+        assert row["attempt"]["url"] == "https://github.com/login/device" and row["attempt"]["user_code"] == "AB12-CD34"
+        (env.state / "approve").write_text("")
+        assert _wait(lambda: env.engine_row("github")["signed_in"])
+        status, row = env.post("logout", engine="github")
+        assert status == 200 and not row["signed_in"]
+        assert NOISE not in "".join(env.bodies) and "someone" not in "".join(env.bodies)
+    finally:
+        env.close()
 
 
 # ---------- signing in with a pasted code ----------

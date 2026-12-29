@@ -8,6 +8,37 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.20] — 2026-12-28
+
+### Added
+
+- **Signing in to GitHub from the setup page.** Under the engines, the sign-in pane lists code-hosting accounts: GitHub, through the `gh` program's own device sign-in where `gh` is installed. The page shows the one-time code and the link, as for an engine. No session runs on such an account and the hub neither reads nor stores its token: `gh` keeps it, and what on the machine uses `gh`'s login (a push the user asks for, an extension's command) is signed by it. A token in the environment (`GH_TOKEN`, `GITHUB_TOKEN`) is not taken for the account.
+- Web hub extensions: a form field may name its place and the axis choices it is offered for.
+  `"where": "advanced"` puts it in the Advanced section under its `heading`, and `"when"` (axis
+  id to an option id or a list of them) offers it only for those choices. A field not offered
+  is not sent and takes its default.
+
+- Web hub extensions: an axis of `preset_axes` may carry `when` (earlier axis id to option ids),
+  which makes it a row of the form, and part of a combination, only under those choices; and an
+  axis may give a `value` in place of `options`, a row that states something and offers no
+  choice. `presets` then names every combination of the options that apply. Up to six axes.
+- Web hub extensions: an axis option may name a text `field` of the extension, whose input is
+  shown in the option's row while it is chosen. The form sends the axis choices with a start
+  (`choices`), checked against the preset they lead to, and a hook reads them as
+  `context["choices"]`.
+
+### Changed
+- Web hub, new-session form: the preset axes are settled in order. Choosing an option moves a
+  later axis off a combination that has no preset, and an option the earlier choices rule out
+  is shown disabled with the reason as its title, so the form no longer inserts a line to say
+  a combination cannot be had. That line remains only where no option of an axis can be had.
+- Web hub, new-session form: an extension's text, number and long select fields are rows of the
+  same grid as the model, with the help beside them, in place of inputs across the whole form.
+
+### Fixed
+
+- **A tool's reported failure is an error in the reply.** A toolbase tool served to a Claude Code or Codex agent returned its failure (Orchestral's `ToolError`) as an ordinary result: the engine saw a successful call whose text read like an error. The in-process server and the HTTP server now mark that reply as an error.
+
 ## [0.4.19] — 2026-12-28
 
 ### Fixed

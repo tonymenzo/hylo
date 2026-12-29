@@ -23,13 +23,20 @@ An extension is a directory holding ``manifest.json``:
       ],
       "fields": [
         {"name": "effort", "label": "Effort", "type": "select",
-         "options": ["low", "high"], "default": "low"}
+         "options": ["low", "high"], "default": "low"},
+        {"name": "passes", "label": "Passes", "type": "number", "default": 2,
+         "where": "advanced", "heading": "Review",   under Advanced, below this heading
+         "when": {"pace": "steady"}}      offered only for these axis choices
       ],
       "preset_axes": {                    choose a preset by axes
         "axes": [
           {"id": "pace", "label": "Pace", "options": [
             {"id": "steady", "label": "Steady", "description": "..."},
-            {"id": "quick", "label": "Quick", "description": "..."}]}
+            {"id": "quick", "label": "Quick", "description": "..."}]},
+          {"id": "checks", "label": "Checks", "when": {"pace": "steady"},
+           "options": [...]},             a row only under these earlier choices
+          {"id": "target", "label": "Target", "value": "lab",
+           "description": "..."}          a row that states something, no choice
         ],
         "presets": [
           {"when": {"pace": "steady"}, "preset": "steady.yaml"},
@@ -63,11 +70,27 @@ An extension is a directory holding ``manifest.json``:
     }
 
 With ``preset_axes`` the new-session form shows one control per axis
-in place of the preset list. ``presets`` must name every combination of
-options exactly once, each with the preset it starts (a path inside the
+in place of the preset list. An axis with ``when`` (earlier axis id to
+an option id or a list of them) is a row only under those choices, and
+is part of a combination only then. An axis with a ``value`` in place of
+``options`` is a row that states something and takes no part in the
+combinations. ``presets`` must name every combination of the options
+that apply exactly once. An option may name a text ``field``
+of the extension: the field's input is then shown in the option's row
+while it is chosen, in place of the description, and nowhere else. The
+choices are given to the hook as ``context["choices"]``. ``presets`` then
+names each such combination once, each with the preset it starts (a path inside the
 hub's presets directory, checked when the hub starts) or the reason it
 is ``unavailable``. ``bundle_groups`` names, per toolkit, groups of its
 bundles; bundles in no group are listed under "Other".
+
+A field is a row of the form, after the harness. With ``"where":
+"advanced"`` it is a row of the Advanced section instead, under its
+``heading`` (the extension's name when none is given); a textarea has
+no place there. With ``when``, an object of axis id to an option id or
+a list of them, the field is offered only while every named axis is on
+one of those options; a field not offered is not sent, and takes its
+default.
 
 Every key but ``id`` is optional; an unknown key is an error. Files
 under ``<dir>/static/`` are served, without a token (as the page's own
@@ -80,7 +103,8 @@ imported once, when the hub starts, and must define
     build_config(config: dict, fields: dict, context: dict) -> dict
 
 which gets the preset's parsed config, this extension's validated
-field values, and ``{"preset", "task", "session", "store_dir"}``, and
+field values, and ``{"preset", "task", "session", "store_dir",
+"engine", "choices"}`` (``choices``: axis id to the option chosen), and
 returns the config to run. It runs with the hub's privileges, which is
 why an extension only ever comes from the command line: nothing the
 browser sends, and nothing in a replayed record, names code to load.
@@ -120,13 +144,14 @@ STATIC_TYPES = {
 }
 
 FIELD_TYPES = ("text", "textarea", "number", "checkbox", "select")
+FIELD_PLACES = ("form", "advanced")
 PANEL_PLACES = ("home", "session")
 
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 _ENGINE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")   # toolkit or bundle
-MAX_AXES = 4
+MAX_AXES = 6
 MAX_OPTIONS = 8
 _CSS_VAR = re.compile(r"^--[A-Za-z0-9_-]{1,64}\Z")
 # A CSS value with nothing that could end the declaration or load a
@@ -381,7 +406,7 @@ def load_extension(directory: Path | str) -> Extension:
     names: set[str] = set()
     for i, raw_field in enumerate(fields):
         at = f"{where}: fields[{i}]"
-        spec = _keys(raw_field, {"name", "label", "type", "options", "option_labels", "default", "required", "help"}, at)
+        spec = _keys(raw_field, {"name", "label", "type", "options", "option_labels", "default", "required", "help", "where", "heading", "when"}, at)
         name = spec.get("name")
         if not isinstance(name, str) or not _FIELD_NAME.match(name) or name in names:
             raise ExtensionError(f"{at}: name must be a unique identifier")
@@ -397,6 +422,18 @@ def load_extension(directory: Path | str) -> Extension:
         }
         if spec.get("help") is not None:
             out["help"] = _text(spec["help"], f"{at}: help", limit=500)
+        place = spec.get("where", "form")
+        if place not in FIELD_PLACES:
+            raise ExtensionError(f"{at}: where must be one of {', '.join(FIELD_PLACES)}")
+        if place == "advanced":
+            if kind == "textarea":
+                raise ExtensionError(f"{at}: a textarea has no place under Advanced")
+            out["where"] = place
+            out["heading"] = _text(spec.get("heading") or ext.name or ext.id, f"{at}: heading", limit=40)
+        elif spec.get("heading") is not None:
+            raise ExtensionError(f"{at}: only a field under Advanced has a heading")
+        if spec.get("when") is not None:
+            out["when"] = spec["when"]          # checked against the axes below
         if kind == "select":
             options = spec.get("options")
             if (
@@ -424,7 +461,10 @@ def load_extension(directory: Path | str) -> Extension:
         ext.fields.append(out)
 
     if data.get("preset_axes") is not None:
-        ext.preset_axes = _preset_axes(data["preset_axes"], f"{where}: preset_axes")
+        ext.preset_axes = _preset_axes(data["preset_axes"], f"{where}: preset_axes", ext.fields)
+    for i, spec in enumerate(ext.fields):
+        if "when" in spec:
+            spec["when"] = _field_when(spec["when"], ext.preset_axes, f"{where}: fields[{i}]: when")
     if data.get("bundle_groups") is not None:
         ext.bundle_groups = _bundle_groups(data["bundle_groups"], f"{where}: bundle_groups")
     if data.get("toolkits") is not None:
@@ -546,7 +586,23 @@ def _harness(raw: Any, where: str) -> dict[str, Any]:
     return {"offer": list(offer) if offer is not None else None, "default": default}
 
 
-def _preset_axes(raw: Any, where: str) -> dict[str, Any]:
+def _field_when(raw: Any, axes: dict[str, Any] | None, where: str) -> dict[str, list[str]]:
+    """The axis choices a field is offered for: axis id to option ids."""
+    options = {a["id"]: {o["id"] for o in a["options"]} for a in (axes or {}).get("axes", []) if "options" in a}
+    if not isinstance(raw, dict) or not raw:
+        raise ExtensionError(f"{where} must be an object of axis id to option id")
+    out: dict[str, list[str]] = {}
+    for axis, wanted in raw.items():
+        if axis not in options:
+            raise ExtensionError(f"{where}: {axis!r} is not an axis of preset_axes")
+        ids = [wanted] if isinstance(wanted, str) else wanted
+        if not isinstance(ids, list) or not ids or not all(isinstance(o, str) and o in options[axis] for o in ids):
+            raise ExtensionError(f"{where}: {axis!r} names an option the axis does not have")
+        out[axis] = list(ids)
+    return out
+
+
+def _preset_axes(raw: Any, where: str, fields: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Axes, and the preset (or the reason there is none) for every
     combination of their options."""
     import itertools
@@ -558,17 +614,31 @@ def _preset_axes(raw: Any, where: str) -> dict[str, Any]:
     axes: list[dict[str, Any]] = []
     for i, raw_axis in enumerate(raw_axes):
         at = f"{where}: axes[{i}]"
-        axis = _keys(raw_axis, {"id", "label", "options"}, at)
+        axis = _keys(raw_axis, {"id", "label", "options", "value", "description", "when"}, at)
         axis_id = axis.get("id")
         if not isinstance(axis_id, str) or not _ID.match(axis_id) or any(a["id"] == axis_id for a in axes):
             raise ExtensionError(f"{at}: id must be unique and match {_ID.pattern}")
+        row: dict[str, Any] = {"id": axis_id, "label": _text(axis.get("label", axis_id), f"{at}: label", limit=60)}
+        if axis.get("when") is not None:
+            row["when"] = _field_when(axis["when"], {"axes": [a for a in axes if "options" in a]}, f"{at}: when")
         raw_options = axis.get("options")
+        if axis.get("value") is not None:
+            # A row that states something and offers no choice.
+            if raw_options is not None:
+                raise ExtensionError(f"{at}: give either options or a value")
+            row["value"] = _text(axis["value"], f"{at}: value", limit=120)
+            row["description"] = (_text(axis["description"], f"{at}: description", limit=300)
+                                  if axis.get("description") is not None else "")
+            axes.append(row)
+            continue
+        if axis.get("description") is not None:
+            raise ExtensionError(f"{at}: only a row with a value has a description of its own")
         if not isinstance(raw_options, list) or not 2 <= len(raw_options) <= MAX_OPTIONS:
             raise ExtensionError(f"{at}: options must be a list of 2 to {MAX_OPTIONS} options")
         options: list[dict[str, str]] = []
         for j, raw_option in enumerate(raw_options):
             ot = f"{at}: options[{j}]"
-            option = _keys(raw_option, {"id", "label", "description"}, ot)
+            option = _keys(raw_option, {"id", "label", "description", "field"}, ot)
             option_id = option.get("id")
             if not isinstance(option_id, str) or not _ID.match(option_id) or any(o["id"] == option_id for o in options):
                 raise ExtensionError(f"{ot}: id must be unique and match {_ID.pattern}")
@@ -578,30 +648,59 @@ def _preset_axes(raw: Any, where: str) -> dict[str, Any]:
                 "description": _text(option["description"], f"{ot}: description", limit=300)
                 if option.get("description") is not None else "",
             })
-        axes.append({"id": axis_id, "label": _text(axis.get("label", axis_id), f"{at}: label", limit=60), "options": options})
+            if option.get("field") is not None:
+                # The option asks for a line of text: its field is shown in the row, where
+                # the description would be, while the option is chosen, and nowhere else.
+                spec = next((f for f in fields or [] if f["name"] == option["field"]), None)
+                if spec is None or spec["type"] != "text" or "where" in spec or "when" in spec or spec.get("hosted"):
+                    raise ExtensionError(f"{ot}: field must name a text field of this extension, with no place or "
+                                         "condition of its own, that no other option shows")
+                spec["hosted"] = True
+                options[-1]["field"] = spec["name"]
+        axes.append({**row, "options": options})
 
     raw_presets = data.get("presets")
     if not isinstance(raw_presets, list):
         raise ExtensionError(f"{where}: presets must be a list")
-    wanted = {combo for combo in itertools.product(*[[o["id"] for o in a["options"]] for a in axes])}
-    seen: set[tuple[str, ...]] = set()
+    choices = [a for a in axes if "options" in a]
+    if not choices:
+        raise ExtensionError(f"{where}: axes must hold at least one axis with options")
+
+    def combos(i: int, chosen: dict[str, str]) -> Any:
+        """Every combination of the axes that apply: an axis with ``when``
+        is part of a combination only under the choices it names."""
+        if i == len(choices):
+            yield tuple(sorted(chosen.items()))
+            return
+        axis = choices[i]
+        if "when" in axis and not all(chosen.get(k) in ids for k, ids in axis["when"].items()):
+            yield from combos(i + 1, chosen)
+            return
+        for option in axis["options"]:
+            yield from combos(i + 1, {**chosen, axis["id"]: option["id"]})
+
+    known = {a["id"]: {o["id"] for o in a["options"]} for a in choices}
+    wanted = set(combos(0, {}))
+    seen: set[tuple[tuple[str, str], ...]] = set()
     presets: list[dict[str, Any]] = []
     for i, raw_entry in enumerate(raw_presets):
         at = f"{where}: presets[{i}]"
         entry = _keys(raw_entry, {"when", "preset", "unavailable"}, at)
         when = entry.get("when")
-        if not isinstance(when, dict) or set(when) != {a["id"] for a in axes}:
+        if not isinstance(when, dict) or set(when) - set(known):
             raise ExtensionError(f"{at}: when must give one option for each axis")
-        combo = tuple(when[a["id"]] for a in axes)
-        if not all(isinstance(c, str) for c in combo) or combo not in wanted:
+        if not all(isinstance(v, str) and v in known[k] for k, v in when.items()):
             raise ExtensionError(f"{at}: when names an option its axis does not have")
+        combo = tuple(sorted(when.items()))
+        if combo not in wanted:
+            raise ExtensionError(f"{at}: when must give one option for each axis that applies")
         if combo in seen:
             raise ExtensionError(f"{at}: this combination is given twice")
         seen.add(combo)
         preset, unavailable = entry.get("preset"), entry.get("unavailable")
         if (preset is None) == (unavailable is None):
             raise ExtensionError(f"{at}: give either preset or unavailable")
-        out: dict[str, Any] = {"when": {a["id"]: when[a["id"]] for a in axes}}
+        out: dict[str, Any] = {"when": {a["id"]: when[a["id"]] for a in choices if a["id"] in when}}
         if preset is not None:
             if (
                 not isinstance(preset, str) or not preset.endswith((".yaml", ".yml")) or "\\" in preset
@@ -615,7 +714,7 @@ def _preset_axes(raw: Any, where: str) -> dict[str, Any]:
         presets.append(out)
     missing = sorted(wanted - seen)
     if missing:
-        raise ExtensionError(f"{where}: no preset (or unavailable) for {' / '.join(missing[0])}")
+        raise ExtensionError(f"{where}: no preset (or unavailable) for {' / '.join(v for _, v in missing[0])}")
     return {"axes": axes, "presets": presets}
 
 

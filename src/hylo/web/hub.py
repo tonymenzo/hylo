@@ -1166,11 +1166,25 @@ class Hub:
         if on_key and api_key_ok is not True:
             raise ApiKeyNotAccepted(on_key)
 
+    def _choices(self, preset: Any, choices: Any) -> dict[str, str]:
+        """The axis choices a start was made with: a combination the axes
+        hold, and one that starts this preset. None is no choices."""
+        if choices is None:
+            return {}
+        axes = next((e.preset_axes for e in self.extensions if e.preset_axes), None)
+        if axes is None or not isinstance(choices, dict):
+            raise HubError("choices: there are no axes to choose on")
+        entry = next((e for e in axes["presets"] if e["when"] == choices), None)
+        if entry is None or entry.get("preset") != preset:
+            raise HubError("choices: not a combination that starts this preset")
+        return dict(entry["when"])
+
     def start_session(
         self, preset: Any, task: Any = None, fields: Any = None, curation: Any = None, advanced: Any = None,
-        harness: Any = None, api_key_ok: Any = None,
+        harness: Any = None, api_key_ok: Any = None, choices: Any = None,
     ) -> dict[str, Any]:
-        """Start a session from a preset. ``api_key_ok`` accepts that
+        """Start a session from a preset. ``choices`` says which options of
+        the preset axes led to it, for an extension's hook. ``api_key_ok`` accepts that
         the session is paid by an API key (see ``_check_access``). ``fields`` maps an extension's
         id to the values of the fields it declared. ``harness`` (the
         engine and the models), ``advanced`` (hylo's own limits) and
@@ -1182,6 +1196,7 @@ class Hub:
         from hylo.config import load_config_from_mapping
 
         self._preset_path(preset)
+        choices = self._choices(preset, choices)
         if task is not None and not isinstance(task, str):
             raise HubError("task must be text")
         task = (task or "").strip()
@@ -1219,7 +1234,7 @@ class Hub:
         self._check_access(config, api_key_ok)
         context = {
             "preset": str(preset), "task": task, "session": name, "store_dir": str(self.store_dir),
-            "engine": root.get("engine"),
+            "engine": root.get("engine"), "choices": choices,
         }
         for ext in self.extensions:
             if ext.hook is None:
@@ -1931,7 +1946,7 @@ class _HubHandler(_Handler):
             if route == "sessions":
                 return self._json(hub.start_session(
                     data.get("preset"), data.get("task"), data.get("fields"), data.get("curation"), data.get("advanced"),
-                    data.get("harness"), data.get("api_key_ok"),
+                    data.get("harness"), data.get("api_key_ok"), data.get("choices"),
                 ))
             if route == "loadouts":
                 try:

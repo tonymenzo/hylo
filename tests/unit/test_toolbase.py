@@ -85,7 +85,9 @@ def _fake_tool(name: str) -> Any:
     cls = type(
         f"Fake_{name}",
         (BaseTool,),
-        {"__doc__": f"fake {name}", "_run": lambda self: f"ran {name}"},
+        # Like toolbase's proxies: the call is forwarded as it comes, whatever its arguments.
+        {"__doc__": f"fake {name}", "_run": lambda self: f"ran {name}",
+         "execute": lambda self, stream_callback=None, **kwargs: f"ran {name}"},
     )
     tool = cls()
     object.__setattr__(tool, "get_name", lambda: name)

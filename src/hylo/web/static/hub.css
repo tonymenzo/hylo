@@ -488,3 +488,10 @@ html[data-side="closed"] .side-toggle svg { transform: rotate(180deg); }
 #composer .start-say { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: calc(10 * var(--u)); }
 #composer .start-say .send-status { flex: 0 1 auto; }
 #composer .start-say .report-link { flex: none; font-size: calc(11 * var(--u)); }
+/* An axis option the choices above rule out: there to be read, with its reason as its title. */
+.seg button:disabled, .seg button:disabled:hover { color: var(--dim); }
+/* A row of the axes that states something: the words where the options would be, in the box of
+   an option (its padding and border, unseen), so the row is as tall as a row of options. */
+.axis-value { justify-self: start; font-size: calc(12 * var(--u)); padding: calc(4 * var(--u)) 0; border: 1px solid transparent; color: var(--fg); white-space: nowrap; }
+/* A line of text an option asks for, where its description would be. */
+.axis-field { min-width: 0; display: flex; align-items: center; }

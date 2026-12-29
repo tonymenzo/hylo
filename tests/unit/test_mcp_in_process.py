@@ -125,3 +125,24 @@ def test_wait_for_schema_preserves_timeout_default():
     natural fan-in shape."""
     schema = _build_input_schema(WaitForTool)
     assert schema["properties"]["timeout_s"].get("default") == 30.0
+
+
+def test_a_tools_reported_failure_is_an_error_in_the_reply():
+    """Orchestral's ``ToolError`` is the failure's text with a type of its own;
+    the type does not cross a server, so the reply has to say it."""
+    import asyncio
+
+    from orchestral.tools.base.tool import ToolError
+
+    from hylo.mcp_in_process import _make_proxy_handler, tool_failed
+
+    class Tool:
+        def execute(self, **args):
+            return ToolError("Error: Refused") if args.get("fail") else "fine"
+
+    handler = _make_proxy_handler(Tool())
+    failed = asyncio.run(handler({"fail": True}))
+    assert failed["is_error"] is True and failed["content"][0]["text"] == "Error: Refused"
+    assert type(failed["content"][0]["text"]) is str
+    assert "is_error" not in asyncio.run(handler({}))
+    assert tool_failed(ToolError("x")) and not tool_failed("Error: only text")
