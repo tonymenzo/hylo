@@ -1227,6 +1227,17 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--green-mid); outl
 .hub-link:hover { color: var(--green); }
 .ext-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ext-body { flex: 1; min-height: 0; overflow: auto; padding: calc(6 * var(--u)) calc(4 * var(--u)); }
+/* toolbench's dashboard in a panel (ext.js, api.bench): it fills the pane and scrolls inside
+   itself, and its colours are hylo's, so it follows the theme and a skin. The names on the
+   left are the dashboard's; where hylo has the same name, its value is passed on. */
+.ext-body.bench { padding: 0; overflow: hidden; display: flex; }
+.bench-host {
+  flex: 1; min-width: 0; min-height: 0; height: 100%;
+  --bg: inherit; --mono: inherit;
+  --raise: var(--bg-2); --rule: var(--faint); --rule-2: var(--dim);
+  --ink: var(--fg); --ink-2: color-mix(in srgb, var(--fg) 78%, var(--dim)); --ink-3: var(--dim);
+  --accent: var(--green);
+}
 
 /* ---------- the side panel: folded away, and what its lower pane shows ---------- */
 /* Folding a side panel away, the same on the session page and on the hub's (hub.css places them).

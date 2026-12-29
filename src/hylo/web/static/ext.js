@@ -20,6 +20,12 @@
  *   api.fetch(path, init)   fetch on this origin with the token header;
  *                           path starts with "/"
  *   api.json(path, init)    the same, parsed; throws on an error status
+ *   api.bench(dir)          in a session, when toolbench is installed
+ *                           where hylo runs: draws its dashboard in the
+ *                           container over the runs in `dir`, a folder
+ *                           of the root agent's workspace, in the
+ *                           page's theme. Resolves to the dashboard's
+ *                           handle, or to null without toolbench.
  *
  * The page's Content-Security-Policy applies to panels as to hylo's
  * own script: same-origin scripts, styles and requests only, no inline
@@ -36,6 +42,36 @@
       headers.set("X-Hylo-Token", token);
       return fetch(path, { ...init, headers });
     };
+  }
+
+  /** toolbench's dashboard (web/bench.py) in `container`, over the runs
+   *  in `dir` of the session's root workspace. Its script is loaded
+   *  once; it draws in a shadow root, in hylo's colours (app.css,
+   *  .bench-host) and the page's theme. */
+  let benchReady = null;
+  async function bench(container, session, call, dir) {
+    const info = session && session.meta && session.meta.bench;
+    if (!info || !Array.isArray(info.js) || !info.js.length) return null;
+    benchReady ||= Promise.all(info.js.map((src) => new Promise((res, rej) => {
+      const sc = document.createElement("script");
+      sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error(`${src} did not load`));
+      document.head.append(sc);
+    })));
+    await benchReady;
+    const D = window[info.global || "ToolbenchDashboard"];
+    if (!D || typeof D.mount !== "function") throw new Error("the dashboard did not start");
+    const host = document.createElement("div");
+    host.className = "bench-host";
+    container.classList.add("bench");
+    container.replaceChildren(host);
+    const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    const handle = D.mount(host, {
+      css: (info.css || [])[0], theme: theme(),
+      api: (route, params = {}) => call(`${session.base}/api/bench/${encodeURIComponent(route)}?${new URLSearchParams({ ...params, dir })}`),
+    });
+    new MutationObserver(() => handle.setTheme(theme()))
+      .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return handle;
   }
 
   window.HyloExt = {
@@ -106,6 +142,7 @@
           if (!res.ok) throw new Error((data && data.error) || res.statusText);
           return data;
         },
+        bench: (dir) => bench(container, session, call, String(dir || "")),
       };
       try {
         const mod = await import(entry.panel.module);

@@ -8,6 +8,17 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- An extension's session panel can show toolbench's dashboard: `api.bench(dir)` draws it in the
+  panel over the runs in `dir`, a folder of the root agent's workspace, in the page's colours
+  and theme. toolbench is optional, as tooltrace is: where it is installed beside hylo, a
+  session's `/api/meta` names the dashboard's files under `bench`, they are served at
+  `/static/bench/`, and `/api/bench/<route>?dir=` answers the dashboard behind the token; where
+  it is not, `api.bench` resolves to null. `pip install 'hylo[bench]'` installs it. Nothing of
+  the dashboard is kept in hylo. A session
+  started on an earlier hylo has the routes once it is started again.
+
 ## [0.4.21] — 2026-12-29
 
 ### Fixed
