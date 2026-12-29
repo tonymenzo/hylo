@@ -693,6 +693,16 @@ class SessionView:
         now = self.until if self.until is not None else (time.time() if self.live else t_max)
         return {"ok": True, "lanes": lanes, "t_min": t_min, "t_max": t_max, "now": now}
 
+    def bench(self, route: str, q: dict[str, str]) -> dict[str, Any] | str | None:
+        """toolbench's dashboard over ``q["dir"]``, a folder of the root
+        agent's workspace (web/bench.py)."""
+        from hylo.web import bench
+
+        root = self.runtime.root_addr
+        if root is None:
+            raise ValueError("this session has no root agent")
+        return bench.answer(self._workspace(root.id), route, q)
+
     # ----- files view (read-only; see web/files.py) -----
 
     def files_workspaces(self) -> dict[str, Any]:

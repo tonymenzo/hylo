@@ -23,6 +23,10 @@ Routes — every ``/api/*`` call needs the session token in an
   GET  /api/trace?files=&rev=  the trace view's data, when tooltrace is
                               installed (web/trace.py); its viewer's two
                               files are static, at /static/trace/
+  GET  /api/bench/<route>?dir=  toolbench's dashboard over a folder of the
+                              root agent's workspace, when toolbench is
+                              installed (web/bench.py); its two files
+                              are static, at /static/bench/
   POST /api/attach?addr=&name=   a file's bytes, into the agent's inbox/
   POST /api/attach/discard    {addr, attachments}: uploads whose message was not sent
   POST /api/send              {addr, body, attachments}
@@ -54,7 +58,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from hylo.web import attach, trace
+from hylo.web import attach, bench, trace
 from hylo.web.state import ReadOnly, SessionView
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -273,6 +277,14 @@ class _Handler(BaseHTTPRequestHandler):
                 view = provider(None) if at is not None else view
                 body = view.trace(files_too=q.get("files", "1") != "0", rev=q.get("rev"))
                 return self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+            if path.startswith("/api/bench/"):
+                # toolbench's dashboard, mounted by an extension's panel (web/bench.py).
+                reply = view.bench(path.removeprefix("/api/bench/"), q)
+                if reply is None:
+                    return self._error(HTTPStatus.NOT_FOUND, "not found")
+                if isinstance(reply, str):
+                    return self._send(HTTPStatus.OK, reply.encode("utf-8"), "text/plain; charset=utf-8")
+                return self._json(reply)
             if path == "/api/export":
                 filename, data = view.export_archive()
                 return self._send(
@@ -293,6 +305,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "attach": {"max_file": self.app.max_attachment_bytes, "max_message": self.app.max_message_attachment_bytes},
                 # The trace view's stylesheet and script, when tooltrace is installed.
                 "trace": trace.info(),
+                # toolbench's dashboard, for a panel that shows runs, when toolbench is installed.
+                "bench": bench.info(),
             }
         if path == "/api/snapshot":
             return view.snapshot()
@@ -446,9 +460,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
 
     def _static(self, name: str) -> None:
-        if name.startswith("trace/"):
-            # tooltrace's viewer, from the installed package (web/trace.py).
-            found = trace.asset(name[len("trace/"):])
+        if name.startswith(("trace/", "bench/")):
+            # tooltrace's viewer and toolbench's dashboard, from the installed packages
+            # (web/trace.py, web/bench.py).
+            kind, _, rest = name.partition("/")
+            found = (trace if kind == "trace" else bench).asset(rest)
             if found is None:
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             return self._send(HTTPStatus.OK, found[0], found[1])
