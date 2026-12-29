@@ -228,6 +228,17 @@ def build_toolbase_sdk_server(tools: list[Any]) -> Any:
     return create_sdk_mcp_server(name="toolbase", tools=sdk_tools)
 
 
+def tool_failed(result: Any) -> bool:
+    """A result the tool returned as a failure: Orchestral's ``ToolError``
+    (1.11 and later), which is the failure's text with a type of its own.
+    The type does not cross a server, so each one says it in its reply."""
+    try:
+        from orchestral.tools.base.tool import ToolError
+    except ImportError:
+        return False
+    return isinstance(result, ToolError)
+
+
 def _make_proxy_handler(tool: Any):
     async def handler(args: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -240,6 +251,9 @@ def _make_proxy_handler(tool: Any):
                 "is_error": True,
             }
         text = result if isinstance(result, str) else json.dumps(result, default=str)
-        return {"content": [{"type": "text", "text": text}]}
+        reply: dict[str, Any] = {"content": [{"type": "text", "text": str(text)}]}
+        if tool_failed(result):
+            reply["is_error"] = True      # the tool reported a failure: so does the reply
+        return reply
 
     return handler
