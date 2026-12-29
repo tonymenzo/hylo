@@ -511,27 +511,64 @@
         disclosure(p));
     }));
   }
-  function axisEntry() {
-    return S.axes.presets.find((e) => S.axes.axes.every((a) => e.when[a.id] === S.choice[a.id])) || null;
+  /** Whether an axis is a row under the choices made on the axes before it. */
+  const axisApplies = (axis) => !axis.when || Object.entries(axis.when).every(([id, ids]) => ids.includes(S.choice[id]));
+  /** The axes that are choices now, in order. */
+  const liveAxes = (upTo = S.axes.axes.length) => S.axes.axes.slice(0, upTo).filter((a) => a.options && axisApplies(a));
+  function axisEntry(swap = null) {
+    const live = liveAxes();
+    const want = (a) => (swap && swap.id === a.id ? swap.option : S.choice[a.id]);
+    return S.axes.presets.find((e) => Object.keys(e.when).length === live.length && live.every((a) => e.when[a.id] === want(a))) || null;
+  }
+  // The axes are settled in their order: an earlier choice stands, and a later axis offers only
+  // the options that still lead to a preset. So a choice never lands on a combination that
+  // cannot be had, and no line has to appear to say so.
+  function axisOffers(i, id) {
+    const axis = S.axes.axes[i], before = liveAxes(i);
+    return S.axes.presets.some((e) => e.preset && presetById(e.preset) && e.when[axis.id] === id
+      && before.every((a) => e.when[a.id] === S.choice[a.id]));
+  }
+  function settleAxes(from = 0) {
+    S.axes.axes.forEach((axis, i) => {
+      if (i < from || !axis.options || !axisApplies(axis) || axisOffers(i, S.choice[axis.id])) return;
+      const next = axis.options.find((o) => axisOffers(i, o.id));
+      if (next) S.choice[axis.id] = next.id;
+    });
+  }
+  /** Why an option of a later axis is not offered: the reason its combination gives. */
+  function axisRefusal(axis, id) {
+    const entry = axisEntry({ id: axis.id, option: id });
+    return (entry && entry.unavailable) || "Not available with the choices above.";
   }
   function paintAxes() {
     const box = $("#axes");
     const entry = axisEntry();
     const preset = entry && entry.preset ? presetById(entry.preset) : null;
     S.preset = preset ? preset.id : null;
-    const controls = S.axes.axes.map((axis) => {
-      const picked = axis.options.find((o) => o.id === S.choice[axis.id]);
+    const controls = [];
+    S.axes.axes.forEach((axis, i) => {
+      if (!axisApplies(axis)) return;
       const labelId = `axis-${axis.id}`;
-      return h("div", { class: "axis" },
+      if (!axis.options) {             // a row that states something
+        controls.push(h("div", { class: "axis" }, h("div", { class: "axis-label", id: labelId, text: axis.label }),
+          h("div", { class: "axis-value", "aria-labelledby": labelId, text: axis.value }),
+          h("div", { class: "axis-desc", text: axis.description || "" })));
+        return;
+      }
+      const picked = axis.options.find((o) => o.id === S.choice[axis.id]);
+      controls.push(h("div", { class: "axis" },
         h("div", { class: "axis-label", id: labelId, text: axis.label }),
         h("div", { class: "seg big", role: "radiogroup", "aria-labelledby": labelId }, axis.options.map((o) => {
           const on = o.id === S.choice[axis.id];
           const btn = h("button", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", class: on ? "active" : null, text: o.label,
-            onclick: () => { S.choice[axis.id] = o.id; paintAxes(); presetChanged(); $(`#axes [data-key="${axis.id}:${o.id}"]`)?.focus(); } });
+            onclick: () => { S.choice[axis.id] = o.id; settleAxes(i + 1); paintAxes(); presetChanged(); $(`#axes [data-key="${axis.id}:${o.id}"]`)?.focus(); } });
           btn.dataset.key = `${axis.id}:${o.id}`;
+          if (!on && liveAxes(i).length && !axisOffers(i, o.id)) { btn.disabled = true; btn.title = axisRefusal(axis, o.id); }
           return btn;
         })),
-        h("div", { class: "axis-desc", text: picked ? picked.description : "" }));
+        picked && picked.field && Hosted[picked.field]
+          ? h("div", { class: "axis-field" }, Hosted[picked.field])
+          : h("div", { class: "axis-desc", text: picked ? picked.description : "" })));
     });
     // Behind axes a preset has no "Details": the rows below (harness, model, tools, advanced)
     // already say and set what it held. Only a combination that cannot be had says so here.
@@ -543,11 +580,12 @@
     let data;
     try { data = await call("presets"); } catch { return; }
     S.presets = data.presets;
-    if (S.axes) { $("#axes").hidden = false; $("#presets").hidden = true; paintAxes(); }
+    if (S.axes) { $("#axes").hidden = false; $("#presets").hidden = true; settleAxes(); paintAxes(); }
     else paintCards();
     presetChanged();
   }
   function presetChanged() {
+    paintFields();
     paintAdvanced();
     loadHarness();
     Composer.paint();
@@ -636,13 +674,13 @@
     const paint = () => { for (const b of buttons) { const on = b.dataset.value === hidden.value; b.classList.toggle("active", on); b.setAttribute("aria-checked", on ? "true" : "false"); } };
     for (const b of buttons) b.addEventListener("click", () => { hidden.value = b.dataset.value; paint(); });
     paint();
-    return h("div", { class: "axis" }, h("div", { class: "axis-label", id: `${id}-label`, text: f.label }),
-      h("div", { class: "seg big", role: "radiogroup", "aria-labelledby": `${id}-label` }, buttons, hidden),
+    const seg = h("div", { class: "seg big", role: "radiogroup", "aria-labelledby": `${id}-label` }, buttons, hidden);
+    if (f.where === "advanced") return [h("span", { id: `${id}-label`, text: f.label, title: f.help || null }), seg];
+    return h("div", { class: "axis" }, h("div", { class: "axis-label", id: `${id}-label`, text: f.label }), seg,
       h("div", { class: "axis-desc", text: f.help || "" }));
   }
-  function fieldInput(ext, f) {
-    const id = `f-${ext.id}-${f.name}`;
-    if (f.type === "select" && f.options.length <= 5 && (f.required || f.default != null)) return segmentField(ext, f, id);
+  /** One field's input, carrying what readFields needs to send it. */
+  function fieldControl(ext, f, id) {
     let input;
     if (f.type === "textarea") input = h("textarea", { id, rows: 3 });
     else if (f.type === "select") {
@@ -653,17 +691,68 @@
     else if (f.default != null) input.value = String(f.default);
     if (f.required && f.type !== "checkbox") input.required = true;
     input.dataset.ext = ext.id; input.dataset.field = f.name; input.dataset.type = f.type;
+    return input;
+  }
+  /** A field as the nodes of its place: a row of the form, or a label and a control of the
+   *  Advanced grid. A line of text, a number or a list is a row like the model's, sized as it is. */
+  function fieldInput(ext, f) {
+    const id = `f-${ext.id}-${f.name}`;
+    const label = f.label + (f.required ? " *" : "");
+    if (f.type === "select" && f.options.length <= 5 && (f.required || f.default != null)) return segmentField(ext, f, id);
+    const input = fieldControl(ext, f, id);
+    if (f.where === "advanced") {
+      if (f.type === "select") input.className = "model-select";
+      return [h("label", { for: id, text: label, title: f.help || null }), input];
+    }
     const help = f.help ? h("div", { class: "help", text: f.help }) : null;
     if (f.type === "checkbox") return h("div", { class: "field check" }, h("label", null, input, f.label), help);
-    return h("div", { class: "field" }, h("label", { for: id, text: f.label + (f.required ? " *" : "") }), input, help);
+    if (f.type === "textarea") return h("div", { class: "field" }, h("label", { for: id, text: label }), input, help);
+    input.className = "model-select";
+    return h("div", { class: "axis" }, h("label", { class: "axis-label", for: id, text: label }), input,
+      h("div", { class: "axis-desc", text: f.help || "" }));
   }
+  // Fields[i] = { when, nodes }: every field built once, shown or hidden as the axes are chosen.
+  // Hosted[name]: the input of a field an axis option shows in its own row.
+  const Fields = [], Hosted = {};
   function buildFields() {
-    const groups = [];
+    const groups = [], advanced = [];
     for (const ext of S.info.extensions) {
-      if (!ext.fields.length) continue;
-      groups.push(h("div", { class: "ext-group" }, ext.fields.map((f) => fieldInput(ext, f))));
+      const rows = [], heads = new Map();
+      for (const f of ext.fields) {
+        if (f.hosted) {
+          const input = fieldControl(ext, f, `f-${ext.id}-${f.name}`);
+          input.className = "model-select";
+          input.placeholder = f.help || f.label;
+          input.setAttribute("aria-label", f.label);
+          Hosted[f.name] = input;
+          continue;
+        }
+        const nodes = [fieldInput(ext, f)].flat();
+        Fields.push({ when: f.when || null, nodes, heading: f.where === "advanced" ? f.heading : null });
+        if (f.where !== "advanced") { rows.push(...nodes); continue; }
+        if (!heads.has(f.heading)) heads.set(f.heading, []);
+        heads.get(f.heading).push(...nodes);
+      }
+      if (rows.length) groups.push(h("div", { class: "ext-group" }, rows));
+      for (const [heading, nodes] of heads) {
+        const head = h("div", { class: "adv-head", text: heading });
+        head.dataset.extHead = heading;
+        advanced.push(head, ...nodes);
+      }
     }
     fill($("#ext-fields"), groups);
+    $("#advanced .adv-grid").append(...advanced);
+    paintFields();
+  }
+  /** Show the fields the chosen axes offer; a heading goes with its last field. */
+  function paintFields() {
+    const shown = new Set();
+    for (const f of Fields) {
+      const on = !f.when || Object.entries(f.when).every(([axis, ids]) => ids.includes(S.choice[axis]));
+      for (const n of f.nodes) n.hidden = !on;
+      if (on && f.heading) shown.add(f.heading);
+    }
+    for (const head of document.querySelectorAll("#advanced [data-ext-head]")) head.hidden = !shown.has(head.dataset.extHead);
   }
   // Advanced: hylo's own settings for this session. Empty means the preset's.
   function readAdvanced() {
@@ -838,7 +927,8 @@
   }
   function readFields() {
     const out = {};
-    for (const el of document.querySelectorAll("#ext-fields [data-field]")) {
+    for (const el of document.querySelectorAll("#new-form [data-field]")) {
+      if (el.closest("[hidden]")) continue;          // not offered for these axes: the default stands
       const { ext, field, type } = el.dataset;
       let v;
       if (type === "checkbox") v = el.checked;
@@ -884,6 +974,7 @@
       this.paint(); this.say("starting…");
       try {
         const body = { preset: S.preset, task: this.text(), fields: readFields() };
+        if (S.axes) body.choices = Object.fromEntries(liveAxes().map((a) => [a.id, S.choice[a.id]]));
         if (accepted) body.api_key_ok = true;
         const adv = readAdvanced();
         if (adv) body.advanced = adv;
@@ -1221,7 +1312,7 @@
     async load() {
       let data;
       try { data = await call("engines"); } catch { return; }
-      this.paint(data.engines);
+      this.paint([...data.engines, ...(data.hosting || [])]);
     },
     paint(rows) {
       // What a key's row says is in use follows what the engine's sign-in comes to.
@@ -1229,9 +1320,12 @@
       if (this.how && this.how !== how && S.info.keys) Keys.load();
       this.how = how;
       this.rows = rows;
-      const box = $("#engines");
-      for (const stale of box.querySelectorAll(":scope > :not(.engine)")) stale.remove();
+      // Engines, and under them the accounts where code is kept, each in its own list.
+      const boxes = { engine: $("#engines"), hosting: $("#hosting") };
+      for (const b of Object.values(boxes)) for (const stale of b.querySelectorAll(":scope > :not(.engine)")) stale.remove();
+      $("#hosting-block").hidden = !rows.some((r) => r.kind === "hosting" && r.installed);
       for (const row of rows) {
+        const box = boxes[row.kind] || boxes.engine;
         // A row is rebuilt only when what it shows changes, so a
         // refresh never disturbs a field being typed in.
         // (The time left is shown in minutes: a second gone by is not a change.)
@@ -1439,7 +1533,7 @@
     $("#doctor-pane").hidden = !S.info.doctor;
     $("#signin-pane").hidden = !S.info.engines;
     S.axes = (S.info.extensions.find((e) => e.preset_axes) || {}).preset_axes || null;
-    if (S.axes) for (const axis of S.axes.axes) S.choice[axis.id] = axis.options[0].id;
+    if (S.axes) for (const axis of S.axes.axes) if (axis.options) S.choice[axis.id] = axis.options[0].id;
     addPanels();
     buildFields();
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
