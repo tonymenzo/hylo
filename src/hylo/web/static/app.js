@@ -546,6 +546,8 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && at != null) q.set("at", at);
+    // Where this session's agents keep sessions they start (an extension says): their agents are in the tree.
+    if (S.nested) q.set("nested", S.nested);
     let res;
     // No answer at all (the server stopped, the network went): the dot says so.
     try { res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } }); } catch (e) { setConn(false); throw e; }
@@ -560,6 +562,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
     if (!S.live && S.at != null) q.set("at", S.at);
+    if (S.nested) q.set("nested", S.nested);
     const res = await fetch(`${BASE}/api/${path}?${q}`, { headers: { "X-Hylo-Token": S.token } });
     if (res.status === 401) { showGate(); throw new Error("unauthorized"); }
     if (!res.ok) {
@@ -693,7 +696,7 @@
       if (node.unpriced_tokens) meta.push(`${kfmt(node.unpriced_tokens)} tok unpriced`);
       else if (!node.cost && node.tokens) meta.push(`${kfmt(node.tokens)} tok`);
       const row = h("div", {
-        class: `node ${node.status}${node.addr === S.selected ? " selected" : ""}`,
+        class: `node ${node.status}${node.addr === S.selected ? " selected" : ""}${node.nested ? " nested" : ""}`,
         dataset: { addr: node.addr },
         title: `${node.addr} · ${node.status}${node.budget != null ? ` · budget ${money(node.subtree_cost)}/${money(node.budget)}` : ""}`,
         onclick: () => select(node.addr),
@@ -1614,16 +1617,18 @@
           h("button", { text: this.inspectorOpen ? "hide info" : "info", onclick: () => this.toggleInspector() }),
           h("button", { text: "files", onclick: () => { select(this.addr, { quiet: true }); setView("files"); } }),
           S.columns.length < MAX_COLUMNS ? h("button", { text: "split", title: "add a column; the next agent you pick shows there (s)", onclick: () => splitColumn() }) : null,
-          S.live && node && node.status !== "terminated" ? h("button", { class: "danger", text: "terminate", onclick: () => this.terminate() }) : null,
+          S.live && node && !node.nested && node.status !== "terminated" ? h("button", { class: "danger", text: "terminate", onclick: () => this.terminate() }) : null,
           S.columns.length > 1 ? h("button", { text: "✕", title: "close column", onclick: () => closeColumn(this) }) : null,
         ),
       );
       // In a stopped session the root can be written to even if it had ended: continuing brings it back.
       const gone = node?.status === "terminated" && !(S.resumable && node && !node.parent);
-      this.textarea.disabled = !(S.live || S.resumable) || gone;
+      // An agent of a session this one's agents started is a record: read, not written to.
+      this.textarea.disabled = !(S.live || S.resumable) || gone || !!node?.nested;
       const model = (node || d).model;
-      this.inputBox.querySelector(".hint .send-status").textContent = gone
-        ? "agent terminated"
+      this.inputBox.querySelector(".hint .send-status").textContent = node?.nested
+        ? "the record of a session this one started: read-only"
+        : gone ? "agent terminated"
         : S.resumable ? `to ${label} · the session is stopped: sending continues it`
         : `to ${label} · ${model ? shortModel(model) : "CLI default model"}`;
     }
@@ -2399,6 +2404,7 @@
     if (!info) return;
     // A stopped session of this hub can be written to: that continues it.
     S.resumable = !S.live && BASE.startsWith("/s/");
+    S.nested = (info.extensions || []).map((e) => e.nested).find(Boolean) || null;
     X.brand(info);
     document.title = `${info.name} · ${Title.title || S.meta.session}`;
     const session = { name: S.meta.session, base: BASE, live: S.live, meta: S.meta };

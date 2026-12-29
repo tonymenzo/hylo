@@ -66,6 +66,9 @@ An extension is a directory holding ``manifest.json``:
         "label": "Report a problem"       hub's "Report a problem" links open
       },                                  this address with ``title`` and
                                           ``body`` added (hylo.web.report)
+      "nested": "trials",                 a folder of a session's root workspace
+                                          where its agents keep sessions they
+                                          start: shown in its tree (web/nested.py)
       "hook": "hook.py"                   defines build_config(...)
     }
 
@@ -188,6 +191,7 @@ class Extension:
     session_titles: str | None = None
     # {"url": an https address that takes ``title`` and ``body``, "label": its words}
     report: dict[str, str] | None = None
+    nested: str | None = None
     hook: Hook | None = None
 
     @property
@@ -216,6 +220,7 @@ class Extension:
             "toolkits": list(self.toolkits),
             # The page is told only that there is one, and its words: the hub builds the address.
             "report": {"label": self.report["label"]} if self.report else None,
+            "nested": self.nested,
         }
 
     def static_file(self, rel: str) -> tuple[bytes, str] | None:
@@ -343,7 +348,7 @@ def load_extension(directory: Path | str) -> Extension:
         raise ExtensionError(f"{manifest}: not valid JSON ({exc})") from exc
     where = str(manifest)
     data = _keys(
-        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "session_titles", "report", "hook"}, where
+        raw, {"id", "name", "theme", "panels", "fields", "preset_axes", "bundle_groups", "toolkits", "harness", "api_keys", "signin_hints", "session_titles", "report", "nested", "hook"}, where
     )
 
     ext_id = data.get("id")
@@ -485,6 +490,11 @@ def load_extension(directory: Path | str) -> Extension:
         ext.signin_hints = _signin_hints(data["signin_hints"], f"{where}: signin_hints")
     if data.get("report") is not None:
         ext.report = _report(data["report"], f"{where}: report")
+    if data.get("nested") is not None:
+        folder = _text(data["nested"], f"{where}: nested", limit=200).strip("/")
+        if not folder or ".." in folder.split("/") or "\\" in folder:
+            raise ExtensionError(f"{where}: nested must be a folder inside the workspace")
+        ext.nested = folder
     if data.get("api_keys") is not None:
         from hylo.web import keys
 

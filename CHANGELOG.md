@@ -8,6 +8,15 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- Sessions an agent started are in the tree of the session it belongs to. An extension names
+  the folder of the root agent's workspace where they are kept (`"nested"` in its manifest); the
+  sessions found there are read as replays, their agents are listed under the root, each
+  session named for where it is kept, and an agent of one opens in the chat view like any
+  other, read-only. A session still running is read as far as it is written. The graph, the
+  timeline, the trace and the cost are of the outer session alone.
+
 ## [0.4.22] — 2026-12-29
 
 ### Added

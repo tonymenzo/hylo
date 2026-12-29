@@ -334,10 +334,64 @@ class SessionView:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def snapshot(self) -> dict[str, Any]:
+    def nested(self, folder: str | None) -> list[tuple[str, "SessionView"]]:
+        """The sessions this one's agents started and kept under
+        ``folder`` of the root agent's workspace (web/nested.py), each
+        with its label: read-only replays. None without a folder, and
+        none that began after the instant a replay is at."""
+        from hylo.web import nested
+
+        root = self.runtime.root_addr
+        if not folder or root is None:
+            return []
+        try:
+            found = nested.find(self._workspace(root.id), folder)
+        except ValueError:      # no workspace yet, or a folder outside it
+            return []
+        out = []
+        for label, session_dir in found:
+            try:
+                inner = nested.view(session_dir)
+            except Exception:   # half written, or not a session after all
+                continue
+            first = inner.runtime.root_addr
+            started = inner._records()[first].spawned_at if first in inner._records() else None  # noqa: SLF001
+            if self.until is None or started is None or started <= self.until:
+                out.append((label, inner))
+        return out
+
+    def owner(self, addr_id: str | None, folder: str | None) -> "SessionView":
+        """The view that holds the agent ``addr_id``: this one, or the
+        nested session it belongs to."""
+        if not folder or not addr_id or self._addr(addr_id) is not None:
+            return self
+        return next((inner for _, inner in self.nested(folder) if inner._addr(addr_id) is not None), self)  # noqa: SLF001
+
+    def _nested_trees(self, folder: str | None, parent: dict[str, Any]) -> list[dict[str, Any]]:
+        """The trees of the nested sessions, as children of ``parent``:
+        each root named for where its session is kept, every node marked
+        ``nested`` (read-only) and a level deeper."""
+        out = []
+        for label, inner in self.nested(folder):
+            tree = inner._tree(set())  # noqa: SLF001
+            if tree is None:
+                continue
+
+            def mark(node: dict[str, Any], depth: int) -> None:
+                node["nested"], node["depth"] = True, depth
+                for child in node["children"]:
+                    mark(child, depth + 1)
+
+            mark(tree, parent["depth"] + 1)
+            tree["label"], tree["parent"] = label, parent["addr"]
+            out.append(tree)
+        return out
+
+    def snapshot(self, nested: str | None = None) -> dict[str, Any]:
         """Everything the always-visible panes need, in one call: the
         agent tree, cost, the cross-agent activity feed, and pending
-        permission requests."""
+        permission requests. With ``nested``, the tree has the sessions
+        kept in that folder under its root."""
         perms = self.control._permissions(None).get("pending", [])  # noqa: SLF001
         activity = self.control._activity(120).get("activity", [])  # noqa: SLF001
         tool_events = self.control._log_events(20).get("events", [])  # noqa: SLF001
@@ -346,11 +400,14 @@ class SessionView:
             tool_events = [e for e in tool_events if e["ts"] <= self.until]
         cost = self.control._cost()  # noqa: SLF001
         usages = {a: self._usage(r) for a, r in self._records().items()}
+        tree = self._tree({p["addr"] for p in perms}, usages)
+        if tree is not None:
+            tree["children"].extend(self._nested_trees(nested, tree))
         return {
             "ok": True,
             "ts": time.time(),
             **self.title(),
-            "tree": self._tree({p["addr"] for p in perms}, usages),
+            "tree": tree,
             "cost": {
                 "total": round(sum(u["cost"] for u in usages.values()), 6),
                 "subscription": cost.get("has_subscription_agent", False),
