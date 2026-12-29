@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.21] — 2026-12-29
+
 ### Fixed
 
 - **A grant of tools the session cannot serve says so.** `GrantToolkits` answered "nothing new: already held" for a bundle whose program is not set up, which read as "already callable". The reply now carries `not_served`, naming each such bundle and the settings it lacks, and its note opens with it.
