@@ -1122,6 +1122,25 @@ def servable_tools(toolset: Toolset, catalog: Catalog) -> dict[str, list[str]]:
     return out
 
 
+def unserved_bundles(toolset: Toolset, catalog: Catalog) -> dict[str, list[str]]:
+    """``{"<toolkit>/<bundle>": [config key, ...]}`` for each bundle
+    ``toolset`` covers that this session cannot serve, with the settings
+    it lacks: a grant of one succeeds and adds no tool, which the
+    granter should hear."""
+    out: dict[str, list[str]] = {}
+    for kit, grant in sorted(toolset.items()):
+        info = catalog.get(kit)
+        if info is None:
+            continue
+        tools = expand(kit, grant, catalog).tools
+        for bundle, missing in sorted(info.unavailable_bundles.items()):
+            if grant.is_whole or bundle in (grant.bundles or []) or any(
+                bundle in info.tools[t].bundles for t in tools if t in info.tools
+            ):
+                out[f"{kit}/{bundle}"] = list(missing)
+    return out
+
+
 def toolkit_brief(hub: "ToolbaseHub", spec: "AgentSpec", engine: str) -> str:
     """System-prompt section naming the toolkit tools this agent can
     call, exactly as its engine shows them, and its skills. Empty when

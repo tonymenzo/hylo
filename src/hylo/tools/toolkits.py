@@ -117,13 +117,36 @@ def grant_toolkits_impl(
         return _err("not_permitted", str(e))
     except Terminated as e:
         return _err("terminated", str(e))
-    return {
+    out = {
         "ok": True,
         "child": target.id,
         "toolkits": {k: v.model_dump(exclude_none=True) for k, v in merged.items()},
         "new_tools": notice["tools"] if notice else [],
         "note": _grant_note_for_granter(runtime, caller, target, notice),
     }
+    unserved = _unserved(runtime, grant)
+    if unserved:
+        # Said first: without it "nothing new" reads as "already callable".
+        out["not_served"] = unserved
+        out["note"] = (
+            "Not callable in this session, granted or not: "
+            + "; ".join(
+                f"{bundle} (not set up: {', '.join(keys)})" if keys else bundle
+                for bundle, keys in unserved.items()
+            )
+            + ". Its tools appear for no agent until that is set up. "
+            + out["note"]
+        )
+    return out
+
+
+def _unserved(runtime: Any, grant: Any) -> dict[str, list[str]]:
+    try:
+        from hylo.toolbase import unserved_bundles
+
+        return unserved_bundles(grant, runtime.toolbase.catalog())
+    except Exception:
+        return {}
 
 
 def _grant_note_for_granter(runtime: Any, caller: Any, target: Any, notice: Any) -> str:

@@ -297,3 +297,19 @@ def test_two_reloads_in_one_turn_start_the_next_with_one_notice():
     assert engines[0].prompts[1].count("toolkit_reload") == 1
     assert "'reload': 2" in engines[0].prompts[1]
     rt.shutdown()
+
+
+def test_a_grant_of_a_bundle_this_session_cannot_serve_says_so():
+    """Granting it succeeds and adds no tool; "nothing new" alone would
+    read as "already callable"."""
+    hub = _hub(FakeServers())
+    hub.catalog().get("hep").unavailable_bundles = {"mg5": ["mg5_path"]}
+    rt = Runtime(toolbase=hub)
+    root = rt.record_for(rt.root(AgentSpec(role_prompt="r", label="root")))
+    out = grant_toolkits_impl(token=root.token, child="self", toolkits=["hep/mg5", "hep/llp"])
+    assert out["ok"] and out["not_served"] == {"hep/mg5": ["mg5_path"]}
+    assert not any("MadGraph" in t for t in out["new_tools"])
+    assert out["note"].startswith("Not callable in this session") and "mg5_path" in out["note"]
+    again = grant_toolkits_impl(token=root.token, child="self", toolkits=["hep__MadGraph"])
+    assert again["new_tools"] == [] and again["not_served"] == {"hep/mg5": ["mg5_path"]}
+    assert "not_served" not in grant_toolkits_impl(token=root.token, child="self", toolkits=["calc"])
