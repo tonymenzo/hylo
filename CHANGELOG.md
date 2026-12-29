@@ -11,6 +11,7 @@ this file as its notes.
 ### Fixed
 
 - **A grant of tools the session cannot serve says so.** `GrantToolkits` answered "nothing new: already held" for a bundle whose program is not set up, which read as "already callable". The reply now carries `not_served`, naming each such bundle and the settings it lacks, and its note opens with it.
+- **A tool search is recorded with what it found.** On Claude Code, the result of `ToolSearch` is a list of tool references, which the record kept as an empty text. Each is now a line `tool_reference: <name>`.
 
 ## [0.4.20] — 2026-12-28
 

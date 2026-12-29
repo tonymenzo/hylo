@@ -1050,3 +1050,15 @@ def test_an_agent_below_the_session_directory_keeps_the_sessions_settings(tmp_pa
     assert options(tmp_path / "elsewhere").settings is None
     # Every agent loads the session's settings only, never the human's own.
     assert options(top).setting_sources == ["project"] and options(top / "work").setting_sources == ["project"]
+
+
+def test_a_tool_search_result_names_the_tools_it_loaded():
+    """Its content is references, not text; dropped, the record showed a
+    search that found nothing."""
+    from hylo.engines.claude_agent import _stringify_tool_result
+
+    body = [{"type": "tool_reference", "tool_name": "mcp__hylo__ToolCatalog"},
+            {"type": "tool_reference", "tool_name": "mcp__hylo__GrantToolkits"}]
+    assert _stringify_tool_result(body) == (
+        "tool_reference: mcp__hylo__ToolCatalog\ntool_reference: mcp__hylo__GrantToolkits\n")
+    assert _stringify_tool_result([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"

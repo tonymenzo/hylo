@@ -1280,6 +1280,10 @@ def _stringify_tool_result(body: Any) -> str:
                 t = entry.get("text", "")
                 if isinstance(t, str):
                     parts.append(t)
+            elif isinstance(entry, dict) and entry.get("type") == "tool_reference":
+                # A tool search answers with the tools it loaded, not text:
+                # named here, or the record shows a search that found nothing.
+                parts.append(f"tool_reference: {entry.get('tool_name')}\n")
             elif isinstance(entry, str):
                 parts.append(entry)
         return "".join(parts)
