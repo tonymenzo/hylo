@@ -58,6 +58,10 @@ ui = [
 env = [
     "python-dotenv>=1.0",
 ]
+# toolbench's dashboard in an extension's panel (web/bench.py).
+bench = [
+    "toolbench>0.13.1",
+]
 # Enables ``engine: "claude_agent"`` in AgentSpec — agents that run as
 # claude-agent-sdk sessions with Claude Code's full tool surface.
 claude_agent = [
