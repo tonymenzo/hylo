@@ -286,6 +286,8 @@ code, .mono { font-family: var(--mono); }
 .node .guide { color: var(--faint); white-space: pre; }
 .node .lbl { font-weight: 700; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 72%; }
 .node.terminated .lbl { color: var(--dim); font-weight: 400; }
+/* An agent of a session this one's agents started (web/nested.py): a record, set apart. */
+.node.nested .lbl { font-weight: 400; font-style: italic; }
 .node .meta { color: var(--dim); font-size: 11px; margin-left: auto; padding-left: 8px; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* the model gives way before the name */
 .node .kit { color: var(--cyan); font-size: 11px; }
 .node .flag { color: var(--amber); font-size: 11px; }

@@ -268,6 +268,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             at = float(q["at"]) if q.get("at") else None
             view = provider(at)
+            if q.get("nested") and q.get("addr"):
+                # An agent of a session this one's agents started (web/nested.py).
+                view = view.owner(q["addr"], q["nested"])
             if path == "/api/files/raw":
                 # Sent a piece at a time: a large PDF is never held whole.
                 return self._send_file(*view.files_raw_file(q.get("addr", ""), q.get("path")))
@@ -309,7 +312,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "bench": bench.info(),
             }
         if path == "/api/snapshot":
-            return view.snapshot()
+            return view.snapshot(q.get("nested"))
         if path == "/api/agent":
             return view.agent(q.get("addr", ""))
         if path == "/api/events":
