@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.22] — 2026-12-29
+
 ### Added
 
 - An extension's session panel can show toolbench's dashboard: `api.bench(dir)` draws it in the

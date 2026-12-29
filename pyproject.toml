@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 # Named conjure (distribution conjure-agents) before 0.3.0.
 name = "hylo"
-version = "0.4.21"
+version = "0.4.22"
 description = "Agentic functional programming: a multi-agent runtime built on three primitives — recursive spawning, addressable mailboxes, and capability passing — with FP-style combinators on top."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -60,7 +60,7 @@ env = [
 ]
 # toolbench's dashboard in an extension's panel (web/bench.py).
 bench = [
-    "toolbench>0.13.1",
+    "toolbench>=0.13.2",
 ]
 # Enables ``engine: "claude_agent"`` in AgentSpec — agents that run as
 # claude-agent-sdk sessions with Claude Code's full tool surface.
