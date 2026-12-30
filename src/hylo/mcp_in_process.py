@@ -24,16 +24,7 @@ import asyncio
 import json
 from typing import Any
 
-from hylo.tools.combinators import (
-    AgentCriticTool,
-    AgentSupervisorTool,
-    AgentEnsembleTool,
-    AgentFilterTool,
-    AgentFixedPointTool,
-    AgentFoldTool,
-    AgentMapTool,
-    AgentRaceTool,
-)
+from hylo.tools.combinators import COMBINATOR_TOOL_CLASSES
 from hylo.tools.primitives import (
     CallTool,
     IntroduceTool,
@@ -67,14 +58,7 @@ _TOOL_TARGETS: list[tuple[str, type]] = [
     ("ListInbox", ListInboxTool),
     ("Peek", PeekTool),
     ("Call", CallTool),
-    ("AgentMap", AgentMapTool),
-    ("AgentFold", AgentFoldTool),
-    ("AgentFilter", AgentFilterTool),
-    ("AgentFixedPoint", AgentFixedPointTool),
-    ("AgentRace", AgentRaceTool),
-    ("AgentEnsemble", AgentEnsembleTool),
-    ("AgentCritic", AgentCriticTool),
-    ("AgentSupervisor", AgentSupervisorTool),
+    *((cls.get_name(), cls) for cls in COMBINATOR_TOOL_CLASSES),
 ]
 
 # Toolkit curation tools — served only when the runtime has toolbase
@@ -106,8 +90,6 @@ def orchestration_targets(combinators: bool = True) -> list[tuple[str, type]]:
     when the session has them off (``runtime.combinators``)."""
     if combinators:
         return list(_TOOL_TARGETS)
-    from hylo.tools.combinators import COMBINATOR_TOOL_CLASSES
-
     return [(name, cls) for name, cls in _TOOL_TARGETS if cls not in COMBINATOR_TOOL_CLASSES]
 
 

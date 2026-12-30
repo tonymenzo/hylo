@@ -16,7 +16,12 @@ this file as its notes.
 - A combinator's worker spec takes what `Spawn` takes: `model`, `engine`, `budget`, `sandbox_dir` and
   `permissions`, besides `tools` and `toolkits`. Before, a combinator's workers could not be given a model.
 - `AgentCritic` returns every critic's notes as `critiques`, and the critic receives the task with the
-  output (`task` beside `item`), so it can judge one against the other.
+  output (`task` beside `item`), so it can judge one against the other. `keep_generator` keeps one
+  generator across rounds, so long work keeps its context; the critic is new each round.
+- Three combinators, as functions and as tools. `AgentPipeline` runs stages in sequence, each a different
+  spec. `AgentVerify` has two or more workers answer one task apart from each other and a judge say whether
+  they agree, returning the verdict with every answer. `AgentDivide` has a splitter list the parts of a
+  task, one worker take each, and a combiner make one result.
 
 ### Fixed
 

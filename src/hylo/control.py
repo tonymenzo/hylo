@@ -864,13 +864,16 @@ def _build_tool_registry() -> dict[str, type]:
     ``hylo.control`` doesn't drag the whole tool surface in."""
     from hylo.tools.combinators import (
         AgentCriticTool,
+        AgentDivideTool,
         AgentEnsembleTool,
         AgentFilterTool,
         AgentFixedPointTool,
         AgentFoldTool,
         AgentMapTool,
+        AgentPipelineTool,
         AgentRaceTool,
         AgentSupervisorTool,
+        AgentVerifyTool,
     )
     from hylo.tools.primitives import (
         CallTool,
@@ -911,6 +914,9 @@ def _build_tool_registry() -> dict[str, type]:
         "agent_ensemble": AgentEnsembleTool,
         "agent_critic": AgentCriticTool,
         "agent_supervisor": AgentSupervisorTool,
+        "agent_pipeline": AgentPipelineTool,
+        "agent_verify": AgentVerifyTool,
+        "agent_divide": AgentDivideTool,
         "tool_catalog": ToolCatalogTool,
         "grant_toolkits": GrantToolkitsTool,
         "request_toolkits": RequestToolkitsTool,

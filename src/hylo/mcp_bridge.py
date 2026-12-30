@@ -43,7 +43,10 @@ from hylo.tools.models import ModelCatalogTool
 from hylo.tools._base import StateField
 from hylo.tools.combinators import (
     AgentCriticTool,
+    AgentDivideTool,
+    AgentPipelineTool,
     AgentSupervisorTool,
+    AgentVerifyTool,
     AgentEnsembleTool,
     AgentFilterTool,
     AgentFixedPointTool,
@@ -98,6 +101,9 @@ _BRIDGE_TARGETS: dict[str, tuple[type, str]] = {
     "agent_ensemble": (AgentEnsembleTool, "AgentEnsemble"),
     "agent_critic": (AgentCriticTool, "AgentCritic"),
     "agent_supervisor": (AgentSupervisorTool, "AgentSupervisor"),
+    "agent_pipeline": (AgentPipelineTool, "AgentPipeline"),
+    "agent_verify": (AgentVerifyTool, "AgentVerify"),
+    "agent_divide": (AgentDivideTool, "AgentDivide"),
     "tool_catalog": (ToolCatalogTool, "ToolCatalog"),
     "grant_toolkits": (GrantToolkitsTool, "GrantToolkits"),
     "request_toolkits": (RequestToolkitsTool, "RequestToolkits"),

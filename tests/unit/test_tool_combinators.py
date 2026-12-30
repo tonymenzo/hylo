@@ -367,3 +367,130 @@ class _ToolStub:
         self.runtime_token = token
         for k, v in kw.items():
             setattr(self, k, v)
+
+
+# ----- pipeline, verify, divide, and a kept generator -----
+
+from hylo.tools.combinators import AgentDivideTool, AgentPipelineTool, AgentVerifyTool  # noqa: E402
+
+
+def _tool(cls, rt, **fields):
+    tool = cls(runtime_token=rt.record_for(rt.root(AgentSpec(role_prompt="root"))).token)
+    for key, value in fields.items():
+        setattr(tool, key, value)
+    return tool
+
+
+def _no_workers_left(rt):
+    return all(r.status == "terminated" for r in rt._records.values() if r.parent is not None)
+
+
+def test_pipeline_feeds_each_stage_the_one_before():
+    seen = []
+
+    def stage(fn):
+        def run(body):
+            seen.append((body["stage"], body["task"]))
+            return fn(body["item"])
+        return _reply_with(run)
+
+    rt = _runtime_with_roles({"double": stage(lambda x: x * 2), "inc": stage(lambda x: x + 1)})
+    tool = _tool(AgentPipelineTool, rt, specs=[{"role_prompt": "double"}, {"role_prompt": "inc"}],
+                 body=3, timeout_s=5.0, trace=True)
+    result = tool._run()
+    assert result == {"ok": True, "result": 7, "trace": [3, 6, 7]}
+    assert seen == [(0, 3), (1, 3)] and _no_workers_left(rt)
+    tool.trace = False
+    assert tool._run() == {"ok": True, "result": 7}
+    tool.specs = []
+    assert tool._run()["code"] == "bad_args"
+    rt.shutdown()
+
+
+def test_verify_returns_the_judges_verdict_and_every_answer():
+    def judge(body):
+        a, b = body["item"]
+        return {"agree": a == b, "notes": f"{a} against {b} for {body['task']}"}
+
+    rt = _runtime_with_roles({"four": _reply_with(lambda b: 4), "also": _reply_with(lambda b: 4),
+                              "five": _reply_with(lambda b: 5), "judge": _reply_with(judge)})
+    tool = _tool(AgentVerifyTool, rt, specs=[{"role_prompt": "four"}, {"role_prompt": "also"}],
+                 body="2+2", judge_spec={"role_prompt": "judge"}, timeout_s=5.0)
+    result = tool._run()
+    assert (result["ok"], result["agree"], result["notes"], result["answers"]) == (True, True, "4 against 4 for 2+2", [4, 4])
+    tool.specs = [{"role_prompt": "four"}, {"role_prompt": "five"}]
+    result = tool._run()
+    assert result["ok"] and result["agree"] is False and result["answers"] == [4, 5]
+    assert _no_workers_left(rt)
+    # One answer is no check.
+    tool.specs = [{"role_prompt": "four"}]
+    assert tool._run()["code"] == "bad_args"
+    rt.shutdown()
+
+
+def test_a_judge_may_answer_in_words():
+    from hylo.combinators import _parse_verdict
+
+    words = ("agree", "consistent", "yes")
+    assert _parse_verdict("Agree: both give 4", "agree", words) == (True, "Agree: both give 4")
+    assert _parse_verdict('{"agree": false, "notes": "off by 2"}', "agree", words) == (False, "off by 2")
+    assert _parse_verdict("they differ", "agree", words)[0] is False
+
+
+def test_divide_splits_works_and_combines():
+    def combine(body):
+        assert body["parts"] == [1, 2, 3] and body["task"] == "squares"
+        return sum(body["item"])
+
+    rt = _runtime_with_roles({"split": _reply_with(lambda b: list(range(1, 4))), "sq": _reply_with(lambda b: b["item"] ** 2),
+                              "sum": _reply_with(combine), "many": _reply_with(lambda b: list(range(b["max_parts"] + 1))),
+                              "text": _reply_with(lambda b: "no list")})
+    tool = _tool(AgentDivideTool, rt, splitter_spec={"role_prompt": "split"}, spec={"role_prompt": "sq"},
+                 combiner_spec={"role_prompt": "sum"}, body="squares", timeout_s=5.0)
+    result = tool._run()
+    assert (result["ok"], result["result"], result["parts"], result["results"]) == (True, 14, [1, 2, 3], [1, 4, 9])
+    # A splitter that overruns or returns no list is refused before any worker starts.
+    for role in ("many", "text"):
+        tool.splitter_spec = {"role_prompt": role}
+        tool.max_parts = 4
+        result = tool._run()
+        assert result["ok"] is False and result["code"] == "invalid_argument", role
+    assert _no_workers_left(rt)
+    rt.shutdown()
+
+
+def test_a_kept_generator_serves_every_round():
+    generators = set()
+
+    def gen(engine, prompt, envelopes):
+        generators.add(engine.token)
+        for env in envelopes:
+            send_impl(token=engine.token, to=env.body["reply_to"], body=f"draft {len(env.body['feedback'])}")
+        return "ok"
+
+    rounds = []
+
+    def crit(body):
+        rounds.append(body["item"])
+        return {"ok": len(rounds) == 3, "notes": f"round {len(rounds)}"}
+
+    for keep, expected in ((True, 1), (False, 3)):
+        generators.clear(), rounds.clear()
+        rt = _runtime_with_roles({"gen": gen, "crit": _reply_with(crit)})
+        tool = _tool(AgentCriticTool, rt, generator_spec={"role_prompt": "gen"}, critic_spec={"role_prompt": "crit"},
+                     body="task", max_iters=5, timeout_s=5.0, keep_generator=keep)
+        result = tool._run()
+        assert result["ok"] and result["converged"] and result["iters"] == 3 and result["result"] == "draft 2"
+        assert rounds == ["draft 0", "draft 1", "draft 2"] and len(generators) == expected
+        assert _no_workers_left(rt)
+        rt.shutdown()
+
+
+def test_every_combinator_is_served_on_every_surface():
+    from hylo.control import _build_tool_registry
+    from hylo.mcp_in_process import orchestration_targets
+
+    classes = set(COMBINATOR_TOOL_CLASSES)
+    assert {AgentPipelineTool, AgentVerifyTool, AgentDivideTool} <= classes
+    assert classes <= {cls for _, cls in orchestration_targets(True)}
+    assert classes <= set(_build_tool_registry().values())

@@ -396,16 +396,16 @@ class ClaudeAgentEngine:
             # mcp__<server>__<name> prefix. Names are PascalCase
             # because both bridges expose them in PascalCase to match
             # Claude Code's built-in tool naming convention.
+            combinator_names: tuple[str, ...] = ()
+            if getattr(runtime, "combinators", True):
+                from hylo.tools.combinators import COMBINATOR_TOOL_CLASSES
+
+                combinator_names = tuple(cls.get_name() for cls in COMBINATOR_TOOL_CLASSES)
             for short in (
                 "Spawn", "Send", "Recv", "WaitFor",
                 "Terminate", "Introduce", "ListInbox",
                 "Peek", "Call",
-                *((
-                    "AgentMap", "AgentFold", "AgentFilter",
-                    "AgentFixedPoint",
-                    "AgentRace", "AgentEnsemble", "AgentCritic",
-                    "AgentSupervisor",
-                ) if getattr(runtime, "combinators", True) else ()),
+                *combinator_names,
             ):
                 bridged_tools.append(f"mcp__hylo__{short}")
             if getattr(runtime, "toolbase", None) is not None:

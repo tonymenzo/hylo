@@ -202,7 +202,7 @@ runs: give it what its step needs in the spec.
 - `AgentFixedPoint(spec, seed, max_iters, timeout_s)` — iterate a
   worker on its own output until it converges.
 
-Plus three higher-order patterns over fan-out / refinement:
+Plus higher-order patterns over fan-out, refinement and checking:
 
 - `AgentRace(specs, body, timeout_s)` — spawn one worker per spec on the
   same body, return the **first** reply, kill the losers. Reach for
@@ -223,6 +223,21 @@ Plus three higher-order patterns over fan-out / refinement:
   proper shape `AgentFixedPoint` was reaching for — writer + editor,
   code + linter, solution + verifier. Give the critic a different
   model or toolkits from the generator's to keep its check independent.
+  `keep_generator=true` keeps one generator across rounds, for long
+  work whose context should not be rebuilt each time.
+- `AgentPipeline(specs, body, timeout_s, trace)` — stages in sequence,
+  each a different spec; the first gets `body`, every later one the
+  output before it (as `item`, with `body` as `task`). For steps that
+  differ in kind: derive, then check, then write up.
+- `AgentVerify(specs, body, judge_spec, timeout_s)` — an independent
+  check: two or more workers answer the same body apart from each
+  other, a judge replies `{"agree": bool, "notes": ...}`, and you get
+  `agree`, `notes` and every answer. Give the workers different
+  methods, tools or models, or the agreement means little.
+- `AgentDivide(splitter_spec, spec, combiner_spec, body, max_parts,
+  timeout_s)` — a splitter lists the parts of a large task, one worker
+  takes each in parallel, a combiner makes one result. When you already
+  know the parts, `AgentMap` over your own list is simpler.
 - `AgentSupervisor(spec, items, max_restarts, timeout_s)` — `AgentMap`
   with one-for-one restarts: a worker whose engine errors is torn down
   and respawned on the same item (up to `max_restarts` per item);

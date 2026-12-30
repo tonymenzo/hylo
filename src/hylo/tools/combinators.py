@@ -15,13 +15,16 @@ from typing import Any, Callable
 
 from hylo.combinators import (
     agent_critic,
+    agent_divide,
     agent_ensemble,
     agent_filter,
     agent_fixed_point,
     agent_fold,
     agent_map,
+    agent_pipeline,
     agent_race,
     agent_supervisor,
+    agent_verify,
 )
 from hylo.errors import (
     BudgetExceeded,
@@ -398,7 +401,9 @@ class AgentCriticTool(StatelessRuntimeTool):
     output; a critic that says "good enough" does. Common uses: writer
     + editor, code + linter, solution + verifier. Give the two specs
     different ``toolkits`` or ``model`` to keep the critic independent
-    of the generator.
+    of the generator. Set ``keep_generator`` for long work, so one
+    generator keeps its context across rounds; the critic is new each
+    round either way.
     """
 
     generator_spec: dict = RuntimeField(
@@ -415,6 +420,14 @@ class AgentCriticTool(StatelessRuntimeTool):
     timeout_s: float = RuntimeField(
         default=300.0,
         description="Maximum seconds per generator or critic step.",
+    )
+    keep_generator: bool = RuntimeField(
+        default=False,
+        description=(
+            "When true, one generator serves every round and keeps its "
+            "context; it is sent the feedback again each round. Default: a "
+            "fresh generator each round."
+        ),
     )
     runtime_token: str = StateField(description="(internal) caller token.")
 
@@ -434,6 +447,7 @@ class AgentCriticTool(StatelessRuntimeTool):
                 max_iters=int(self.max_iters or 5),
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 300.0)),
                 critiques=critiques,
+                keep_generator=bool(self.keep_generator),
             )
             return {"result": output, "converged": converged, "iters": iters,
                     "critiques": critiques}
@@ -475,6 +489,141 @@ class AgentSupervisorTool(StatelessRuntimeTool):
         return _run_combinator(self.runtime_token, "supervise", run)
 
 
+class AgentPipelineTool(StatelessRuntimeTool):
+    """Run stages in sequence, each a different spec: the first gets
+    ``body``, every later one the output of the stage before. Each stage
+    receives ``{"item": <input>, "task": <body>, "stage": i, "reply_to":
+    ...}`` and replies with its output.
+
+    Use when the steps differ in kind (derive, then check, then write
+    up) and each needs only the result of the one before. ``AgentFold``
+    is for one kind of step over many items. Pass ``trace=True`` to get
+    every stage's output.
+    """
+
+    specs: list = RuntimeField(
+        description=f"Spec templates, one for each stage in order. Each is {_SPEC_HELP}."
+    )
+    body: Any = RuntimeField(description="Input to the first stage; every stage also sees it as ``task``.")
+    timeout_s: float = RuntimeField(default=300.0, description="Maximum seconds for each stage.")
+    trace: bool = RuntimeField(
+        default=False,
+        description="When true, also return ``trace``: ``[body, out_0, ..., final]``.",
+    )
+    runtime_token: str = StateField(description="(internal) caller token.")
+
+    def _run(self) -> dict[str, Any]:
+        specs_in = list(self.specs or [])
+        if not specs_in:
+            return _err("bad_args", "specs must be non-empty")
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            out = agent_pipeline(
+                runtime, caller,
+                [_build_spec(s or {}, label_suffix=str(i + 1)) for i, s in enumerate(specs_in)],
+                self.body,
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 300.0)),
+                trace=True,
+            )
+            return out if self.trace else {"result": out["result"]}
+        return _run_combinator(self.runtime_token, "pipeline", run)
+
+
+class AgentVerifyTool(StatelessRuntimeTool):
+    """An independent check as one call: two or more workers answer the
+    same ``body`` without seeing each other, then a judge says whether
+    their answers agree. Returns ``agree``, the judge's ``notes`` (what
+    differs and by how much) and every worker's ``answers`` untouched.
+
+    The judge receives ``{"item": [answers...], "task": body,
+    "reply_to": ...}`` and replies ``{"agree": bool, "notes": str}``.
+    The check is only as independent as the specs: give the workers
+    different methods, tools or models, and say in the judge's role
+    what counts as agreement (a tolerance, the same conclusion).
+    ``AgentEnsemble`` blends answers into one; this compares them.
+    """
+
+    specs: list = RuntimeField(
+        description=f"Two or more spec templates, one worker each. Each is {_SPEC_HELP}."
+    )
+    body: Any = RuntimeField(description="The task every worker answers.")
+    judge_spec: dict = RuntimeField(
+        description="Spec template for the agent that compares the answers, of the same shape."
+    )
+    timeout_s: float = RuntimeField(
+        default=300.0, description="Maximum seconds for the workers, and again for the judge."
+    )
+    runtime_token: str = StateField(description="(internal) caller token.")
+
+    def _run(self) -> dict[str, Any]:
+        specs_in = list(self.specs or [])
+        if len(specs_in) < 2:
+            return _err("bad_args", "specs must hold at least two worker specs")
+        if not self.judge_spec:
+            return _err("bad_args", "judge_spec is required")
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            return agent_verify(
+                runtime, caller,
+                [_build_spec(s or {}, label_suffix=str(i + 1)) for i, s in enumerate(specs_in)],
+                self.body,
+                _build_spec(self.judge_spec, label_suffix="judge"),
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 300.0)),
+            )
+        return _run_combinator(self.runtime_token, "verify", run)
+
+
+class AgentDivideTool(StatelessRuntimeTool):
+    """Divide, work, combine: a splitter agent turns ``body`` into parts,
+    one worker takes each part in parallel, and a combiner makes one
+    result of theirs. Returns ``result`` (the combiner's), ``parts`` and
+    the workers' ``results``.
+
+    The splitter receives ``{"item": body, "max_parts": n, "reply_to":
+    ...}`` and must reply with a list of parts. Each worker receives
+    ``{"item": part, ...}``; the combiner ``{"item": [results...],
+    "parts": [...], "task": body, ...}``. Use when the task is too large
+    for one agent and you don't know its parts yourself; when you do,
+    ``AgentMap`` over your own list is simpler.
+    """
+
+    splitter_spec: dict = RuntimeField(
+        description=f"Spec template for the agent that lists the parts: {_SPEC_HELP}."
+    )
+    spec: dict = RuntimeField(description="Spec template for each part's worker, of the same shape.")
+    combiner_spec: dict = RuntimeField(
+        description="Spec template for the agent that combines the workers' results."
+    )
+    body: Any = RuntimeField(description="The task to divide.")
+    max_parts: int = RuntimeField(
+        default=16, description="Most parts the splitter may return; more is refused."
+    )
+    max_concurrency: int | None = RuntimeField(
+        default=None, description="Maximum workers at once; omit for all parts at once."
+    )
+    timeout_s: float = RuntimeField(
+        default=300.0, description="Maximum seconds for each step: split, work, combine."
+    )
+    runtime_token: str = StateField(description="(internal) caller token.")
+
+    def _run(self) -> dict[str, Any]:
+        if not self.splitter_spec or not self.spec or not self.combiner_spec:
+            return _err("bad_args", "splitter_spec, spec and combiner_spec are required")
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            return agent_divide(
+                runtime, caller,
+                _build_spec(self.splitter_spec, label_suffix="split"),
+                _build_factory(self.spec),
+                _build_spec(self.combiner_spec, label_suffix="combine"),
+                self.body,
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 300.0)),
+                max_parts=int(self.max_parts or 16),
+                max_concurrency=self.max_concurrency,
+            )
+        return _run_combinator(self.runtime_token, "divide", run)
+
+
 COMBINATOR_TOOL_CLASSES = (
     AgentMapTool,
     AgentFoldTool,
@@ -484,6 +633,9 @@ COMBINATOR_TOOL_CLASSES = (
     AgentEnsembleTool,
     AgentCriticTool,
     AgentSupervisorTool,
+    AgentPipelineTool,
+    AgentVerifyTool,
+    AgentDivideTool,
 )
 
 
