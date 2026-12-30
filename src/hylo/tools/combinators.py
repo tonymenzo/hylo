@@ -23,7 +23,17 @@ from hylo.combinators import (
     agent_race,
     agent_supervisor,
 )
-from hylo.errors import BudgetExceeded, Timeout, ModelDenied, ToolkitDenied, WorkersBusy
+from hylo.errors import (
+    BudgetExceeded,
+    MaxDepthExceeded,
+    ModelDenied,
+    NoSuchAddress,
+    SandboxViolation,
+    Terminated,
+    Timeout,
+    ToolkitDenied,
+    WorkersBusy,
+)
 from hylo.record import AgentSpec
 from hylo.toolbase import parse_toolkits
 from hylo.tools._base import (
@@ -43,8 +53,37 @@ _TERSE_SUFFIX = (
     "in the message's ``reply_to`` field, with the result in ``body``.\n"
     "3. After the send returns ok, you are DONE. Reply with a single "
     "short sentence (one line) confirming completion. Do not narrate "
-    "your reasoning."
+    "your reasoning.\n"
+    "4. Whoever called you waits for that one reply and can grant you "
+    "nothing meanwhile. If a tool you need is missing, say which in "
+    "your reply instead of asking for it."
 )
+
+_SPEC_HELP = (
+    "an object with ``role_prompt`` (required) and, as for Spawn, "
+    "optional ``label``, ``model``, ``engine``, ``tools``, ``toolkits`` "
+    "(drawn from what you hold), ``budget``, ``sandbox_dir`` and "
+    "``permissions``"
+)
+
+
+def _spec_fields(template: dict[str, Any]) -> dict[str, Any]:
+    """What a worker spec template carries besides its prompt and label:
+    the fields ``Spawn`` takes, so a combinator's worker is as
+    configurable as a spawned one. The runtime checks each at spawn
+    (model policy, toolkit grants, sandbox, budget)."""
+    return {
+        "engine": template.get("engine") or "auto",
+        "tools": list(template.get("tools") or []),
+        "llm": template.get("llm") or "default",
+        "model": template.get("model"),
+        "budget": template.get("budget"),
+        "sandbox_dir": template.get("sandbox_dir"),
+        "permissions": dict(template.get("permissions") or {}),
+        # Parsed per spec (inside the tool's error handling) so a
+        # malformed grant surfaces as ``toolkit_denied``, not a crash.
+        "toolkits": parse_toolkits(template.get("toolkits")) or None,
+    }
 
 
 def _build_factory(spec_template: dict[str, Any]) -> Callable[[Any], AgentSpec]:
@@ -60,31 +99,21 @@ def _build_factory(spec_template: dict[str, Any]) -> Callable[[Any], AgentSpec]:
     """
     role_prompt = spec_template.get("role_prompt", "") or ""
     base_label = spec_template.get("label", "") or "worker"
-    tools = list(spec_template.get("tools") or [])
-    llm = spec_template.get("llm", "default")
     initial_message = spec_template.get("initial_message", "") or ""
-    raw_toolkits = spec_template.get("toolkits")
 
     counter = {"n": 0}
 
     def factory(item: Any) -> AgentSpec:
         counter["n"] += 1
-        idx = counter["n"]
-        augmented_role = _safe_format(role_prompt, item=item, value=item) + _TERSE_SUFFIX
-        # Parsed per call (inside the combinator's error handling) so a
-        # malformed grant surfaces as ``toolkit_denied``, not a crash.
-        toolkits = parse_toolkits(raw_toolkits) or None
         return AgentSpec(
-            role_prompt=augmented_role,
-            label=f"{base_label}-{idx}",
-            tools=tools,
-            llm=llm,
-            toolkits=toolkits,
+            role_prompt=_safe_format(role_prompt, item=item, value=item) + _TERSE_SUFFIX,
+            label=f"{base_label}-{counter['n']}",
             initial_message=(
                 _safe_format(initial_message, item=item, value=item)
                 if initial_message
                 else None
             ),
+            **_spec_fields(spec_template),
         )
 
     return factory
@@ -97,20 +126,14 @@ def _build_spec(spec_template: dict[str, Any], label_suffix: str = "") -> AgentS
     so no per-item ``{item}`` interpolation is needed. ``label_suffix``
     is appended to keep parallel workers distinguishable.
     """
-    role_prompt = (spec_template.get("role_prompt", "") or "") + _TERSE_SUFFIX
     label = spec_template.get("label", "") or "worker"
     if label_suffix:
         label = f"{label}-{label_suffix}"
-    tools = list(spec_template.get("tools") or [])
-    llm = spec_template.get("llm", "default")
-    initial_message = spec_template.get("initial_message", "") or None
     return AgentSpec(
-        role_prompt=role_prompt,
+        role_prompt=(spec_template.get("role_prompt", "") or "") + _TERSE_SUFFIX,
         label=label,
-        tools=tools,
-        llm=llm,
-        initial_message=initial_message,
-        toolkits=parse_toolkits(spec_template.get("toolkits")) or None,
+        initial_message=spec_template.get("initial_message", "") or None,
+        **_spec_fields(spec_template),
     )
 
 
@@ -147,12 +170,49 @@ def _timeout_payload(exc: Timeout, stage: str) -> dict[str, Any]:
     return payload
 
 
+# What the runtime refuses at spawn, as the code ``Spawn`` gives for it.
+_REFUSALS: tuple[tuple[type[Exception], str], ...] = (
+    (BudgetExceeded, "budget_exceeded"),
+    (WorkersBusy, "workers_busy"),
+    (ModelDenied, "model_denied"),
+    (ToolkitDenied, "toolkit_denied"),
+    (MaxDepthExceeded, "depth_exceeded"),
+    (SandboxViolation, "invalid_sandbox"),
+    (Terminated, "terminated"),
+    (NoSuchAddress, "no_such_address"),
+    (ValueError, "invalid_argument"),
+)
+
+
+def _run_combinator(
+    token: str, stage: str, run: Callable[[Any, Any], dict[str, Any]]
+) -> dict[str, Any]:
+    """Run one combinator for the agent behind ``token`` and give its
+    result, or the refusal, in the tools' ``{"ok": ...}`` shape."""
+    resolved = resolve_token(token)
+    if resolved is None:
+        return _err("no_runtime", "tool is not bound to a runtime")
+    runtime, caller = resolved
+    if not getattr(runtime, "combinators", True):
+        return _err(
+            "combinators_off",
+            "this session does not serve combinators (runtime.combinators); "
+            "use Spawn, Send and WaitFor, or Call",
+        )
+    try:
+        return {"ok": True, **run(runtime, caller)}
+    except Timeout as e:
+        return _timeout_payload(e, stage=stage)
+    except tuple(kind for kind, _ in _REFUSALS) as e:
+        return _err(next(code for kind, code in _REFUSALS if isinstance(e, kind)), str(e))
+
+
 # ---------- Tool classes ----------
 
 class AgentMapTool(StatelessRuntimeTool):
     """Map a worker spec over a list of items in parallel."""
 
-    spec: dict = RuntimeField(description="Spec template for each worker.")
+    spec: dict = RuntimeField(description=f"Spec template for each worker: {_SPEC_HELP}.")
     items: list = RuntimeField(description="List of items to dispatch.")
     timeout_s: float = RuntimeField(
         default=60.0, description="Maximum seconds to wait for all replies."
@@ -163,30 +223,13 @@ class AgentMapTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
-        factory = _build_factory(self.spec or {})
-        try:
-            result = agent_map(
-                runtime, caller_addr, factory, list(self.items or []),
-                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 120.0)),
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            return {"result": agent_map(
+                runtime, caller, _build_factory(self.spec or {}), list(self.items or []),
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 60.0)),
                 max_concurrency=self.max_concurrency,
-            )
-        except ValueError as e:
-            return _err("invalid_argument", str(e))
-        except Timeout as e:
-            return _timeout_payload(e, stage="gather")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {"ok": True, "result": result}
+            )}
+        return _run_combinator(self.runtime_token, "gather", run)
 
 
 class AgentFoldTool(StatelessRuntimeTool):
@@ -196,7 +239,7 @@ class AgentFoldTool(StatelessRuntimeTool):
     (narration, drift detection, progress UIs). Without ``trace``
     you only see the final accumulator."""
 
-    spec: dict = RuntimeField(description="Spec template for each worker.")
+    spec: dict = RuntimeField(description=f"Spec template for each worker: {_SPEC_HELP}.")
     items: list = RuntimeField(description="List of items to fold.")
     init: Any = RuntimeField(description="Initial accumulator value.")
     timeout_s: float = RuntimeField(default=60.0, description="Maximum seconds.")
@@ -211,98 +254,55 @@ class AgentFoldTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
-        factory = _build_factory(self.spec or {})
-        try:
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
             result = agent_fold(
-                runtime, caller_addr, factory, list(self.items or []),
+                runtime, caller, _build_factory(self.spec or {}), list(self.items or []),
                 init=self.init,
-                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 120.0)),
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 60.0)),
                 trace=bool(self.trace),
             )
-        except Timeout as e:
-            return _timeout_payload(e, stage="gather")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        if isinstance(result, dict) and "trace" in result:
-            return {"ok": True, "result": result["result"], "trace": result["trace"]}
-        return {"ok": True, "result": result}
+            if isinstance(result, dict) and "trace" in result:
+                return {"result": result["result"], "trace": result["trace"]}
+            return {"result": result}
+        return _run_combinator(self.runtime_token, "gather", run)
 
 
 class AgentFilterTool(StatelessRuntimeTool):
     """Filter items by spawning a worker per item and keeping truthy
     verdicts."""
 
-    spec: dict = RuntimeField(description="Spec template for each worker.")
+    spec: dict = RuntimeField(description=f"Spec template for each worker: {_SPEC_HELP}.")
     items: list = RuntimeField(description="List of items to filter.")
     timeout_s: float = RuntimeField(default=60.0, description="Maximum seconds.")
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
-        factory = _build_factory(self.spec or {})
-        try:
-            result = agent_filter(
-                runtime, caller_addr, factory, list(self.items or []),
-                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 120.0)),
-            )
-        except Timeout as e:
-            return _timeout_payload(e, stage="gather")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {"ok": True, "result": result}
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            return {"result": agent_filter(
+                runtime, caller, _build_factory(self.spec or {}), list(self.items or []),
+                timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 60.0)),
+            )}
+        return _run_combinator(self.runtime_token, "gather", run)
 
 
 class AgentFixedPointTool(StatelessRuntimeTool):
     """Iterate a worker spec on its own output until it converges."""
 
-    spec: dict = RuntimeField(description="Spec template for each iteration.")
+    spec: dict = RuntimeField(description=f"Spec template for each iteration: {_SPEC_HELP}.")
     seed: Any = RuntimeField(description="Initial value.")
     max_iters: int = RuntimeField(default=16, description="Maximum iterations.")
     timeout_s: float = RuntimeField(default=600.0, description="Maximum seconds.")
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
-        factory = _build_factory(self.spec or {})
-        try:
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
             value, converged = agent_fixed_point(
-                runtime, caller_addr, factory, self.seed,
+                runtime, caller, _build_factory(self.spec or {}), self.seed,
                 max_iters=int(self.max_iters or 16),
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 600.0)),
             )
-        except Timeout as e:
-            return _err("timeout", str(e))
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {"ok": True, "result": value, "converged": converged}
+            return {"result": value, "converged": converged}
+        return _run_combinator(self.runtime_token, "iterate", run)
 
 
 class AgentRaceTool(StatelessRuntimeTool):
@@ -315,7 +315,7 @@ class AgentRaceTool(StatelessRuntimeTool):
     """
 
     specs: list = RuntimeField(
-        description="List of spec template dicts — one worker per spec."
+        description=f"List of spec templates, one worker per spec. Each is {_SPEC_HELP}."
     )
     body: Any = RuntimeField(description="Body dispatched to every worker.")
     timeout_s: float = RuntimeField(
@@ -325,36 +325,19 @@ class AgentRaceTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
         specs_in = list(self.specs or [])
         if not specs_in:
             return _err("bad_args", "specs must be non-empty")
-        try:
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
             specs = [_build_spec(s or {}, label_suffix=str(i + 1))
                      for i, s in enumerate(specs_in)]
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        try:
             winner_idx, winner_body = agent_race(
-                runtime, caller_addr, specs, self.body,
+                runtime, caller, specs, self.body,
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 60.0)),
             )
-        except Timeout as e:
-            return _timeout_payload(e, stage="race")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {"ok": True, "winner_idx": winner_idx, "result": winner_body}
+            return {"winner_idx": winner_idx, "result": winner_body}
+        return _run_combinator(self.runtime_token, "race", run)
 
 
 class AgentEnsembleTool(StatelessRuntimeTool):
@@ -370,7 +353,7 @@ class AgentEnsembleTool(StatelessRuntimeTool):
     """
 
     specs: list = RuntimeField(
-        description="List of spec template dicts for the parallel workers."
+        description=f"List of spec templates for the parallel workers. Each is {_SPEC_HELP}."
     )
     body: Any = RuntimeField(description="Body dispatched to every worker.")
     aggregator_spec: dict = RuntimeField(
@@ -383,60 +366,46 @@ class AgentEnsembleTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
         specs_in = list(self.specs or [])
         if not specs_in:
             return _err("bad_args", "specs must be non-empty")
         if not self.aggregator_spec:
             return _err("bad_args", "aggregator_spec is required")
-        try:
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
             worker_specs = [_build_spec(s or {}, label_suffix=str(i + 1))
                             for i, s in enumerate(specs_in)]
             agg_spec = _build_spec(self.aggregator_spec, label_suffix="agg")
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        try:
-            result = agent_ensemble(
-                runtime, caller_addr, worker_specs, self.body, agg_spec,
+            return {"result": agent_ensemble(
+                runtime, caller, worker_specs, self.body, agg_spec,
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 120.0)),
-            )
-        except Timeout as e:
-            return _timeout_payload(e, stage="ensemble")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {"ok": True, "result": result}
+            )}
+        return _run_combinator(self.runtime_token, "ensemble", run)
 
 
 class AgentCriticTool(StatelessRuntimeTool):
     """Generator + critic refinement loop. Each iteration, a fresh
     generator (with accumulated critique as ``feedback``) produces an
-    output, a fresh critic reviews it. Stops when the critic returns
-    ``{"ok": true, "notes": ...}`` or after ``max_iters``.
+    output, and a fresh critic reviews it against the task. Stops when
+    the critic returns ``{"ok": true, "notes": ...}`` or after
+    ``max_iters``. Returns the last output with ``converged``, ``iters``
+    and ``critiques`` (every critic's notes, in order).
 
     Critic reply shape: dict ``{"ok": bool, "notes": str}``, JSON string
     of same shape, or plain text starting with ``ok``/``approved``/``lgtm``
     (case-insensitive) for approval. The real shape ``AgentFixedPoint``
     was reaching for — strict equality almost never fires on agent
     output; a critic that says "good enough" does. Common uses: writer
-    + editor, code + linter, solution + verifier.
+    + editor, code + linter, solution + verifier. Give the two specs
+    different ``toolkits`` or ``model`` to keep the critic independent
+    of the generator.
     """
 
     generator_spec: dict = RuntimeField(
-        description="Spec template for the agent that produces drafts."
+        description=f"Spec template for the agent that produces drafts: {_SPEC_HELP}."
     )
     critic_spec: dict = RuntimeField(
-        description="Spec template for the agent that reviews drafts."
+        description="Spec template for the agent that reviews drafts, of the same shape."
     )
     body: Any = RuntimeField(description="Task body handed to the generator.")
     max_iters: int = RuntimeField(
@@ -450,43 +419,25 @@ class AgentCriticTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
         if not self.generator_spec or not self.critic_spec:
             return _err(
                 "bad_args", "generator_spec and critic_spec are required"
             )
-        try:
-            gen_spec = _build_spec(self.generator_spec, label_suffix="gen")
-            crit_spec = _build_spec(self.critic_spec, label_suffix="crit")
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        try:
+
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
+            critiques: list[str] = []
             output, converged, iters = agent_critic(
-                runtime, caller_addr, gen_spec, crit_spec, self.body,
+                runtime, caller,
+                _build_spec(self.generator_spec, label_suffix="gen"),
+                _build_spec(self.critic_spec, label_suffix="crit"),
+                self.body,
                 max_iters=int(self.max_iters or 5),
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 300.0)),
+                critiques=critiques,
             )
-        except Timeout as e:
-            return _timeout_payload(e, stage="critic")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {
-            "ok": True,
-            "result": output,
-            "converged": converged,
-            "iters": iters,
-        }
+            return {"result": output, "converged": converged, "iters": iters,
+                    "critiques": critiques}
+        return _run_combinator(self.runtime_token, "critic", run)
 
 
 class AgentSupervisorTool(StatelessRuntimeTool):
@@ -501,7 +452,7 @@ class AgentSupervisorTool(StatelessRuntimeTool):
     more than fail-fast.
     """
 
-    spec: dict = RuntimeField(description="Spec template for each worker.")
+    spec: dict = RuntimeField(description=f"Spec template for each worker: {_SPEC_HELP}.")
     items: list = RuntimeField(description="List of items to dispatch.")
     max_restarts: int = RuntimeField(
         default=2,
@@ -513,33 +464,15 @@ class AgentSupervisorTool(StatelessRuntimeTool):
     runtime_token: str = StateField(description="(internal) caller token.")
 
     def _run(self) -> dict[str, Any]:
-        resolved = resolve_token(self.runtime_token)
-        if resolved is None:
-            return _err("no_runtime", "tool is not bound to a runtime")
-        runtime, caller_addr = resolved
-        factory = _build_factory(self.spec or {})
-        try:
+        def run(runtime: Any, caller: Any) -> dict[str, Any]:
             out = agent_supervisor(
-                runtime, caller_addr, factory, list(self.items or []),
+                runtime, caller, _build_factory(self.spec or {}), list(self.items or []),
                 max_restarts=int(self.max_restarts or 0),
                 timeout_s=runtime.clip_to_deadline(float(self.timeout_s or 120.0)),
             )
-        except Timeout as e:
-            return _timeout_payload(e, stage="supervise")
-        except BudgetExceeded as e:
-            return _err("budget_exceeded", str(e))
-        except WorkersBusy as e:
-            return _err("workers_busy", str(e))
-        except ModelDenied as e:
-            return _err("model_denied", str(e))
-        except ToolkitDenied as e:
-            return _err("toolkit_denied", str(e))
-        return {
-            "ok": True,
-            "result": out["results"],
-            "restarts": out["restarts"],
-            "failed": out["failed"],
-        }
+            return {"result": out["results"], "restarts": out["restarts"],
+                    "failed": out["failed"]}
+        return _run_combinator(self.runtime_token, "supervise", run)
 
 
 COMBINATOR_TOOL_CLASSES = (

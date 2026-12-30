@@ -8,6 +8,27 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- `runtime.combinators` (on by default; "Combinators" under Advanced in the new-session form). Off, no
+  agent on any engine is served or told of the combinator tools, and a call to one is refused with
+  `combinators_off`. `Call` is a primitive and stays.
+- A combinator's worker spec takes what `Spawn` takes: `model`, `engine`, `budget`, `sandbox_dir` and
+  `permissions`, besides `tools` and `toolkits`. Before, a combinator's workers could not be given a model.
+- `AgentCritic` returns every critic's notes as `critiques`, and the critic receives the task with the
+  output (`task` beside `item`), so it can judge one against the other.
+
+### Fixed
+
+- A combinator whose spawn the runtime refuses for depth, sandbox or a terminated caller returns
+  `depth_exceeded`, `invalid_sandbox` or `terminated`, where it raised; a bad argument is `invalid_argument`.
+- `AgentCritic` and `AgentFixedPoint` end the worker they were waiting on when the wait times out. It was
+  left running.
+- An agent's prompt describes the combinators only when it is served them. An orchestral agent whose tool
+  groups left them out was told of tools it did not have.
+- A combinator's worker is told that its caller waits and can grant it nothing meanwhile, so it reports a
+  missing tool in its reply and does not wait on `RequestToolkits`.
+
 ## [0.4.23] — 2026-12-29
 
 ### Added

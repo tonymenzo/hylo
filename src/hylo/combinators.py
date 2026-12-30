@@ -104,6 +104,17 @@ def _collect(
     return results
 
 
+def _end(runtime: Runtime, worker: Address | None) -> None:
+    """End a worker whose reply never came (a timeout, a refused spawn
+    after it), so a failed combinator leaves no agent running."""
+    if worker is None:
+        return
+    try:
+        runtime.terminate(worker, requested_by="oneshot", cascade=True)
+    except (NoSuchAddress, Terminated):
+        pass
+
+
 def _spawn_collector(runtime: Runtime, parent: Address, label: str) -> Address:
     addr = runtime._spawn(
         parent=parent,
@@ -503,6 +514,7 @@ def agent_critic(
     *,
     max_iters: int = 5,
     timeout_s: float = 600.0,
+    critiques: list[str] | None = None,
 ) -> tuple[Any, bool, int]:
     """Generator + critic refinement loop. Each iteration spawns a fresh
     generator (it sees the accumulated critique as ``feedback``) and a
@@ -514,10 +526,13 @@ def agent_critic(
 
     Generator receives ``{"item": <body>, "feedback": [notes...],
     "reply_to": collector_id}``. Critic receives ``{"item":
-    <generator_output>, "reply_to": collector_id}`` and is expected to
+    <generator_output>, "task": <body>, "reply_to": collector_id}``, so
+    it can judge the output against what was asked, and is expected to
     reply with a dict ``{"ok": bool, "notes": "<text>"}`` or a JSON
     string of the same shape. ``_parse_critic_verdict`` accepts plain
     text starting with ``ok``/``approved``/``lgtm`` as an approval.
+    Every critic's notes, the approving one's included, are appended to
+    ``critiques`` when a list is passed.
 
     The proper shape ``agent_fixed_point`` was reaching for — strict
     equality almost never fires on agent output; a critic that says
@@ -530,6 +545,7 @@ def agent_critic(
     last_output: Any = None
     converged = False
     iters_used = 0
+    live: Address | None = None    # the worker awaited now, to end if the wait fails
     try:
         for i in range(max_iters):
             iters_used = i + 1
@@ -539,7 +555,7 @@ def agent_critic(
                     "capabilities": list(generator_spec.capabilities) + [collector]
                 }
             )
-            gen = runtime._spawn(parent=parent, spec=gen_with_cap)
+            gen = live = runtime._spawn(parent=parent, spec=gen_with_cap)
             _dispatch(
                 runtime=runtime,
                 sender=parent,
@@ -564,12 +580,12 @@ def agent_critic(
                     "capabilities": list(critic_spec.capabilities) + [collector]
                 }
             )
-            crit = runtime._spawn(parent=parent, spec=crit_with_cap)
+            crit = live = runtime._spawn(parent=parent, spec=crit_with_cap)
             _dispatch(
                 runtime=runtime,
                 sender=parent,
                 recipient=crit,
-                body={"item": output, "reply_to": collector.id},
+                body={"item": output, "task": body, "reply_to": collector.id},
             )
             [verdict] = _collect(
                 runtime=runtime,
@@ -578,14 +594,18 @@ def agent_critic(
                 timeout_s=timeout_s,
             )
             runtime.terminate(crit, requested_by="oneshot", cascade=True)
+            live = None
 
             ok, notes = _parse_critic_verdict(verdict)
+            if critiques is not None:
+                critiques.append(notes)
             if ok:
                 converged = True
                 break
             feedback.append(notes)
         return last_output, converged, iters_used
     finally:
+        _end(runtime, live)
         runtime.terminate(collector, requested_by="oneshot")
 
 
@@ -750,6 +770,7 @@ def agent_fixed_point(
     collector = _spawn_collector(runtime, parent, label="fix-collector")
     current = seed
     converged = False
+    worker: Address | None = None
     try:
         for _ in range(max_iters):
             spec = spec_factory(current)
@@ -776,6 +797,7 @@ def agent_fixed_point(
             runtime.terminate(
                 worker, requested_by="oneshot", cascade=True
             )
+            worker = None
             if eq(reply, current):
                 current = reply
                 converged = True
@@ -783,4 +805,5 @@ def agent_fixed_point(
             current = reply
         return current, converged
     finally:
+        _end(runtime, worker)
         runtime.terminate(collector, requested_by="oneshot")

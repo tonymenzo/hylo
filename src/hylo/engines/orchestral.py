@@ -571,6 +571,10 @@ def make_orchestral_engine_factory(
         if getattr(runtime, "models", None) is not None and "models" in registry and "models" not in tool_names:
             tool_names.append("models")
         tools = build_tools(record.token, tool_names, registry)
+        if not getattr(runtime, "combinators", True):
+            from hylo.tools.combinators import COMBINATOR_TOOL_CLASSES
+
+            tools = [t for t in tools if not isinstance(t, COMBINATOR_TOOL_CLASSES)]
         check_tool_names(tools)
         # One event log per agent: the mount announces its toolkits there,
         # and the engine streams into it.

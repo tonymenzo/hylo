@@ -596,6 +596,12 @@ tools, so agents can invoke them on their own subtrees:
 | `agent_ensemble`    | Best-of-N: gather all replies, synthesize via an aggregator  |
 | `agent_critic`      | Generator/critic refinement loop with principled termination |
 
+As tools they are `AgentMap`, `AgentFold`, `AgentFilter`, `AgentFixedPoint`, `AgentRace`,
+`AgentEnsemble`, `AgentCritic` and `AgentSupervisor`. Each takes a worker spec with the fields `Spawn`
+takes (`role_prompt`, `model`, `engine`, `tools`, `toolkits`, `budget`, ...), so a worker's toolkits are
+drawn from the caller's and its model is the caller's choice. `runtime.combinators: false` in a config
+(or "Combinators" under Advanced in the web form) serves them to no agent.
+
 For large maps, set `max_concurrency` to limit active workers while preserving
 input order. The same option is available on the `AgentMap` tool:
 

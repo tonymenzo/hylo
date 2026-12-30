@@ -353,6 +353,7 @@ class ClaudeAgentEngine:
                     record.token,
                     include_toolkits=getattr(runtime, "toolbase", None) is not None,
                     include_models=getattr(runtime, "models", None) is not None,
+                    include_combinators=getattr(runtime, "combinators", True),
                 )
             except Exception:
                 in_process_server = None
@@ -399,10 +400,12 @@ class ClaudeAgentEngine:
                 "Spawn", "Send", "Recv", "WaitFor",
                 "Terminate", "Introduce", "ListInbox",
                 "Peek", "Call",
-                "AgentMap", "AgentFold", "AgentFilter",
-                "AgentFixedPoint",
-                "AgentRace", "AgentEnsemble", "AgentCritic",
-                "AgentSupervisor",
+                *((
+                    "AgentMap", "AgentFold", "AgentFilter",
+                    "AgentFixedPoint",
+                    "AgentRace", "AgentEnsemble", "AgentCritic",
+                    "AgentSupervisor",
+                ) if getattr(runtime, "combinators", True) else ()),
             ):
                 bridged_tools.append(f"mcp__hylo__{short}")
             if getattr(runtime, "toolbase", None) is not None:

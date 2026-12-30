@@ -780,7 +780,9 @@
     $("#adv-wait").placeholder = show(d.max_wait_s, "1800");
     $("#adv-output").placeholder = show(d.tool_output_max_chars, "40000");
     for (const seg of document.querySelectorAll("#advanced .seg[data-adv]")) {
-      if (!seg.dataset.touched) setSeg(seg, String(d[seg.dataset.adv] === true));
+      // A setting the preset leaves out shows hylo's default for it.
+      const value = d[seg.dataset.adv];
+      if (!seg.dataset.touched) setSeg(seg, String(typeof value === "boolean" ? value : seg.dataset.default === "true"));
     }
   }
 
@@ -1539,7 +1541,7 @@
     for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => setView(b.dataset.view));
     Composer.wire();
     wireHarness();
-    for (const b of document.querySelectorAll("#adv-approve button, #adv-scripts button")) b.addEventListener("click", () => {
+    for (const b of document.querySelectorAll("#adv-approve button, #adv-scripts button, #adv-combinators button")) b.addEventListener("click", () => {
       b.parentElement.dataset.touched = "1";
       setSeg(b.parentElement, b.dataset.value);
     });

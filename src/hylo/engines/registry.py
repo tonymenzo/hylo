@@ -12,8 +12,9 @@ Default groups:
   wait_for, terminate, introduce, list_inbox).
 - ``"mailbox"`` — send, recv, list_inbox and peek. The orchestral engine
   adds it to every agent, so an agent can always reply.
-- ``"combinator"`` — the four FP-style combinator tools (agent_map,
-  agent_fold, agent_filter, agent_fixed_point).
+- ``"combinator"`` — the combinator tools (``COMBINATOR_TOOL_CLASSES``:
+  map, fold, filter, fixed point, race, ensemble, critic, supervisor).
+  Served to no agent while ``runtime.combinators`` is off.
 - ``"toolkit"`` — toolbase curation (tool_catalog, grant_toolkits,
   request_toolkits). Added automatically when the runtime has toolbase
   configured.

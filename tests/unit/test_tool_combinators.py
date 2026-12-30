@@ -249,19 +249,119 @@ def test_race_tool_requires_specs():
     tool.specs = []
     tool.body = "anything"
     tool.timeout_s = 1.0
-    # An invalid token check would short-circuit first; use a real-ish
-    # path by routing past resolve_token: easier to just assert the
-    # error code on the empty-specs path with a fake token — resolve
-    # fires before specs are inspected, so we test the specs guard via
-    # the per-class _run after stubbing the token check.
-    # Test indirectly: with a fake token, no_runtime fires (intended).
+    # The arguments are checked before anything is spawned.
     result = tool._run()
     assert result["ok"] is False
-    assert result["code"] == "no_runtime"
+    assert result["code"] == "bad_args"
 
 
-# Helper unused — kept for reference but the simpler set-attr-then-call
-# path above works fine.
+def test_a_spec_template_carries_what_spawn_takes():
+    from hylo.tools.combinators import _build_factory, _build_spec
+
+    template = {"role_prompt": "w", "label": "probe", "model": "claude/sonnet", "engine": "claude_agent",
+                "budget": 1.5, "sandbox_dir": "work", "permissions": {"Bash": "deny"}, "tools": ["filesystem"]}
+    for spec in (_build_spec(template, "1"), _build_factory(template)("item")):
+        assert spec.label == "probe-1" and spec.role_prompt.startswith("w")
+        assert (spec.model, spec.engine, spec.budget, spec.sandbox_dir) == ("claude/sonnet", "claude_agent", 1.5, "work")
+        assert spec.permissions == {"Bash": "deny"} and spec.tools == ["filesystem"]
+    # A worker cannot be granted more while its caller waits, and is told so.
+    assert "say which in your reply" in _build_spec(template).role_prompt
+
+
+def test_a_refused_spawn_is_a_result_not_an_exception():
+    reg = BehaviorRegistry()
+    reg.register("root", lambda *_a, **_k: "idle")
+    rt = Runtime(engine_factory=reg.factory(), max_depth=0)
+    token = rt.record_for(rt.root(AgentSpec(role_prompt="root"))).token
+    tool = AgentMapTool(runtime_token=token)
+    tool.spec, tool.items, tool.timeout_s = {"role_prompt": "w"}, [1], 2.0
+    assert tool._run()["code"] == "depth_exceeded"
+    rt.shutdown()
+    rt = _runtime_with("w", _reply_with(lambda b: b))
+    critic = AgentCriticTool(runtime_token=rt.record_for(rt.root(AgentSpec(role_prompt="root"))).token)
+    critic.generator_spec = critic.critic_spec = {"role_prompt": "w"}
+    critic.body, critic.max_iters, critic.timeout_s = "x", -1, 2.0
+    assert critic._run()["code"] == "invalid_argument"
+    rt.shutdown()
+
+
+def test_with_combinators_off_a_call_is_refused_and_none_is_served():
+    from hylo.mcp_in_process import orchestration_targets
+    from hylo.prompts import build_system_prompt
+
+    rt = _runtime_with("sq", _reply_with(lambda b: b["item"]))
+    root = rt.root(AgentSpec(role_prompt="root"))
+    record = rt.record_for(root)
+    assert "AgentMap(" in build_system_prompt(record, rt, "orchestral")
+    assert "AgentMap" in dict(orchestration_targets(True))
+    rt.combinators = False
+    tool = AgentMapTool(runtime_token=record.token)
+    tool.spec, tool.items, tool.timeout_s = {"role_prompt": "sq"}, [1], 2.0
+    result = tool._run()
+    assert result["ok"] is False and result["code"] == "combinators_off"
+    assert not [r for r in rt._records.values() if r.parent is not None]   # nothing was spawned
+    names = dict(orchestration_targets(False))
+    assert "Call" in names and "Spawn" in names and not [n for n in names if n.startswith("Agent")]
+    for engine in ("orchestral", "claude_agent", "codex"):
+        assert "AgentMap" not in build_system_prompt(record, rt, engine)
+    rt.shutdown()
+
+
+def test_the_prompt_names_combinators_only_to_an_agent_served_them():
+    from hylo.prompts import build_system_prompt
+
+    rt = _runtime_with("sq", _reply_with(lambda b: b["item"]))
+    record = rt.record_for(rt.root(AgentSpec(role_prompt="root", tools=["primitive", "filesystem"])))
+    assert "AgentMap" not in build_system_prompt(record, rt, "orchestral")
+    # The other engines serve every agent the same tools.
+    assert "AgentCritic(" in build_system_prompt(record, rt, "claude_agent")
+    rt.shutdown()
+
+
+def test_the_critic_sees_the_task_and_its_notes_come_back():
+    seen = []
+
+    def critic(body):
+        seen.append(body.get("task"))
+        return {"ok": len(seen) > 1, "notes": f"round {len(seen)}"}
+
+    rt = _runtime_with_roles({"gen": _reply_with(lambda b: f"draft {len(b['feedback'])}"), "crit": _reply_with(critic)})
+    token = rt.record_for(rt.root(AgentSpec(role_prompt="root"))).token
+    tool = AgentCriticTool(runtime_token=token)
+    tool.generator_spec, tool.critic_spec = {"role_prompt": "gen"}, {"role_prompt": "crit"}
+    tool.body, tool.max_iters, tool.timeout_s = "the task", 3, 5.0
+    result = tool._run()
+    assert result["ok"] and result["converged"] and result["iters"] == 2 and result["result"] == "draft 1"
+    assert result["critiques"] == ["round 1", "round 2"] and seen == ["the task", "the task"]
+    rt.shutdown()
+
+
+def test_a_critic_that_times_out_leaves_no_worker_running():
+    rt = _runtime_with_roles({"gen": lambda *_a, **_k: "silent"})
+    token = rt.record_for(rt.root(AgentSpec(role_prompt="root"))).token
+    tool = AgentCriticTool(runtime_token=token)
+    tool.generator_spec, tool.critic_spec = {"role_prompt": "gen"}, {"role_prompt": "gen"}
+    tool.body, tool.max_iters, tool.timeout_s = "x", 2, 0.5
+    result = tool._run()
+    assert result["code"] == "timeout" and result["stage"] == "critic"
+    assert [r.status for r in rt._records.values() if r.parent is not None] == ["terminated", "terminated"]
+    rt.shutdown()
+
+
+def test_the_hub_takes_the_combinators_switch():
+    import pytest
+
+    from hylo.config import RuntimeConfig
+    from hylo.web.hub import HubError, apply_advanced
+
+    assert RuntimeConfig().combinators is True
+    config = {"runtime": {}, "root": {}}
+    apply_advanced(config, {"combinators": False})
+    assert config["runtime"]["combinators"] is False
+    with pytest.raises(HubError):
+        apply_advanced({"runtime": {}, "root": {}}, {"combinators": "off"})
+
+
 class _ToolStub:
     def __init__(self, token, **kw):
         self.runtime_token = token

@@ -172,6 +172,9 @@ class Runtime:
         # Engines that can show a reply as it is written do so
         # (``runtime.stream_replies``); False gives whole messages.
         self.stream_replies: bool = True
+        # Whether agents are served the combinator tools
+        # (``runtime.combinators``).
+        self.combinators: bool = True
         # Model catalog + policy (``hylo.models``): resolves each
         # spec's model choice to engine / LLM / provider model and
         # refuses what the session doesn't allow. ``None``: specs pass

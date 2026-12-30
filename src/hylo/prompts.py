@@ -104,7 +104,7 @@ def _sandbox(record: "AgentRecord", runtime: "Runtime") -> str:
     return str(path) if path else "(none)"
 
 
-_SECTION = re.compile(r"<!-- (spawn|nospawn|root|worker) -->\n?(.*?)<!-- /\1 -->\n?", re.S)
+_SECTION = re.compile(r"<!-- (spawn|nospawn|root|worker|combinator) -->\n?(.*?)<!-- /\1 -->\n?", re.S)
 
 
 def can_spawn(record: "AgentRecord", runtime: "Runtime") -> bool:
@@ -112,10 +112,23 @@ def can_spawn(record: "AgentRecord", runtime: "Runtime") -> bool:
     return record.depth < getattr(runtime, "max_depth", 3)
 
 
-def _for_capability(text: str, spawn: bool, root: bool = True) -> str:
-    """Keep the sections for what the agent can do: `spawn` (it can create agents) or `nospawn`, and `root`
-    (it has no parent, so it serves itself) or `worker` (it asks its parent)."""
-    keep = {"spawn": spawn, "nospawn": not spawn, "root": root, "worker": not root}
+def has_combinators(record: "AgentRecord", runtime: "Runtime", engine: str) -> bool:
+    """Whether this agent is served the combinator tools: the session has them on
+    (``runtime.combinators``) and, on the orchestral engine, its tool groups hold them."""
+    if not getattr(runtime, "combinators", True):
+        return False
+    if engine != "orchestral":
+        return True
+    from hylo.engines.orchestral import DEFAULT_TOOL_GROUPS_FOR_AGENTS
+
+    return bool({"combinator", "all"} & set(record.spec.tools or DEFAULT_TOOL_GROUPS_FOR_AGENTS))
+
+
+def _for_capability(text: str, spawn: bool, root: bool = True, combinator: bool = True) -> str:
+    """Keep the sections for what the agent can do: `spawn` (it can create agents) or `nospawn`, `root`
+    (it has no parent, so it serves itself) or `worker` (it asks its parent), and `combinator` (it is
+    served the combinator tools)."""
+    keep = {"spawn": spawn, "nospawn": not spawn, "root": root, "worker": not root, "combinator": combinator}
     while _SECTION.search(text):
         text = _SECTION.sub(lambda m: m.group(2) if keep[m.group(1)] else "", text)
     return text
@@ -135,7 +148,7 @@ def build_system_prompt(record: "AgentRecord", runtime: "Runtime", engine: str) 
         sandbox=_sandbox(record, runtime),
     )
     root = record.parent is None
-    prompt = _for_capability(prompt, spawn, root)
+    prompt = _for_capability(prompt, spawn, root, has_combinators(record, runtime, engine))
     hub = getattr(runtime, "toolbase", None)
     if hub is not None:
         from hylo.toolbase import TOOLKIT_GUIDANCE, held_brief, toolkit_brief
