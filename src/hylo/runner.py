@@ -140,6 +140,7 @@ def build_runtime(
         tool_output_max_chars=config.runtime.tool_output_max_chars,
     )
     runtime.stream_replies = bool(config.runtime.stream_replies)
+    runtime.combinators = bool(config.runtime.combinators)
     runtime.auto_mode = bool(config.runtime.auto_approve)
     runtime.script_calls = None
     if config.runtime.script_tool_calls and hub is not None:

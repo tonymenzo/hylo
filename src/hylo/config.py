@@ -88,6 +88,11 @@ class RuntimeConfig(BaseModel):
     # second), not only when each message is complete. False: whole
     # messages, as before 0.3.6. The record holds the same text either way.
     stream_replies: bool = True
+    # Serve the combinator tools (AgentMap, AgentCritic, ...) to agents
+    # that may spawn. False: no agent is served or told of them, on any
+    # engine, and a call to one is refused. ``Call`` is a primitive and
+    # stays.
+    combinators: bool = True
 
 
 class LLMConfig(BaseModel):

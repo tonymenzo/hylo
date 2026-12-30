@@ -24,16 +24,7 @@ import asyncio
 import json
 from typing import Any
 
-from hylo.tools.combinators import (
-    AgentCriticTool,
-    AgentSupervisorTool,
-    AgentEnsembleTool,
-    AgentFilterTool,
-    AgentFixedPointTool,
-    AgentFoldTool,
-    AgentMapTool,
-    AgentRaceTool,
-)
+from hylo.tools.combinators import COMBINATOR_TOOL_CLASSES
 from hylo.tools.primitives import (
     CallTool,
     IntroduceTool,
@@ -67,14 +58,7 @@ _TOOL_TARGETS: list[tuple[str, type]] = [
     ("ListInbox", ListInboxTool),
     ("Peek", PeekTool),
     ("Call", CallTool),
-    ("AgentMap", AgentMapTool),
-    ("AgentFold", AgentFoldTool),
-    ("AgentFilter", AgentFilterTool),
-    ("AgentFixedPoint", AgentFixedPointTool),
-    ("AgentRace", AgentRaceTool),
-    ("AgentEnsemble", AgentEnsembleTool),
-    ("AgentCritic", AgentCriticTool),
-    ("AgentSupervisor", AgentSupervisorTool),
+    *((cls.get_name(), cls) for cls in COMBINATOR_TOOL_CLASSES),
 ]
 
 # Toolkit curation tools — served only when the runtime has toolbase
@@ -101,8 +85,17 @@ MODEL_TOOL_NAMES: tuple[str, ...] = tuple(n for n, _ in _MODEL_TARGETS)
 _HIDDEN_FIELDS = frozenset({"runtime_token", "cost"})
 
 
+def orchestration_targets(combinators: bool = True) -> list[tuple[str, type]]:
+    """The orchestration tools served over MCP, without the combinators
+    when the session has them off (``runtime.combinators``)."""
+    if combinators:
+        return list(_TOOL_TARGETS)
+    return [(name, cls) for name, cls in _TOOL_TARGETS if cls not in COMBINATOR_TOOL_CLASSES]
+
+
 def build_in_process_mcp_server(
-    token: str, *, include_toolkits: bool = False, include_models: bool = False
+    token: str, *, include_toolkits: bool = False, include_models: bool = False,
+    include_combinators: bool = True,
 ) -> Any | None:
     """Return an ``McpSdkServerConfig`` (the SDK's in-process server
     handle) for hylo's orchestration tools, bound to ``token``.
@@ -116,7 +109,7 @@ def build_in_process_mcp_server(
         return None
 
     targets = (
-        _TOOL_TARGETS
+        orchestration_targets(include_combinators)
         + (_TOOLKIT_TARGETS if include_toolkits else [])
         + (_MODEL_TARGETS if include_models else [])
     )

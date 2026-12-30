@@ -156,6 +156,8 @@ ADVANCED_LIMITS = {
     "max_wait_s": (0, 24 * 3600),             # one wait; 0 is uncapped
     "tool_output_max_chars": (0, 10_000_000), # a tool result handed to a model; 0 is uncapped
 }
+# Its on/off settings, each a key of ``runtime`` too.
+ADVANCED_SWITCHES = ("auto_approve", "script_tool_calls", "combinators")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}\Z")
 
 
@@ -164,7 +166,7 @@ def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
     Every value is checked here; nothing is taken as a path or a command."""
     if advanced is None:
         return
-    if not isinstance(advanced, dict) or set(advanced) - {"model", "auto_approve", "script_tool_calls", *ADVANCED_LIMITS}:
+    if not isinstance(advanced, dict) or set(advanced) - {"model", *ADVANCED_SWITCHES, *ADVANCED_LIMITS}:
         raise HubError("advanced: unknown setting")
     runtime = config.get("runtime") if isinstance(config.get("runtime"), dict) else {}
     root = config.get("root") if isinstance(config.get("root"), dict) else {}
@@ -175,14 +177,11 @@ def apply_advanced(config: dict[str, Any], advanced: Any) -> None:
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise HubError(f"advanced: {key} must be a whole number from {low} to {high}")
         runtime[key] = value
-    if advanced.get("auto_approve") is not None:
-        if not isinstance(advanced["auto_approve"], bool):
-            raise HubError("advanced: auto_approve must be true or false")
-        runtime["auto_approve"] = advanced["auto_approve"]
-    if advanced.get("script_tool_calls") is not None:
-        if not isinstance(advanced["script_tool_calls"], bool):
-            raise HubError("advanced: script_tool_calls must be true or false")
-        runtime["script_tool_calls"] = advanced["script_tool_calls"]
+    for key in ADVANCED_SWITCHES:
+        if advanced.get(key) is not None:
+            if not isinstance(advanced[key], bool):
+                raise HubError(f"advanced: {key} must be true or false")
+            runtime[key] = advanced[key]
     if advanced.get("model") is not None:
         # Free text, for an engine hylo lists no models for. The form's
         # model control goes through ``Harness.apply``, which checks it
@@ -378,10 +377,9 @@ def preset_details(path: Path) -> dict[str, Any]:
                        *((key, runtime.get(key)) for key in ADVANCED_LIMITS if key != "max_depth")):
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             out[key] = value
-    if isinstance(runtime.get("auto_approve"), bool):
-        out["auto_approve"] = runtime["auto_approve"]
-    if isinstance(runtime.get("script_tool_calls"), bool):
-        out["script_tool_calls"] = runtime["script_tool_calls"]
+    for key in ADVANCED_SWITCHES:
+        if isinstance(runtime.get(key), bool):
+            out[key] = runtime[key]
     out["toolkits"] = _toolkit_items(root.get("toolkits"))
     if isinstance(root.get("toolbase_loadout"), str):
         out["loadout"] = root["toolbase_loadout"]

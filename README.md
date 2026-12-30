@@ -595,6 +595,16 @@ tools, so agents can invoke them on their own subtrees:
 | `agent_race`        | Speculative execution: first reply wins, losers terminated   |
 | `agent_ensemble`    | Best-of-N: gather all replies, synthesize via an aggregator  |
 | `agent_critic`      | Generator/critic refinement loop with principled termination |
+| `agent_supervisor`  | A map whose failed workers are restarted                     |
+| `agent_pipeline`    | Stages in sequence, each a different spec                    |
+| `agent_verify`      | Independent answers compared by a judge: agree or not        |
+| `agent_divide`      | A splitter lists the parts, workers take them, one combines  |
+
+As tools they are `AgentMap`, `AgentFold`, `AgentFilter`, `AgentFixedPoint`, `AgentRace`,
+`AgentEnsemble`, `AgentCritic`, `AgentSupervisor`, `AgentPipeline`, `AgentVerify` and `AgentDivide`. Each takes a worker spec with the fields `Spawn`
+takes (`role_prompt`, `model`, `engine`, `tools`, `toolkits`, `budget`, ...), so a worker's toolkits are
+drawn from the caller's and its model is the caller's choice. `runtime.combinators: false` in a config
+(or "Combinators" under Advanced in the web form) serves them to no agent.
 
 For large maps, set `max_concurrency` to limit active workers while preserving
 input order. The same option is available on the `AgentMap` tool:

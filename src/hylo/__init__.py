@@ -29,6 +29,9 @@ from hylo.combinators import (
     agent_map,
     agent_race,
     agent_supervisor,
+    agent_pipeline,
+    agent_verify,
+    agent_divide,
 )
 from hylo.envelope import Envelope
 from hylo.errors import (
@@ -83,6 +86,9 @@ __all__ = [
     "agent_ensemble",
     "agent_critic",
     "agent_supervisor",
+    "agent_pipeline",
+    "agent_verify",
+    "agent_divide",
     # Tools
     "build_primitive_tools",
     "build_combinator_tools",

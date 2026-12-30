@@ -117,7 +117,7 @@ class McpHttpServer:
 
         from hylo.mcp_in_process import (
             _HIDDEN_FIELDS,
-            _TOOL_TARGETS,
+            orchestration_targets,
             _MODEL_TARGETS,
             _TOOLKIT_TARGETS,
             _build_input_schema,
@@ -125,7 +125,7 @@ class McpHttpServer:
         )
 
         hylo_tools: dict[str, type] = {}
-        for name, cls in _TOOL_TARGETS:
+        for name, cls in orchestration_targets(getattr(self._runtime, "combinators", True)):
             hylo_tools.setdefault(name, cls)
         if getattr(self._runtime, "toolbase", None) is not None:
             for name, cls in _TOOLKIT_TARGETS:

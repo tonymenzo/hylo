@@ -63,18 +63,21 @@ def _collect(
     collector: Address,
     expected_senders: list[Address],
     timeout_s: float,
+    since_seq: int = 0,
 ) -> list[Any]:
     """Wait for one reply from each ``expected_senders``, return their
     bodies in the same order. Raises ``Timeout`` (with ``workers``,
     ``received``, ``expected``, ``partial`` attached for the tool
-    wrapper to surface) if not all replies are in by the deadline."""
+    wrapper to surface) if not all replies are in by the deadline.
+    ``since_seq`` skips what the collector already holds, for a sender
+    that replies more than once (``_last_seq``)."""
     record = runtime.record_for(collector)
     results: list[Any] = [None] * len(expected_senders)
     received: list[bool] = [False] * len(expected_senders)
     sender_to_idx = {sender: idx for idx, sender in enumerate(expected_senders)}
     remaining_count = len(expected_senders)
     deadline = time.monotonic() + timeout_s
-    cursor = 0
+    cursor = since_seq
     while remaining_count:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -102,6 +105,41 @@ def _collect(
             received[idx] = True
             remaining_count -= 1
     return results
+
+
+def _last_seq(runtime: Runtime, collector: Address) -> int:
+    """The seq of the newest message the collector holds (0: none)."""
+    inbox = runtime.record_for(collector).inbox
+    held = inbox.read(since_seq=0, max_n=max(1, len(inbox)), timeout_s=0.0)
+    return max((env.seq for env in held), default=0)
+
+
+def _ask(
+    runtime: Runtime, parent: Address, collector: Address, worker: Address,
+    body: dict[str, Any], timeout_s: float,
+) -> Any:
+    """Send ``body`` to ``worker`` and wait for its next reply."""
+    seen = _last_seq(runtime, collector)
+    _dispatch(runtime=runtime, sender=parent, recipient=worker,
+              body={**body, "reply_to": collector.id})
+    [reply] = _collect(runtime=runtime, collector=collector, expected_senders=[worker],
+                       timeout_s=timeout_s, since_seq=seen)
+    return reply
+
+
+def _with(spec: AgentSpec, collector: Address) -> AgentSpec:
+    return spec.model_copy(update={"capabilities": list(spec.capabilities) + [collector]})
+
+
+def _end(runtime: Runtime, worker: Address | None) -> None:
+    """End a worker whose reply never came (a timeout, a refused spawn
+    after it), so a failed combinator leaves no agent running."""
+    if worker is None:
+        return
+    try:
+        runtime.terminate(worker, requested_by="oneshot", cascade=True)
+    except (NoSuchAddress, Terminated):
+        pass
 
 
 def _spawn_collector(runtime: Runtime, parent: Address, label: str) -> Address:
@@ -466,32 +504,31 @@ def agent_ensemble(
         runtime.terminate(collector, requested_by="oneshot")
 
 
-def _parse_critic_verdict(verdict: Any) -> tuple[bool, str]:
-    """Tolerantly extract ``(ok, notes)`` from a critic's reply.
-
-    Accepts a dict (``{"ok": bool, "notes": str}``), a JSON string of
-    the same shape, or plain text starting with ``ok`` / ``approved`` /
-    ``lgtm`` (case-insensitive). Anything else is treated as a
-    not-yet-approved verdict whose notes are the raw text.
-    """
+def _parse_verdict(verdict: Any, key: str, words: tuple[str, ...]) -> tuple[bool, str]:
+    """Tolerantly extract ``(yes, notes)`` from a judging agent's reply:
+    a dict (``{key: bool, "notes": str}``), a JSON string of the same
+    shape, or plain text starting with one of ``words``
+    (case-insensitive). Anything else is a "no" whose notes are the raw
+    text."""
     if isinstance(verdict, dict):
-        return bool(verdict.get("ok", False)), str(verdict.get("notes", ""))
+        return bool(verdict.get(key, False)), str(verdict.get("notes", ""))
     if isinstance(verdict, str):
         import json as _json
         try:
             parsed = _json.loads(verdict)
             if isinstance(parsed, dict):
-                return (
-                    bool(parsed.get("ok", False)),
-                    str(parsed.get("notes", "")),
-                )
+                return bool(parsed.get(key, False)), str(parsed.get("notes", ""))
         except (ValueError, TypeError):
             pass
-        stripped = verdict.strip().lower()
-        if stripped.startswith(("ok", "approved", "lgtm")):
-            return True, verdict
-        return False, verdict
+        return verdict.strip().lower().startswith(words), verdict
     return False, str(verdict)
+
+
+def _parse_critic_verdict(verdict: Any) -> tuple[bool, str]:
+    """``(ok, notes)`` from a critic's reply: ``{"ok": bool, "notes":
+    str}``, its JSON, or text starting with ``ok`` / ``approved`` /
+    ``lgtm``."""
+    return _parse_verdict(verdict, "ok", ("ok", "approved", "lgtm"))
 
 
 def agent_critic(
@@ -503,6 +540,8 @@ def agent_critic(
     *,
     max_iters: int = 5,
     timeout_s: float = 600.0,
+    critiques: list[str] | None = None,
+    keep_generator: bool = False,
 ) -> tuple[Any, bool, int]:
     """Generator + critic refinement loop. Each iteration spawns a fresh
     generator (it sees the accumulated critique as ``feedback``) and a
@@ -514,10 +553,17 @@ def agent_critic(
 
     Generator receives ``{"item": <body>, "feedback": [notes...],
     "reply_to": collector_id}``. Critic receives ``{"item":
-    <generator_output>, "reply_to": collector_id}`` and is expected to
+    <generator_output>, "task": <body>, "reply_to": collector_id}``, so
+    it can judge the output against what was asked, and is expected to
     reply with a dict ``{"ok": bool, "notes": "<text>"}`` or a JSON
     string of the same shape. ``_parse_critic_verdict`` accepts plain
     text starting with ``ok``/``approved``/``lgtm`` as an approval.
+    Every critic's notes, the approving one's included, are appended to
+    ``critiques`` when a list is passed.
+
+    With ``keep_generator`` one generator serves every round, so it
+    keeps what it learned (files read, work done) and is sent only the
+    feedback again. The critic is always new, so each review is fresh.
 
     The proper shape ``agent_fixed_point`` was reaching for — strict
     equality almost never fires on agent output; a critic that says
@@ -530,33 +576,19 @@ def agent_critic(
     last_output: Any = None
     converged = False
     iters_used = 0
+    live: Address | None = None    # the worker awaited now, to end if the wait fails
+    kept: Address | None = None    # the one generator, with keep_generator
     try:
         for i in range(max_iters):
             iters_used = i + 1
 
-            gen_with_cap = generator_spec.model_copy(
-                update={
-                    "capabilities": list(generator_spec.capabilities) + [collector]
-                }
-            )
-            gen = runtime._spawn(parent=parent, spec=gen_with_cap)
-            _dispatch(
-                runtime=runtime,
-                sender=parent,
-                recipient=gen,
-                body={
-                    "item": body,
-                    "feedback": list(feedback),
-                    "reply_to": collector.id,
-                },
-            )
-            [output] = _collect(
-                runtime=runtime,
-                collector=collector,
-                expected_senders=[gen],
-                timeout_s=timeout_s,
-            )
-            runtime.terminate(gen, requested_by="oneshot", cascade=True)
+            gen = live = kept or runtime._spawn(parent=parent, spec=_with(generator_spec, collector))
+            if keep_generator:
+                kept = gen
+            output = _ask(runtime, parent, collector, gen,
+                          {"item": body, "feedback": list(feedback)}, timeout_s)
+            if not keep_generator:
+                runtime.terminate(gen, requested_by="oneshot", cascade=True)
             last_output = output
 
             crit_with_cap = critic_spec.model_copy(
@@ -564,12 +596,12 @@ def agent_critic(
                     "capabilities": list(critic_spec.capabilities) + [collector]
                 }
             )
-            crit = runtime._spawn(parent=parent, spec=crit_with_cap)
+            crit = live = runtime._spawn(parent=parent, spec=crit_with_cap)
             _dispatch(
                 runtime=runtime,
                 sender=parent,
                 recipient=crit,
-                body={"item": output, "reply_to": collector.id},
+                body={"item": output, "task": body, "reply_to": collector.id},
             )
             [verdict] = _collect(
                 runtime=runtime,
@@ -578,14 +610,162 @@ def agent_critic(
                 timeout_s=timeout_s,
             )
             runtime.terminate(crit, requested_by="oneshot", cascade=True)
+            live = None
 
             ok, notes = _parse_critic_verdict(verdict)
+            if critiques is not None:
+                critiques.append(notes)
             if ok:
                 converged = True
                 break
             feedback.append(notes)
         return last_output, converged, iters_used
     finally:
+        _end(runtime, live)
+        _end(runtime, kept)
+        runtime.terminate(collector, requested_by="oneshot")
+
+
+def agent_pipeline(
+    runtime: Runtime,
+    parent: Address,
+    specs: Sequence[AgentSpec],
+    body: Any,
+    *,
+    timeout_s: float = 300.0,
+    trace: bool = False,
+) -> Any:
+    """Stages in sequence, each a different spec: the first receives
+    ``body``, every later one the output of the stage before it.
+
+    Stage ``i`` receives ``{"item": <input>, "task": <body>, "stage":
+    i, "reply_to": collector_id}`` and replies with its output.
+    ``agent_fold`` varies the item under one spec; this varies the spec
+    over one item. ``timeout_s`` is for each stage. With ``trace``
+    returns ``{"result": final, "trace": [body, out_0, ..., final]}``.
+    """
+    stages = list(specs)
+    if not stages:
+        raise ValueError("agent_pipeline requires at least one stage spec")
+    collector = _spawn_collector(runtime, parent, label="pipeline-collector")
+    current = body
+    history: list[Any] = [body]
+    worker: Address | None = None
+    try:
+        for i, spec in enumerate(stages):
+            worker = runtime._spawn(parent=parent, spec=_with(spec, collector))
+            current = _ask(runtime, parent, collector, worker,
+                           {"item": current, "task": body, "stage": i}, timeout_s)
+            runtime.terminate(worker, requested_by="oneshot", cascade=True)
+            worker = None
+            history.append(current)
+        return {"result": current, "trace": history} if trace else current
+    finally:
+        _end(runtime, worker)
+        runtime.terminate(collector, requested_by="oneshot")
+
+
+def agent_verify(
+    runtime: Runtime,
+    parent: Address,
+    specs: Sequence[AgentSpec],
+    body: Any,
+    judge_spec: AgentSpec,
+    *,
+    timeout_s: float = 300.0,
+) -> dict[str, Any]:
+    """An independent check as one call: two or more workers answer the
+    same ``body`` without seeing each other, and a judge says whether
+    their answers agree.
+
+    Each worker receives ``{"item": body, "reply_to": ...}``. The judge
+    receives ``{"item": [answer_1, ..., answer_N], "task": body,
+    "reply_to": ...}`` and replies ``{"agree": bool, "notes": str}`` (or
+    its JSON, or text starting with ``agree`` / ``consistent`` /
+    ``yes``). Returns ``{"agree", "notes", "answers"}``: the answers are
+    returned untouched, where ``agent_ensemble`` returns only its
+    aggregator's synthesis. The check is as independent as the specs
+    are: give them different methods, tools or models.
+    """
+    specs_list = list(specs)
+    if len(specs_list) < 2:
+        raise ValueError("agent_verify requires at least two worker specs")
+    collector = _spawn_collector(runtime, parent, label="verify-collector")
+    workers: list[Address] = []
+    judge: Address | None = None
+    try:
+        workers = runtime._spawn_batch(parent=parent, specs=[_with(s, collector) for s in specs_list])
+        runtime.dispatch_batch(
+            [(parent, worker, {"item": body, "reply_to": collector.id}) for worker in workers]
+        )
+        answers = _collect(runtime=runtime, collector=collector,
+                           expected_senders=workers, timeout_s=timeout_s)
+        judge = runtime._spawn(parent=parent, spec=_with(judge_spec, collector))
+        verdict = _ask(runtime, parent, collector, judge,
+                       {"item": answers, "task": body}, timeout_s)
+        agree, notes = _parse_verdict(verdict, "agree", ("agree", "consistent", "yes"))
+        return {"agree": agree, "notes": notes, "answers": answers}
+    finally:
+        if workers:
+            runtime.terminate_batch(workers, requested_by="verify-cleanup", cascade=True)
+        _end(runtime, judge)
+        runtime.terminate(collector, requested_by="oneshot")
+
+
+def agent_divide(
+    runtime: Runtime,
+    parent: Address,
+    splitter_spec: AgentSpec,
+    spec_factory: Callable[[Any], AgentSpec],
+    combiner_spec: AgentSpec,
+    body: Any,
+    *,
+    timeout_s: float = 300.0,
+    max_parts: int = 16,
+    max_concurrency: int | None = None,
+) -> dict[str, Any]:
+    """Divide, work, combine: a splitter turns ``body`` into parts, one
+    worker takes each part in parallel, and a combiner makes one result
+    of theirs. An unfold followed by a fold, with the parts chosen by
+    an agent where ``agent_map`` takes them from the caller.
+
+    The splitter receives ``{"item": body, "max_parts": n, "reply_to":
+    ...}`` and replies with a list (or its JSON) of at most
+    ``max_parts`` parts. Each worker receives ``{"item": part,
+    "reply_to": ...}``. The combiner receives ``{"item": [result...],
+    "parts": [part...], "task": body, "reply_to": ...}``. ``timeout_s``
+    is for each of the three steps. Returns ``{"result", "parts",
+    "results"}``. A splitter that returns no list, an empty one or too
+    many parts is a ``ValueError``.
+    """
+    if isinstance(max_parts, bool) or not isinstance(max_parts, int) or max_parts < 1:
+        raise ValueError("max_parts must be a positive integer")
+    collector = _spawn_collector(runtime, parent, label="divide-collector")
+    live: Address | None = None
+    try:
+        live = runtime._spawn(parent=parent, spec=_with(splitter_spec, collector))
+        parts = _ask(runtime, parent, collector, live,
+                     {"item": body, "max_parts": max_parts}, timeout_s)
+        runtime.terminate(live, requested_by="oneshot", cascade=True)
+        live = None
+        if isinstance(parts, str):
+            import json as _json
+            try:
+                parts = _json.loads(parts)
+            except (ValueError, TypeError):
+                pass
+        if not isinstance(parts, list) or not parts:
+            raise ValueError("the splitter did not reply with a non-empty list of parts")
+        if len(parts) > max_parts:
+            raise ValueError(f"the splitter replied with {len(parts)} parts; max_parts is {max_parts}")
+        results = agent_map(runtime, parent, spec_factory, parts,
+                            timeout_s=timeout_s, max_concurrency=max_concurrency)
+        live = runtime._spawn(parent=parent, spec=_with(combiner_spec, collector))
+        combined = _ask(runtime, parent, collector, live,
+                        {"item": results, "parts": parts, "task": body}, timeout_s)
+        return {"result": combined, "parts": parts, "results": results}
+    finally:
+        _end(runtime, live)
         runtime.terminate(collector, requested_by="oneshot")
 
 
@@ -750,6 +930,7 @@ def agent_fixed_point(
     collector = _spawn_collector(runtime, parent, label="fix-collector")
     current = seed
     converged = False
+    worker: Address | None = None
     try:
         for _ in range(max_iters):
             spec = spec_factory(current)
@@ -776,6 +957,7 @@ def agent_fixed_point(
             runtime.terminate(
                 worker, requested_by="oneshot", cascade=True
             )
+            worker = None
             if eq(reply, current):
                 current = reply
                 converged = True
@@ -783,4 +965,5 @@ def agent_fixed_point(
             current = reply
         return current, converged
     finally:
+        _end(runtime, worker)
         runtime.terminate(collector, requested_by="oneshot")
