@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.24] — 2026-12-30
+
 ### Added
 
 - `runtime.combinators` (on by default; "Combinators" under Advanced in the new-session form). Off, no

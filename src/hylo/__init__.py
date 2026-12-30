@@ -54,7 +54,7 @@ from hylo.tools.primitives import (
 )
 
 
-__version__ = "0.4.23"
+__version__ = "0.4.24"
 
 __all__ = [
     "__version__",
