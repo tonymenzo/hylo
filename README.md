@@ -46,15 +46,6 @@ pip install "hylo[toolbase]"     # + agent-curated toolbase toolkits (Python ≥
 
 The distribution, the import package and the CLI are all `hylo`.
 
-### Upgrading from conjure
-
-hylo was named conjure (distribution `conjure-agents`) before 0.3.0.
-Uninstall `conjure-agents`, install `hylo`, and change `import conjure`
-to `import hylo`. `CONJURE_*` variables, `~/.config/conjure/.env` and
-sessions journaled in `./.conjure/store` still work, and the `conjure`
-command runs hylo for one more release. Agents now see hylo's tools as
-`mcp__hylo__<Name>`.
-
 Requires Python ≥ 3.10 on POSIX (the daemon forks; Windows is unsupported).
 
 ## Quickstart — CLI

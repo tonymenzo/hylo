@@ -8,6 +8,15 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.25] — 2026-12-31
+
+### Fixed
+- The test of the bridge's tool list names `AgentPipeline`, `AgentVerify` and `AgentDivide`. It failed the
+  0.4.24 release workflow, so 0.4.24 has a tag and no release; this release carries the same code.
+
+### Changed
+- The README no longer has the section on upgrading from the earlier name.
+
 ## [0.4.24] — 2026-12-30
 
 ### Added
