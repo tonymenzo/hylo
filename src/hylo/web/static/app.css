@@ -477,6 +477,11 @@ code, .mono { font-family: var(--mono); }
 .errblk { color: var(--red); border: 1px solid var(--red); background: var(--red-soft); border-radius: 6px; padding: 4px 10px; white-space: pre-wrap; }
 .metablk { color: var(--dim); font-size: 12px; }
 .metablk .kits { color: var(--cyan); }
+.compaction { color: var(--dim); font-size: 12px; margin: 10px 0; padding-top: 6px; border-top: 1px dashed var(--faint); }
+.compaction > summary { cursor: pointer; }
+.compaction .compaction-note { color: var(--dim); opacity: .8; }
+details.compaction > .compaction-note { margin: 6px 0 2px; }
+.compaction pre { margin: 0; padding: 8px 10px; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-2); color: var(--fg); }
 
 .perm {
   margin: 0 12px 8px; padding: 12px 12px 10px;

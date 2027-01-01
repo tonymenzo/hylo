@@ -904,6 +904,9 @@ class ClaudeAgentEngine:
         # authority for the turn's text, and only what the deltas did
         # not already carry is emitted from it.
         live = _LiveText(self._emit_chunk)
+        # A compaction is reported as a boundary, then the summary the agent
+        # continues from as the next user message; the event waits for it.
+        compaction: dict[str, Any] | None = None
         try:
             await self._client.query(prompt)
             async for msg in self._client.receive_response():
@@ -914,6 +917,23 @@ class ClaudeAgentEngine:
                     if getattr(msg, "parent_tool_use_id", None) is None and live.delta(getattr(msg, "event", None)):
                         stream_open = True
                     continue
+                if type(msg).__name__ == "SystemMessage":
+                    if getattr(msg, "subtype", None) == "compact_boundary":
+                        if compaction is not None:
+                            self._compacted(compaction)
+                        compaction = _compaction(getattr(msg, "data", None))
+                    continue
+                if compaction is not None:
+                    summary = _summary_text(msg) if isinstance(msg, UserMessage) else ""
+                    if summary:
+                        from hylo.events import make_compaction_event
+
+                        compaction = make_compaction_event(**{
+                            k: v for k, v in compaction.items() if k != "kind"}, summary=summary)
+                    self._compacted(compaction)
+                    compaction = None
+                    if summary:
+                        continue
                 if isinstance(msg, AssistantMessage):
                     if getattr(msg, "error", None):
                         # The CLI reports a failed API call (no network, a rate
@@ -996,8 +1016,19 @@ class ClaudeAgentEngine:
             live.flush()
             if stream_open or pending_tool_calls:
                 self._emit_stream_end(pending_tool_calls)
+            if compaction is not None:
+                self._compacted(compaction)
             self._emit_event({"kind": "thinking_end"})
         return accumulated
+
+    def _compacted(self, event: dict[str, Any]) -> None:
+        """Write a compaction to the agent's log and its count to the journal."""
+        self._emit_event(event)
+        try:
+            count = int(self._record.meta.get("compactions") or 0) + 1
+            self._runtime.note_agent_meta(self._record.addr, {"compactions": count})
+        except Exception:
+            pass
 
     def _emit_event(self, event: dict[str, Any]) -> None:
         if self._stream_emit is None:
@@ -1241,6 +1272,30 @@ def _extract_tool_calls(msg: Any) -> list[dict[str, Any]]:
         args = getattr(block, "input", None) or {}
         out.append({"id": getattr(block, "id", None), "name": name, "args": args})
     return out
+
+
+def _compaction(data: Any) -> dict[str, Any]:
+    """The ``compaction`` event for a ``compact_boundary`` system message."""
+    from hylo.events import make_compaction_event
+
+    meta = data.get("compact_metadata") if isinstance(data, dict) else None
+    meta = meta if isinstance(meta, dict) else {}
+    return make_compaction_event(
+        trigger=meta.get("trigger"), tokens_before=meta.get("pre_tokens"),
+        tokens_after=meta.get("post_tokens"), duration_ms=meta.get("duration_ms"))
+
+
+def _summary_text(msg: Any) -> str:
+    """A user message's text when it is text alone (the summary that follows
+    a compaction), and nothing for one that carries tool results."""
+    content = getattr(msg, "content", None)
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list) or not content:
+        return ""
+    if any(type(block).__name__ != "TextBlock" for block in content):
+        return ""
+    return "\n".join(getattr(block, "text", "") or "" for block in content).strip()
 
 
 def _extract_tool_results(msg: Any) -> list[dict[str, Any]]:

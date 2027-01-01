@@ -1272,6 +1272,11 @@ def _format_event(
     if kind == "notice":
         return (Text(f"⚠ {event.get('text') or ''}", style="yellow"), ())
 
+    if kind == "compaction":
+        before, after = event.get("tokens_before"), event.get("tokens_after")
+        size = f" · {before:,} → {after:,} tokens" if before is not None and after is not None else ""
+        return (Text(f"── context compacted{size} ──", style="dim"), ())
+
     if kind == "retry":
         row = Text()
         row.append(

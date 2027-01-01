@@ -680,11 +680,33 @@
     return "st-" + node.status;
   }
 
+  /** Where an agent's earlier context was replaced by a summary: what is above
+   *  the line is no longer in the model's view. Opens to the summary. */
+  function compactionBlock(ev) {
+    const parts = ["context compacted"];
+    if (ev.tokens_before != null && ev.tokens_after != null) parts.push(`${kfmt(ev.tokens_before)} → ${kfmt(ev.tokens_after)} tokens`);
+    else if (ev.tokens_before != null) parts.push(`from ${kfmt(ev.tokens_before)} tokens`);
+    if (ev.trigger) parts.push(ev.trigger === "auto" ? "automatic" : "requested");
+    if (ev.duration_ms != null) parts.push(dur(ev.duration_ms / 1000));
+    if (ev.kept != null) parts.push(`${ev.kept} message${ev.kept === 1 ? "" : "s"} kept`);
+    const line = parts.join(" · ");
+    const title = "The agent continues from a summary. What is above this line is no longer in its context.";
+    if (ev.summary) {
+      return h("details", { class: "compaction", title },
+        h("summary", { text: line }),
+        h("div", { class: "compaction-note", text: "The summary the agent continues from" }),
+        h("pre", { text: ev.summary }));
+    }
+    return h("div", { class: "compaction", title },
+      h("span", { text: line }),
+      ev.summary_withheld ? h("span", { class: "compaction-note", text: " · summary not given by the engine" }) : null);
+  }
+
   function renderTree() {
     const tree = $("#tree");
     // Same reason as the chat header: only rebuild on a visible change.
     const sig = JSON.stringify(S.order.map(({ node, prefix, isLast }) => [node.addr, node.label, node.status,
-      node.awaiting_permission, node.model, node.cost?.toFixed?.(4), kfmt(node.tokens), kfmt(node.unpriced_tokens), node.toolkits?.length, node.oneshot, prefix, isLast]));
+      node.awaiting_permission, node.model, node.cost?.toFixed?.(4), kfmt(node.tokens), kfmt(node.unpriced_tokens), node.toolkits?.length, node.oneshot, node.compactions, prefix, isLast]));
     if (sig === renderTree.sig) return;
     renderTree.sig = sig;
     const frag = document.createDocumentFragment();
@@ -695,6 +717,7 @@
       if (node.cost) meta.push(money(node.cost));
       if (node.unpriced_tokens) meta.push(`${kfmt(node.unpriced_tokens)} tok unpriced`);
       else if (!node.cost && node.tokens) meta.push(`${kfmt(node.tokens)} tok`);
+      if (node.compactions) meta.push(`compacted ×${node.compactions}`);
       const row = h("div", {
         class: `node ${node.status}${node.addr === S.selected ? " selected" : ""}${node.nested ? " nested" : ""}`,
         dataset: { addr: node.addr },
@@ -1116,6 +1139,9 @@
           return;
         case "resumed":
           this.block(h("div", { class: "metablk", text: "session continued" }), ev.ts);
+          return;
+        case "compaction":
+          this.block(compactionBlock(ev), ev.ts);
           return;
         default: return; // user (driver-wrapped prompt), perm_probe, spawned, unknown
       }
@@ -2952,6 +2978,8 @@
       // price are "unpriced", never a misleading $0.
       const costText = (usd, unpriced) => (unpriced && !usd ? "unpriced" : `${money(usd || 0)}${unpriced ? " + unpriced" : ""}`);
       const tokTitle = (a) => `${(a.tokens || 0).toLocaleString()} tokens in and out · ${(a.tokens_out || 0).toLocaleString()} output${a.unpriced_tokens ? ` · ${(a.unpriced_tokens).toLocaleString()} unpriced` : ""}`;
+      const compactionsTitle = (a) => (a.compaction_log || []).map((c) =>
+        `${clock(c.at || 0)}${c.tokens_before != null ? ` · ${kfmt(c.tokens_before)}${c.tokens_after != null ? ` → ${kfmt(c.tokens_after)}` : ""} tokens` : ""}${c.trigger ? ` · ${c.trigger}` : ""}`).join("\n");
       const row = (a) => h("tr", { onclick: () => { $("#run").hidden = true; setView("chat"); openChat(a.id, { focus: false }); } },
         h("td", { text: labelOf(a.id, a.label || a.id) }),
         h("td", { text: ENGINE_NAMES[a.engine] || a.engine || "—" }),
@@ -2960,6 +2988,7 @@
         h("td", { class: "num", text: `${a.tool_calls ?? 0}${a.tool_errors ? ` (${a.tool_errors}✗)` : ""}` }),
         h("td", { class: "num", text: kfmt(a.tokens ?? a.tokens_out ?? 0), title: tokTitle(a) }),
         h("td", { class: "num dim", text: kfmt(a.tokens_out || 0) }),
+        h("td", { class: `num${a.compactions ? "" : " dim"}`, text: a.compactions ?? 0, title: compactionsTitle(a) }),
         h("td", { class: "num", text: secs(a.active_s) }),
         h("td", { class: `num${a.unpriced_tokens && !a.cost_usd ? " dim" : ""}`, text: costText(a.cost_usd, a.unpriced_tokens) }));
       const kv = (pairs) => h("dl", { class: "run-kv" }, pairs.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
@@ -2977,9 +3006,10 @@
           stat(`${t.turns ?? 0}${t.errored_turns ? ` (${t.errored_turns}✗)` : ""}`, "turns"),
           stat(`${t.tool_calls ?? 0}${t.tool_errors ? ` (${t.tool_errors}✗)` : ""}`, "tool calls"),
           stat(kfmt(t.tokens ?? t.tokens_out ?? 0), `tokens · ${kfmt(t.tokens_out || 0)} output`),
+          stat(String(t.compactions ?? 0), "compactions"),
           stat(t.unpriced_tokens && !t.cost_usd ? "unpriced" : money(t.cost_usd || 0), t.unpriced_tokens ? `cost · + ${kfmt(t.unpriced_tokens)} tokens unpriced` : "cost"))),
         h("section", null, h("h3", { text: "Agents" }), h("div", { class: "run-table-wrap" }, h("table", { class: "run-table" },
-          h("thead", null, h("tr", null, ["agent", "engine", "model"].map((x) => h("th", { text: x })), ["turns", "tool calls", "tokens", "output", "active", "cost"].map((x) => h("th", { class: "num", text: x, title: x === "tokens" ? "input + output, as the agent tree counts them" : null })))),
+          h("thead", null, h("tr", null, ["agent", "engine", "model"].map((x) => h("th", { text: x })), ["turns", "tool calls", "tokens", "output", "compactions", "active", "cost"].map((x) => h("th", { class: "num", text: x, title: x === "tokens" ? "input + output, as the agent tree counts them" : x === "compactions" ? "times the engine replaced the agent's earlier context with a summary" : null })))),
           h("tbody", null, agents.map(row))))),
         h("section", null, h("h3", { text: "Environment" }), kv([
           ["session", m.session || sm.session], ["started", m.started_at_iso], ["platform", env.platform], ["python", env.python],

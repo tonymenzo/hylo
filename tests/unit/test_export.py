@@ -268,3 +268,39 @@ def test_the_home_path_written_with_dashes_is_scrubbed(tmp_path):
     assert clean(f"/tmp/run/{dashed}-code-project/out.json") == "/tmp/run/-HOME-code-project/out.json"
     assert clean(f"{home}/x and {dashed}") == "${HOME}/x and -HOME"
     assert clean(f"{dashed}ish") == f"{dashed}ish"           # a longer name is another name
+
+
+def test_compactions_are_counted_in_the_summary_and_the_readme(tmp_path):
+    from hylo.events import make_compaction_event
+    from hylo.export import _compactions
+    from hylo.provenance import _agent_stats
+
+    log = EventLog(tmp_path / "a.jsonl")
+    log.emit({"kind": "turn_start"})
+    log.emit(make_compaction_event(trigger="auto", tokens_before=249058, tokens_after=21732,
+                                   summary="  The width was 83.96 MeV.  ", duration_ms=74304))
+    log.emit(make_compaction_event(tokens_before=244906, summary="", summary_withheld=True, kept=2, at=1798612665.58,
+                                   trigger="sometimes", tokens_after=-1))
+    log.emit({"kind": "turn_end"})
+    events = [json.loads(line) for line in (tmp_path / "a.jsonl").read_text().splitlines()]
+    first, second = [e for e in events if e["kind"] == "compaction"]
+    assert first["summary"] == "The width was 83.96 MeV." and "summary_withheld" not in first
+    assert second["summary_withheld"] is True and not {"summary", "trigger", "tokens_after"} & set(second)
+    stats = _agent_stats(tmp_path / "a.jsonl")
+    assert stats["compactions"] == 2
+    assert stats["compaction_log"][0] == {"at": first["ts"], "trigger": "auto", "tokens_before": 249058, "tokens_after": 21732}
+    assert stats["compaction_log"][1] == {"at": 1798612665.58, "tokens_before": 244906}
+    assert _compactions({"agents": [{"label": "root", "compactions": 2}, {"label": "worker", "compactions": 0},
+                                    {"id": "ag-1", "compactions": 1}]}) == "3 (root 2, ag-1 1)"
+    assert _compactions({"agents": [{"label": "root"}]}) == "none"
+
+
+def test_a_session_without_compactions_says_none(tmp_path):
+    rt, store = _session(tmp_path)
+    try:
+        s = summarize(rt.session_dir)
+        assert s["totals"]["compactions"] == 0 and all(a["compactions"] == 0 for a in s["agents"])
+        export_session(rt.session_dir, tmp_path / "out", store_dir=store)
+        assert "- context compactions: none" in next((tmp_path / "out").rglob("README.md")).read_text()
+    finally:
+        rt.shutdown()

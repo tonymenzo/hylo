@@ -403,11 +403,22 @@ def _agent_row(a: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
         "tool_calls": a.get("tool_calls"),
         "tool_errors": a.get("tool_errors"),
         "tokens_out": a.get("tokens_out"),
+        "compactions": a.get("compactions"),
+        "compaction_log": a.get("compaction_log"),
         "active_s": a.get("active_s"),
         "messages_sent": a.get("messages_sent"),
         "messages_received": a.get("messages_received"),
         "cost_usd": a.get("cost_usd"),
     }
+
+
+def _compactions(summary: dict[str, Any]) -> str:
+    """"none", or the count with each agent's share."""
+    rows = [(a.get("label") or a.get("id"), a.get("compactions") or 0) for a in summary.get("agents") or []]
+    rows = [(name, n) for name, n in rows if n]
+    if not rows:
+        return "none"
+    return f"{sum(n for _, n in rows)} ({', '.join(f'{name} {n}' for name, n in rows)})"
 
 
 def _readme(manifest: dict[str, Any], summary: dict[str, Any]) -> str:
@@ -423,6 +434,7 @@ def _readme(manifest: dict[str, Any], summary: dict[str, Any]) -> str:
         f"- wall time: {summary.get('wall_s')} s, agent active time: {t['active_s']} s",
         f"- turns: {t['turns']} ({t['errored_turns']} errored), tool calls: {t['tool_calls']} ({t['tool_errors']} failed)",
         f"- output tokens: {t['tokens_out']}, cost: ${t['cost_usd']}",
+        f"- context compactions: {_compactions(summary)}",
         "",
         "Files: manifest.json (config, versions), summary.json, agents.jsonl (one row per",
         "agent), journal.jsonl, agents/ (event logs), sandboxes/ (working files).",

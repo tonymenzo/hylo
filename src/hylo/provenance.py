@@ -236,7 +236,7 @@ def summarize(session_dir: Path) -> dict[str, Any]:
             terminated.pop(payload.get("addr"), None)
 
     totals = {"turns": 0, "errored_turns": 0, "tool_calls": 0, "tool_errors": 0,
-              "tokens_out": 0, "active_s": 0.0, "cost_usd": 0.0}
+              "tokens_out": 0, "compactions": 0, "active_s": 0.0, "cost_usd": 0.0}
     for aid in order:
         a = agents[aid]
         stats = _agent_stats(session_dir / "agents" / f"{aid}.jsonl")
@@ -270,6 +270,7 @@ def summarize(session_dir: Path) -> dict[str, Any]:
 
 def _agent_stats(log: Path) -> dict[str, Any]:
     turns = errored = calls = tool_errors = tokens = 0
+    compactions: list[dict[str, Any]] = []
     active = 0.0
     turn_start: float | None = None
     turn_tokens = 0
@@ -297,6 +298,11 @@ def _agent_stats(log: Path) -> dict[str, Any]:
             calls += len(ev.get("tool_calls") or [])
         elif kind == "tool" and ev.get("failed"):
             tool_errors += 1
+        elif kind == "compaction":
+            at = ev.get("at") if isinstance(ev.get("at"), (int, float)) else ts
+            compactions.append({k: v for k, v in (
+                ("at", at), ("trigger", ev.get("trigger")), ("tokens_before", ev.get("tokens_before")),
+                ("tokens_after", ev.get("tokens_after"))) if v is not None})
     tokens += turn_tokens  # a turn still open when the log ends
     return {
         "turns": turns,
@@ -304,6 +310,9 @@ def _agent_stats(log: Path) -> dict[str, Any]:
         "tool_calls": calls,
         "tool_errors": tool_errors,
         "tokens_out": tokens,
+        # Each time the engine replaced the agent's earlier context with a summary.
+        "compactions": len(compactions),
+        "compaction_log": compactions,
         "active_s": round(active, 3),
         "first_event": first,
         "last_event": last,

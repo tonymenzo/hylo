@@ -487,6 +487,7 @@ class SessionView:
                 # gateway model without a list or configured price).
                 "tokens": usages[addr]["tokens"],
                 "unpriced_tokens": usages[addr]["unpriced_tokens"],
+                "compactions": int(meta.get("compactions") or 0),
                 "toolkits": toolkit_items(getattr(spec, "toolkits", None)),
                 # Where its files are (and were, in a replay): the UI shows
                 # paths in messages relative to these.

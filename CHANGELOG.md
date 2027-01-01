@@ -8,6 +8,16 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- Context compactions are recorded. When Claude Code or Codex replaces an agent's earlier context with a
+  summary, the agent's log gets a `compaction` event: the context's size before and after, whether it was
+  automatic, how long it took, and the summary the agent continues from. Codex keeps its summary encrypted,
+  so its event says the summary is withheld and counts the messages carried over.
+- The session view marks the place in the agent's conversation ("context compacted · 249k → 22k tokens"),
+  which opens to the summary. The agent tree shows how many times each agent was compacted.
+- The run record and an export count compactions for each agent and for the session (`compactions`, and
+  `compaction_log` with the time and sizes of each), and an export's README says how many there were.
+
 ## [0.4.25] — 2026-12-31
 
 ### Fixed

@@ -479,3 +479,42 @@ def test_streaming_off_shows_a_growing_reply_only_when_it_is_complete(tmp_path, 
         assert [e["text"] for e in events if e["kind"] == "chunk"] == ["The width."]
     finally:
         rt.shutdown()
+
+
+def test_a_compaction_in_the_session_file_is_logged_and_counted(tmp_path):
+    """Codex writes a ``compacted`` record; the context's size after it is the
+    next request's. Its summary is encrypted, so the event says it is withheld."""
+    rt, rec, engine, events, calls = _engine(tmp_path)
+    try:
+        engine.step("hello")
+        session = next((tmp_path / "home" / "sessions").rglob("*thread-123*.jsonl"))
+        compacted = {"timestamp": "2026-12-30T06:37:45.580Z", "type": "compacted", "payload": {
+            "message": "", "replacement_history": [
+                {"type": "message", "role": "developer"}, {"type": "message", "role": "user"},
+                {"type": "compaction", "encrypted_content": "gAAAA"}],
+            "latest_token_usage_record": {"usage": {"input_tokens": 244906, "output_tokens": 3010}}}}
+        with open(session, "a") as f:
+            f.write(json.dumps(compacted) + "\n")
+        engine._meta_read_at = 0.0
+        engine.context_usage()
+        assert [e for e in events if e["kind"] == "compaction"] == []  # its size after is not known yet
+        with open(session, "a") as f:
+            f.write('{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":22981}}}}\n')
+        engine._meta_read_at = 0.0
+        assert engine.context_usage() == (22981, 400000)
+        assert [e for e in events if e["kind"] == "compaction"] == [{
+            "kind": "compaction", "tokens_before": 244906, "tokens_after": 22981, "summary_withheld": True,
+            "kept": 2, "at": 1798612665.58}]
+        assert rec.meta["compactions"] == 1
+
+        # One that no request follows is logged at the read after the one that found it.
+        with open(session, "a") as f:
+            f.write(json.dumps(compacted) + "\n")
+        for _ in range(2):
+            engine._meta_read_at = 0.0
+            engine.context_usage()
+        last = [e for e in events if e["kind"] == "compaction"][-1]
+        assert "tokens_after" not in last and last["tokens_before"] == 244906 and rec.meta["compactions"] == 2
+    finally:
+        engine.shutdown()
+        rt.shutdown()
