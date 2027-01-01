@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.26] — 2026-12-31
+
 ### Added
 - Context compactions are recorded. When Claude Code or Codex replaces an agent's earlier context with a
   summary, the agent's log gets a `compaction` event: the context's size before and after, whether it was
