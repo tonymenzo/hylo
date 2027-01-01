@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.4.27] — 2026-12-31
+
 ### Added
 
 - Optional public worker responsibilities in the live and replayed agent tree, agent
