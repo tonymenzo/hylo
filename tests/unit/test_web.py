@@ -71,7 +71,7 @@ def session(tmp_path):
     root = rt.root(AgentSpec(role_prompt="idle", label="root"))
     tok = rt.record_for(root).token
     a = spawn_impl(token=tok, role_prompt="echo", label="a")
-    b = spawn_impl(token=tok, role_prompt="idle", label="b", budget=1.0)
+    b = spawn_impl(token=tok, role_prompt="idle", label="b", budget=1.0, responsibility="Check units")
     introduce_impl(token=tok, child=a["address"], capability=b["address"])
     send_impl(token=tok, to="a", body="ping")
     a_addr = rt.address_by_id(a["address"])
@@ -96,6 +96,9 @@ def test_snapshot_tree_carries_ui_fields(session):
     labels = [c["label"] for c in tree["children"]]
     assert labels == ["a", "b"]  # spawn order
     b = tree["children"][1]
+    assert b["responsibility"] == "Check units"
+    assert not tree["children"][0]["responsibility"]
+    assert "role_prompt" not in b
     assert b["budget"] == 1.0 and b["parent"] == tree["addr"] and b["depth"] == 1
     assert {"subtree_cost", "toolkits", "awaiting_permission", "inbox_size"} <= set(b)
     bodies = [a["body"] for a in snap["activity"]]
@@ -174,6 +177,7 @@ def test_replay_matches_and_scrubs(session):
     view = SessionView.replay_session(session["dir"])
     tree = view.snapshot()["tree"]
     assert [c["label"] for c in tree["children"]] == ["a", "b"]
+    assert tree["children"][1]["responsibility"] == "Check units"
     assert all(c["status"] == "idle" for c in tree["children"])
     # Event logs resolve from the session dir.
     assert view.events(session["a"].id)["events"]

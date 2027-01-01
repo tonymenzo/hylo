@@ -132,6 +132,7 @@ def spawn_impl(
     token: str,
     role_prompt: str,
     label: str = "",
+    responsibility: str = "",
     tools: list[str] | None = None,
     llm: str = "default",
     capabilities: list[str] | None = None,
@@ -180,6 +181,7 @@ def spawn_impl(
     spec = AgentSpec(
         role_prompt=role_prompt,
         label=label,
+        responsibility=responsibility,
         engine=engine,
         tools=list(tools or []),
         llm=llm,
@@ -665,6 +667,7 @@ def call_impl(
     base_spec = AgentSpec(
         role_prompt=role_prompt,
         label=template.get("label") or "call-worker",
+        responsibility=template.get("responsibility") or "",
         engine=template.get("engine", "auto"),
         tools=list(template.get("tools") or []),
         llm=template.get("llm", "default"),
@@ -795,6 +798,10 @@ class SpawnTool(StatelessRuntimeTool):
         default="",
         description="Human-readable hint for the child's address.",
     )
+    responsibility: str = RuntimeField(
+        default="",
+        description="Optional short public description of this child's assignment for the team tree. Omit private details.",
+    )
     tools: list[str] | None = OptionalRuntimeField(
         description=(
             "Tools for the child. On the orchestral engine (API models) these "
@@ -903,6 +910,7 @@ class SpawnTool(StatelessRuntimeTool):
             token=self.runtime_token,
             role_prompt=self.role_prompt,
             label=self.label or "",
+            responsibility=self.responsibility or "",
             tools=self.tools or [],
             llm=self.llm or "default",
             capabilities=self.capabilities or [],
@@ -1097,7 +1105,7 @@ class CallTool(StatelessRuntimeTool):
         description=(
             "Worker spec template — same shape as the combinator "
             "tools' ``spec``: ``role_prompt`` (required), plus "
-            "optional ``label``, ``tools``, ``engine``, ``llm``, "
+            "optional ``label``, ``responsibility``, ``tools``, ``engine``, ``llm``, "
             "``model``, ``toolkits``. The runtime adds ``oneshot=True`` and a "
             "reply-with-Send suffix to the role_prompt."
         ),

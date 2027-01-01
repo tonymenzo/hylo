@@ -8,6 +8,11 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- Optional public worker responsibilities in the live and replayed agent tree, agent
+  details and run records. Workers without a description retain the compact layout.
+
 ## [0.4.26] — 2026-12-31
 
 ### Added

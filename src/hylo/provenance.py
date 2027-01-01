@@ -203,6 +203,7 @@ def summarize(session_dir: Path) -> dict[str, Any]:
                 "label": addr.get("label") or aid,
                 "parent": (payload.get("parent") or {}).get("id"),
                 "spawned_at": ts,
+                "responsibility": spec.get("responsibility", ""),
                 "role_prompt": spec.get("role_prompt"),
                 "engine": spec.get("engine"),
                 "model": spec.get("model"),

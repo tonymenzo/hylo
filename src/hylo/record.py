@@ -49,6 +49,8 @@ class AgentSpec(BaseModel):
 
     role_prompt: str
     label: str = ""
+    # Public summary for observers. Never derive this from private role prompts.
+    responsibility: str = ""
     # ``"orchestral"`` (in-process LLM client), ``"claude_agent"``
     # (``claude-agent-sdk`` session), or ``"auto"`` — see
     # ``hylo.engines.resolve_engine_name``.

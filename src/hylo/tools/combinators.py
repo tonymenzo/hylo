@@ -64,7 +64,7 @@ _TERSE_SUFFIX = (
 
 _SPEC_HELP = (
     "an object with ``role_prompt`` (required) and, as for Spawn, "
-    "optional ``label``, ``model``, ``engine``, ``tools``, ``toolkits`` "
+    "optional ``label``, ``responsibility``, ``model``, ``engine``, ``tools``, ``toolkits`` "
     "(drawn from what you hold), ``budget``, ``sandbox_dir`` and "
     "``permissions``"
 )
@@ -77,6 +77,7 @@ def _spec_fields(template: dict[str, Any]) -> dict[str, Any]:
     (model policy, toolkit grants, sandbox, budget)."""
     return {
         "engine": template.get("engine") or "auto",
+        "responsibility": template.get("responsibility") or "",
         "tools": list(template.get("tools") or []),
         "llm": template.get("llm") or "default",
         "model": template.get("model"),
