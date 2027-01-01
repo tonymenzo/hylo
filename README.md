@@ -22,7 +22,10 @@ functional programming, where these problems have decades of prior art.
 1. **Recursive spawning.** One root agent; every other agent is created by
    another agent via `spawn(spec) → address`. The spawn tree *is* the
    system's structure: callers own callees, lifecycle is parental,
-   termination cascades.
+   termination cascades. An optional `responsibility` on a worker spec
+   gives the team tree a short public assignment alongside the label and
+   model. It persists in replay and run reports. Keep private instructions
+   in the role prompt.
 2. **Addressable mailboxes.** Every live agent has a persistent, threaded,
    journaled inbox. Messages are async; parents are never blocked while
    children work. The user is just another address in the graph.

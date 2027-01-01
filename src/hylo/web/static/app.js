@@ -706,7 +706,7 @@
     const tree = $("#tree");
     // Same reason as the chat header: only rebuild on a visible change.
     const sig = JSON.stringify(S.order.map(({ node, prefix, isLast }) => [node.addr, node.label, node.status,
-      node.awaiting_permission, node.model, node.cost?.toFixed?.(4), kfmt(node.tokens), kfmt(node.unpriced_tokens), node.toolkits?.length, node.oneshot, node.compactions, prefix, isLast]));
+      node.awaiting_permission, node.model, node.responsibility, node.cost?.toFixed?.(4), kfmt(node.tokens), kfmt(node.unpriced_tokens), node.toolkits?.length, node.oneshot, node.compactions, prefix, isLast]));
     if (sig === renderTree.sig) return;
     renderTree.sig = sig;
     const frag = document.createDocumentFragment();
@@ -727,11 +727,15 @@
       },
         h("span", { class: "guide", text: guide }),
         h("span", { class: `dot ${statusClass(node)}` }),
-        h("span", { class: "lbl", text: node.label }),
+        node.responsibility
+          ? h("span", { class: "assignment", title: node.responsibility },
+              h("span", { class: "lbl", text: node.label }),
+              h("span", { class: "responsibility", text: node.responsibility }))
+          : h("span", { class: "lbl", text: node.label }),
         node.toolkits?.length ? h("span", { class: "kit", title: node.toolkits.join(", "), text: `⚒${node.toolkits.length}` }) : null,
         node.awaiting_permission ? h("span", { class: "flag", text: "needs you" }) : null,
         node.oneshot ? h("span", { class: "dim small", text: "1×" }) : null,
-        h("span", { class: "meta", text: meta.join(" · ") }),
+        h("span", { class: "meta", title: node.model || "", text: meta.join(" · ") }),
       );
       frag.append(row);
     }
@@ -1809,6 +1813,7 @@
         d.may_grant ? [h("dt", { text: "may grant" }), h("dd", null, d.may_grant.length
           ? h("div", { class: "chips" }, d.may_grant.map((k) => h("span", { class: "chip kit", text: k })), h("span", { class: "dim small", text: ` (${d.authority_mode})` }))
           : h("span", { class: "dim", text: `nothing (${d.authority_mode}) — set toolbase.authority or tb activate` }))] : null,
+        d.responsibility ? [h("dt", { text: "assignment" }), h("dd", { text: d.responsibility })] : null,
         d.tools?.length ? [h("dt", { text: "tools" }), h("dd", { text: d.tools.join(", ") })] : null,
         Object.keys(d.permissions || {}).length ? [h("dt", { text: "permissions" }), h("dd", { text: Object.entries(d.permissions).map(([k, v]) => `${k}: ${v}`).join(", ") })] : null,
       ),

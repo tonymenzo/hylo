@@ -285,6 +285,9 @@ code, .mono { font-family: var(--mono); }
 .node.selected .lbl { text-decoration: underline; }
 .node .guide { color: var(--faint); white-space: pre; }
 .node .lbl { font-weight: 700; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 72%; }
+.node .assignment { display: grid; min-width: 0; max-width: 61%; }
+.node .assignment .lbl { max-width: 100%; }
+.node .responsibility { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 .node.terminated .lbl { color: var(--dim); font-weight: 400; }
 /* An agent of a session this one's agents started (web/nested.py): a record, set apart. */
 .node.nested .lbl { font-weight: 400; font-style: italic; }

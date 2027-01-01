@@ -1826,6 +1826,7 @@ class Runtime:
             agents.append({
                 "id": addr.id,
                 "label": record.spec.label,
+                **({"responsibility": record.spec.responsibility} if record.spec.responsibility else {}),
                 "parent": record.parent.id if record.parent else None,
                 "engine": record.meta.get("engine") or record.spec.engine,
                 "model": model,

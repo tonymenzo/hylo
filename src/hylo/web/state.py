@@ -471,6 +471,7 @@ class SessionView:
             node = {
                 "addr": addr.id,
                 "label": addr.label or addr.id,
+                "responsibility": spec.responsibility,
                 "status": self._status(rec),
                 "awaiting_permission": addr.id in awaiting,
                 "depth": rec.depth,
@@ -525,6 +526,7 @@ class SessionView:
             "parent": _ref(rec.parent),
             "children": [_ref(c) for c in sorted(rec.children, key=lambda c: c.id)],
             "capabilities": caps,
+            "responsibility": spec.responsibility,
             "role_prompt": spec.role_prompt,
             "engine": meta.get("engine") if engine is None and meta.get("engine") else _engine_kind(engine, spec),
             "model": model,
@@ -675,6 +677,7 @@ class SessionView:
                 {
                     "addr": addr.id,
                     "label": addr.label or addr.id,
+                    "responsibility": rec.spec.responsibility,
                     "status": self._status(rec),
                     "depth": rec.depth,
                     "parent": rec.parent.id if rec.parent else None,
@@ -730,6 +733,7 @@ class SessionView:
                 {
                     "addr": addr.id,
                     "label": addr.label or addr.id,
+                    "responsibility": rec.spec.responsibility,
                     "status": self._status(rec),
                     "depth": rec.depth,
                     "parent": rec.parent.id if rec.parent else None,
