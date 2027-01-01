@@ -2995,6 +2995,9 @@
       const pkgs = Object.entries(env.packages || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
       const clis = Object.entries(env.clis || {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
       const kits = Object.entries(m.toolbase?.toolkits || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
+      // What each engine was set to, beyond its own defaults.
+      const engineSettings = (block, skip = []) => Object.entries(block || {})
+        .filter(([k, v]) => v != null && typeof v !== "object" && !skip.includes(k)).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ");
       fill(body,
         ex ? h("p", { class: "run-note", text: `Exported ${ex.exported_at_iso || ""} by hylo ${ex.hylo || ""}${ex.scrubbed ? " · paths scrubbed" : ""}${ex.contents?.omitted_files?.length ? ` · ${ex.contents.omitted_files.length} large file(s) not included` : ""}` }) : null,
         h("section", null, h("h3", { text: "Run" }), h("div", { class: "run-stats" },
@@ -3014,6 +3017,7 @@
         h("section", null, h("h3", { text: "Environment" }), kv([
           ["session", m.session || sm.session], ["started", m.started_at_iso], ["platform", env.platform], ["python", env.python],
           ["packages", pkgs], ["CLIs", clis], ["toolbase project", m.toolbase?.project_root], ["toolkits", kits],
+          ["Claude Code settings", engineSettings(m.config?.claude)], ["Codex settings", engineSettings(m.config?.codex, ["bin", "child_model"])],
         ])),
         m.config ? h("section", null, h("details", null, h("summary", { text: "Config (frozen at start)" }), h("pre", { text: JSON.stringify(m.config, null, 2) }))) : null,
         !m.session ? h("p", { class: "dim", text: "No manifest: this session predates run records. Totals come from its journal and logs." }) : null,

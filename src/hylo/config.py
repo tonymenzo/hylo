@@ -275,7 +275,25 @@ class CodexConfig(BaseModel):
     # that withholds sources from its agents should disable it: the search
     # reaches any page, outside the session's tools.
     web_search: Literal["disabled", "cached", "live"] | None = None
+    # The context size, in tokens, at which Codex compacts an agent's history
+    # (``model_auto_compact_token_limit``). ``None``: the model's own default.
+    auto_compact_token_limit: int | None = Field(default=None, ge=1000)
+    # Codex's service tier for new turns (``fast``, or another the model offers).
+    service_tier: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{1,31}$")
     bin: str | None = None  # path to ``codex``; default: from PATH
+
+
+class ClaudeConfig(BaseModel):
+    """``claude:`` — settings for agents on ``engine: claude_agent`` (Claude
+    Code, through the Claude Agent SDK)."""
+
+    model_config = ConfigDict(extra="forbid")
+    # Reasoning effort (``--effort``). ``None``: the model's own default.
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    # The context size, in tokens, that Claude Code compacts within
+    # (``CLAUDE_CODE_AUTO_COMPACT_WINDOW``; it is capped at the model's
+    # window). ``None``: the size Claude Code picks for the model.
+    auto_compact_window: int | None = Field(default=None, ge=100_000)
 
 
 class Config(BaseModel):
@@ -285,6 +303,7 @@ class Config(BaseModel):
     root: RootConfig
     toolbase: ToolbaseConfig | None = None
     codex: CodexConfig = Field(default_factory=CodexConfig)
+    claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     mode: Literal["repl", "one-shot"] = "repl"
     initial_task: str | None = None

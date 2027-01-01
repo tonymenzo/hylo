@@ -101,11 +101,21 @@
             <label for="adv-output">Tool output, characters</label>
             <input id="adv-output" type="number" min="0" max="10000000" step="1000" data-adv="tool_output_max_chars">
 
-            <div class="adv-head">Codex</div>
-            <label for="codex-effort">Reasoning effort</label>
-            <input id="codex-effort" type="text" pattern="[a-z]{2,16}" spellcheck="false" autocomplete="off">
-            <label for="codex-web">Web search</label>
-            <select id="codex-web" class="model-select"></select>
+            <div class="adv-head" data-engine="claude_agent">Claude Code</div>
+            <label for="claude-effort" data-engine="claude_agent">Reasoning effort</label>
+            <select id="claude-effort" class="model-select" data-engine="claude_agent"></select>
+            <label for="claude-compact" data-engine="claude_agent" title="The context size, in tokens, that Claude Code compacts within. A smaller size compacts sooner.">Compaction window, tokens</label>
+            <input id="claude-compact" type="number" min="100000" max="10000000" step="10000" data-engine="claude_agent">
+
+            <div class="adv-head" data-engine="codex">Codex</div>
+            <label for="codex-effort" data-engine="codex">Reasoning effort</label>
+            <input id="codex-effort" type="text" pattern="[a-z]{2,16}" spellcheck="false" autocomplete="off" data-engine="codex">
+            <label for="codex-web" data-engine="codex">Web search</label>
+            <select id="codex-web" class="model-select" data-engine="codex"></select>
+            <label for="codex-compact" data-engine="codex" title="The context size, in tokens, at which Codex compacts an agent's history. A smaller size compacts sooner.">Compact at, tokens</label>
+            <input id="codex-compact" type="number" min="1000" max="10000000" step="10000" data-engine="codex">
+            <label for="codex-tier" data-engine="codex" title="Codex's service tier for new turns, such as fast.">Service tier</label>
+            <input id="codex-tier" type="text" pattern="[a-z][a-z0-9_-]{1,31}" spellcheck="false" autocomplete="off" data-engine="codex">
 
             <div class="adv-head">Approvals</div>
             <label for="adv-approve">Tools that ask first</label>

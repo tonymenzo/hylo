@@ -186,6 +186,7 @@ details.adv > summary { font-size: calc(12 * var(--u)); }
 .adv-grid { display: grid; grid-template-columns: minmax(calc(120 * var(--u)), calc(190 * var(--u))) calc(240 * var(--u)); gap: calc(6 * var(--u)) calc(14 * var(--u)); align-items: center; margin-top: calc(8 * var(--u)); }
 #new-form .adv-grid input[type="text"], #new-form .adv-grid input[type="number"] { padding: calc(3 * var(--u)) calc(8 * var(--u)); font-size: calc(12 * var(--u)); background: transparent; }
 .adv-grid .seg { justify-self: start; }
+#advanced [data-engine][hidden] { display: none; }
 .adv-head { grid-column: 1 / -1; color: var(--dim); font-size: calc(11 * var(--u)); text-transform: uppercase; letter-spacing: .6px; margin-top: calc(6 * var(--u)); }
 .adv-head:first-child { margin-top: 0; }
 .field > label { display: block; margin-bottom: calc(4 * var(--u)); }

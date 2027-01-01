@@ -378,6 +378,41 @@ def test_web_search_setting_reaches_codex(tmp_path):
         rt.shutdown()
 
 
+def test_compaction_limit_and_service_tier_reach_codex(tmp_path):
+    rt, rec, engine, events, calls = _engine(tmp_path, auto_compact_token_limit=180000, service_tier="fast")
+    try:
+        engine.step("one")
+        engine.step("two")
+        for line in calls.read_text().splitlines():
+            argv = json.loads(line)["argv"]
+            assert "model_auto_compact_token_limit=180000" in argv and 'service_tier="fast"' in argv
+    finally:
+        engine.shutdown()
+        rt.shutdown()
+    rt, rec, engine, events, calls = _engine(tmp_path / "plain")
+    try:
+        engine.step("one")
+        argv = json.loads(calls.read_text().splitlines()[0])["argv"]
+        assert not any(a.startswith(("model_auto_compact_token_limit=", "service_tier=")) for a in argv)
+    finally:
+        engine.shutdown()
+        rt.shutdown()
+
+
+def test_engine_settings_are_checked_in_the_config():
+    import pydantic
+
+    from hylo.config import ClaudeConfig, CodexConfig
+    assert CodexConfig(auto_compact_token_limit=180000, service_tier="fast").auto_compact_token_limit == 180000
+    assert ClaudeConfig(effort="xhigh", auto_compact_window=200000).effort == "xhigh"
+    assert (ClaudeConfig().effort, ClaudeConfig().auto_compact_window) == (None, None)
+    for bad in (lambda: CodexConfig(auto_compact_token_limit=10), lambda: CodexConfig(service_tier="Fast tier"),
+                lambda: ClaudeConfig(effort="ultra"), lambda: ClaudeConfig(auto_compact_window=5000),
+                lambda: ClaudeConfig(max_turns=3)):
+        with pytest.raises(pydantic.ValidationError):
+            bad()
+
+
 def test_web_search_setting_is_checked_in_the_config():
     from hylo.config import CodexConfig
 

@@ -17,6 +17,11 @@ this file as its notes.
   which opens to the summary. The agent tree shows how many times each agent was compacted.
 - The run record and an export count compactions for each agent and for the session (`compactions`, and
   `compaction_log` with the time and sizes of each), and an export's README says how many there were.
+- Engine settings. A config takes a `claude:` block with `effort` (low, medium, high, xhigh, max) and
+  `auto_compact_window` (the context size, in tokens, Claude Code compacts within), and `codex:` takes
+  `auto_compact_token_limit` (the size at which Codex compacts) and `service_tier`. The start form's Advanced
+  section shows the settings of the engine selected: for Claude Code the effort and the compaction window, for
+  Codex the effort, web search, compaction limit and service tier. The run record lists what was set.
 
 ## [0.4.25] — 2026-12-31
 

@@ -44,6 +44,11 @@ PLAIN_LABELS = {"orchestral": "API keys"}
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}\Z")
 _PATTERN = re.compile(r"^[A-Za-z0-9*][A-Za-z0-9._:/@*-]{0,119}\Z")
 _EFFORT = re.compile(r"^[a-z]{2,16}\Z")
+_TIER = re.compile(r"^[a-z][a-z0-9_-]{1,31}\Z")
+CLAUDE_EFFORT = ("low", "medium", "high", "xhigh", "max")
+# The sizes, in tokens, a compaction setting may take.
+CLAUDE_COMPACT_WINDOW = (100_000, 10_000_000)
+CODEX_COMPACT_LIMIT = (1000, 10_000_000)
 
 log = logging.getLogger("hylo.web.hub")
 SIGNED_IN = "signed-in"
@@ -53,6 +58,13 @@ ModelSource = Callable[[str, Mapping[str, Mapping[str, Any]]], list[ModelEntry]]
 
 class HarnessError(ValueError):
     """An engine or model choice the hub refuses."""
+
+
+def _whole(value: Any, what: str, bounds: tuple[int, int]) -> int:
+    low, high = bounds
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise HarnessError(f"harness: {what} must be a whole number from {low} to {high}")
+    return value
 
 
 _PROBE = {"started": False, "done": False}
@@ -352,7 +364,9 @@ class Harness:
         root = config.get("root") if isinstance(config.get("root"), dict) else {}
         models = config.get("models") if isinstance(config.get("models"), dict) else {}
         codex = config.get("codex") if isinstance(config.get("codex"), dict) else {}
+        claude = config.get("claude") if isinstance(config.get("claude"), dict) else {}
         text = lambda v: v if isinstance(v, str) else None  # noqa: E731
+        whole = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None  # noqa: E731
         return {
             "ok": True,
             "engines": rows,
@@ -366,8 +380,13 @@ class Harness:
                 "child_model": text(codex.get("child_model")),
                 "reasoning_effort": text(codex.get("reasoning_effort")),
                 "web_search": text(codex.get("web_search")),
+                "auto_compact_token_limit": whole(codex.get("auto_compact_token_limit")),
+                "service_tier": text(codex.get("service_tier")),
+                "claude": {"effort": text(claude.get("effort")),
+                           "auto_compact_window": whole(claude.get("auto_compact_window"))},
             },
             "web_search": list(WEB_SEARCH),
+            "claude_effort": list(CLAUDE_EFFORT),
         }
 
     # ----- what the form sends back -----
@@ -379,8 +398,8 @@ class Harness:
             if self.policy is None:
                 return None
             choice = {}       # an extension's default applies to a request that names no engine too
-        if not isinstance(choice, dict) or set(choice) - {"engine", "model", "workers", "codex"}:
-            raise HarnessError("harness: expected engine, model, workers and codex")
+        if not isinstance(choice, dict) or set(choice) - {"engine", "model", "workers", "codex", "claude"}:
+            raise HarnessError("harness: expected engine, model, workers, codex and claude")
         root = config.get("root")
         if not isinstance(root, dict):
             raise HarnessError("harness: this preset has no root to configure")
@@ -438,8 +457,10 @@ class Harness:
 
         codex = choice.get("codex")
         if codex is not None:
-            if not isinstance(codex, dict) or set(codex) - {"child_model", "reasoning_effort", "web_search"}:
-                raise HarnessError("harness: codex takes child_model, reasoning_effort and web_search")
+            if not isinstance(codex, dict) or set(codex) - {
+                    "child_model", "reasoning_effort", "web_search", "auto_compact_token_limit", "service_tier"}:
+                raise HarnessError(
+                    "harness: codex takes child_model, reasoning_effort, web_search, auto_compact_token_limit and service_tier")
             block = config.get("codex") if isinstance(config.get("codex"), dict) else {}
             child = codex.get("child_model")
             if child is not None:
@@ -454,7 +475,30 @@ class Harness:
                 if search not in WEB_SEARCH:
                     raise HarnessError(f"harness: web_search is one of {', '.join(WEB_SEARCH)}")
                 block["web_search"] = search
+            limit = codex.get("auto_compact_token_limit")
+            if limit is not None:
+                block["auto_compact_token_limit"] = _whole(limit, "codex.auto_compact_token_limit", CODEX_COMPACT_LIMIT)
+            tier = codex.get("service_tier")
+            if tier is not None:
+                if not isinstance(tier, str) or not _TIER.match(tier):
+                    raise HarnessError("harness: service_tier is one lowercase word")
+                block["service_tier"] = tier
             config["codex"] = block
+
+        claude = choice.get("claude")
+        if claude is not None:
+            if not isinstance(claude, dict) or set(claude) - {"effort", "auto_compact_window"}:
+                raise HarnessError("harness: claude takes effort and auto_compact_window")
+            block = config.get("claude") if isinstance(config.get("claude"), dict) else {}
+            effort = claude.get("effort")
+            if effort is not None:
+                if effort not in CLAUDE_EFFORT:
+                    raise HarnessError(f"harness: claude.effort is one of {', '.join(CLAUDE_EFFORT)}")
+                block["effort"] = effort
+            window = claude.get("auto_compact_window")
+            if window is not None:
+                block["auto_compact_window"] = _whole(window, "claude.auto_compact_window", CLAUDE_COMPACT_WINDOW)
+            config["claude"] = block
         return engine if named else None
 
     @staticmethod

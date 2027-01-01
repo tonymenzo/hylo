@@ -101,6 +101,8 @@ class CodexEngine:
         permissions: dict[str, str] | None = None,
         reasoning_effort: str | None = None,
         web_search: str | None = None,
+        auto_compact_token_limit: int | None = None,
+        service_tier: str | None = None,
         toolbase_mount: "ToolbaseMount | None" = None,
         codex_bin: str | None = None,
         system_prompt: str | None = None,
@@ -119,6 +121,8 @@ class CodexEngine:
         self._permissions = _permission_profile(permissions)
         self._effort = reasoning_effort
         self._web_search = web_search
+        self._auto_compact = auto_compact_token_limit
+        self._service_tier = service_tier
         self._toolbase = toolbase_mount
         self._bin = codex_bin or shutil.which("codex") or "codex"
         self._system_prompt = system_prompt
@@ -430,6 +434,10 @@ class CodexEngine:
             cmd += ["-m", self._model]
         if self._effort:
             cmd += ["-c", f"model_reasoning_effort={json.dumps(self._effort)}"]
+        if self._auto_compact:
+            cmd += ["-c", f"model_auto_compact_token_limit={int(self._auto_compact)}"]
+        if self._service_tier:
+            cmd += ["-c", f"service_tier={json.dumps(self._service_tier)}"]
         url = self._mcp.url
         server = f"mcp_servers.{_MCP_SERVER}"
         cmd += [
