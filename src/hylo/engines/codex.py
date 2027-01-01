@@ -137,6 +137,9 @@ class CodexEngine:
         self._meta_lock = threading.Lock()
         self._meta_file: Path | None = None
         self._meta_pos = 0
+        # A compaction read from the session file, held until the context's
+        # size after it is known (the next model request's token count).
+        self._compaction: dict[str, Any] | None = None
         self._meta_read_at = 0.0
         self._proc: subprocess.Popen[str] | None = None
         self._proc_lock = threading.Lock()
@@ -470,6 +473,7 @@ class CodexEngine:
                     return
                 self._meta_file, self._meta_pos = files[-1], 0
             model = window = used = None
+            waiting = self._compaction
             try:
                 with open(self._meta_file, "rb") as f:
                     f.seek(self._meta_pos)
@@ -488,6 +492,10 @@ class CodexEngine:
                         # carry a "model" too (a child's, say).
                         if entry.get("type") == "turn_context" and isinstance(payload.get("model"), str):
                             model = payload["model"]
+                        elif entry.get("type") == "compacted":
+                            self._emit_compaction()
+                            before = used if used is not None else (self._context or (None, 0))[0]
+                            self._compaction = _compaction(entry, payload, before)
                         elif entry.get("type") == "event_msg":
                             if isinstance(payload.get("model_context_window"), int):
                                 window = payload["model_context_window"]
@@ -503,8 +511,13 @@ class CodexEngine:
                                 last = info.get("last_token_usage")
                                 if isinstance(last, dict) and isinstance(last.get("input_tokens"), int):
                                     used = last["input_tokens"]
+                                    if self._compaction is not None:
+                                        self._compaction["tokens_after"] = used
+                                        self._emit_compaction()
             except OSError:
                 return
+            if waiting is not None and self._compaction is waiting:
+                self._emit_compaction()  # no request followed it by the next read
             if used is not None or window:
                 old_used, old_window = self._context or (0, 0)
                 self._context = (used if used is not None else old_used, window or old_window)
@@ -517,6 +530,16 @@ class CodexEngine:
             except Exception:
                 pass
 
+    def _emit_compaction(self) -> None:
+        event, self._compaction = self._compaction, None
+        if event is not None:
+            self._emit(event)
+            try:
+                count = int(self._record.meta.get("compactions") or 0) + 1
+                self._runtime.note_agent_meta(self._record.addr, {"compactions": count})
+            except Exception:
+                pass
+
     def _emit(self, event: dict[str, Any]) -> None:
         if self._emit_fn is None:
             return
@@ -524,6 +547,30 @@ class CodexEngine:
             self._emit_fn(event)
         except Exception:
             pass
+
+
+def _compaction(entry: dict[str, Any], payload: dict[str, Any], before: int | None) -> dict[str, Any]:
+    """The ``compaction`` event for a ``compacted`` record of a Codex session
+    file. Codex keeps the model's summary encrypted; a record says how large
+    the context was, and which messages it carried over as they were."""
+    from datetime import datetime
+
+    from hylo.events import make_compaction_event
+
+    usage = (payload.get("latest_token_usage_record") or {}).get("usage")
+    if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
+        before = usage["input_tokens"]
+    history = payload.get("replacement_history")
+    kept = sum(1 for item in history if isinstance(item, dict) and item.get("type") == "message") \
+        if isinstance(history, list) else None
+    try:
+        at = datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        at = None
+    message = payload.get("message")
+    return make_compaction_event(
+        tokens_before=before, summary=message if isinstance(message, str) else None,
+        summary_withheld=True, kept=kept, at=at)
 
 
 def _key_for_codex(env: dict[str, str], *, signed_in: bool) -> bool:

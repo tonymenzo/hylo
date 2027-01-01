@@ -26,6 +26,8 @@ Event kinds (and how the renderer interprets each):
                     event log is opened, so the chat pane can show
                     initialization context as the first message.
 - ``terminated``  — meta event written when this agent goes away
+- ``compaction``  — the engine replaced the agent's earlier context with a
+                    summary (``make_compaction_event``)
 
 The orchestral-message serializer (``serialize_message``) is a 1:1
 dispatch on context entries. Streaming chunks bypass the serializer —
@@ -89,6 +91,45 @@ def make_spawned_event(*, addr: str, label: str, parent: str | None) -> dict[str
 
 def make_terminated_event(*, addr: str) -> dict[str, Any]:
     return {"kind": "terminated", "addr": addr}
+
+
+SUMMARY_LIMIT = 100_000
+
+
+def make_compaction_event(
+    *,
+    trigger: str | None = None,
+    tokens_before: int | None = None,
+    tokens_after: int | None = None,
+    duration_ms: int | None = None,
+    summary: str | None = None,
+    summary_withheld: bool = False,
+    kept: int | None = None,
+    at: float | None = None,
+) -> dict[str, Any]:
+    """An agent's context was compacted: what came before is gone from the
+    model's view, and it continues from a summary. ``trigger`` is ``auto`` or
+    ``manual`` where the engine says; the token counts are the context's size
+    on either side; ``summary`` is the text the agent continues from, and
+    ``summary_withheld`` says the engine keeps that text to itself; ``kept``
+    counts the messages carried over as they were; ``at`` is when the engine
+    dates it, where that is not when the event is written. Only what is known
+    is present."""
+    def count(v: Any) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+    text = summary.strip() if isinstance(summary, str) else ""
+    fields = {
+        "trigger": trigger if trigger in ("auto", "manual") else None,
+        "tokens_before": count(tokens_before),
+        "tokens_after": count(tokens_after),
+        "duration_ms": count(duration_ms),
+        "summary": text[:SUMMARY_LIMIT] or None,
+        "summary_withheld": True if summary_withheld and not text else None,
+        "kept": count(kept),
+        "at": at if isinstance(at, (int, float)) and not isinstance(at, bool) else None,
+    }
+    return {"kind": "compaction", **{k: v for k, v in fields.items() if v is not None}}
 
 
 def make_system_prompt_event(*, text: str, label: str = "") -> dict[str, Any]:

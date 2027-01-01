@@ -1062,3 +1062,50 @@ def test_a_tool_search_result_names_the_tools_it_loaded():
     assert _stringify_tool_result(body) == (
         "tool_reference: mcp__hylo__ToolCatalog\ntool_reference: mcp__hylo__GrantToolkits\n")
     assert _stringify_tool_result([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
+
+
+# ---------- compaction ----------
+
+def test_a_compaction_is_logged_with_its_summary_and_counted(tmp_path):
+    """The CLI reports a boundary, then the summary as a user message. The
+    agent's log gets one event holding both, and the journal the count."""
+    from claude_agent_sdk.types import AssistantMessage, ResultMessage, SystemMessage, TextBlock, UserMessage
+
+    from hylo.runtime import Runtime
+    rt = Runtime()
+    engine = _bare_engine(tmp_path, rt)
+    events: list[dict] = []
+    engine._stream_emit = events.append
+    boundary = SystemMessage(subtype="compact_boundary", data={
+        "type": "system", "subtype": "compact_boundary",
+        "compact_metadata": {"trigger": "auto", "pre_tokens": 249058, "post_tokens": 21732, "duration_ms": 74304}})
+    done = ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
+                         num_turns=1, session_id="s", result="done", usage={})
+    _scripted_turn(engine, [
+        SystemMessage(subtype="status", data={"status": "compacting"}),
+        boundary,
+        SystemMessage(subtype="init", data={}),
+        UserMessage(content="This session is being continued.\n\nThe width was 83.96 MeV."),
+        AssistantMessage(content=[TextBlock(text="done")], model="claude-opus-5-5"),
+        done,
+    ])
+    assert engine.step("go") == "done"
+    assert [e for e in events if e["kind"] == "compaction"] == [{
+        "kind": "compaction", "trigger": "auto", "tokens_before": 249058, "tokens_after": 21732,
+        "duration_ms": 74304, "summary": "This session is being continued.\n\nThe width was 83.96 MeV."}]
+    kinds = [e["kind"] for e in events]
+    assert kinds.index("compaction") < kinds.index("stream_end")
+    assert engine._record.meta["compactions"] == 1
+
+    # A boundary with no summary after it (the turn ends, or a reply follows) is still logged.
+    events.clear()
+    _scripted_turn(engine, [boundary, AssistantMessage(content=[TextBlock(text="on")], model="claude-opus-5-5"), done])
+    assert engine.step("go") == "on"
+    assert [e for e in events if e["kind"] == "compaction"] == [{
+        "kind": "compaction", "trigger": "auto", "tokens_before": 249058, "tokens_after": 21732, "duration_ms": 74304}]
+    events.clear()
+    _scripted_turn(engine, [boundary])
+    engine.step("go")
+    assert [e["kind"] for e in events] == ["thinking_start", "compaction", "thinking_end"]
+    assert engine._record.meta["compactions"] == 3
+    rt.shutdown()
