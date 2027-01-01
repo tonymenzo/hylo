@@ -216,6 +216,8 @@ class ClaudeAgentEngine:
         mcp_socket: Path | None = None,
         model: str | None = None,
         toolbase_mount: "ToolbaseMount | None" = None,
+        effort: str | None = None,
+        auto_compact_window: int | None = None,
     ) -> None:
         # Import lazily so the runtime doesn't hard-require
         # claude-agent-sdk for agents that only use the orchestral
@@ -433,6 +435,8 @@ class ClaudeAgentEngine:
         calls = getattr(runtime, "script_calls", None)
         if calls is not None:
             sdk_env.update(calls.env_for(record, toolbase_mount, emit=stream_emit))
+        if auto_compact_window:
+            sdk_env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(int(auto_compact_window))
 
         # Split the spec's tool list into "pre-approve at the CLI"
         # vs "route through can_use_tool". The CLI's ``--allowedTools``
@@ -479,6 +483,7 @@ class ClaudeAgentEngine:
             mcp_servers=mcp_servers if mcp_servers else {},
             env=sdk_env,
             model=model,
+            effort=effort,
             max_buffer_size=MAX_MESSAGE_BYTES,
             **self._partial_messages_option(runtime),
         )

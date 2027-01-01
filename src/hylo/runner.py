@@ -103,6 +103,7 @@ def build_runtime(
                 runtime=runtime,
                 event_log_router=event_log_router,
                 control_socket=control_socket,
+                claude_config=config.claude,
             )
         raise ValueError(
             f"unknown engine {engine_name!r} on agent {record.addr.id}; "
@@ -297,6 +298,8 @@ def _build_codex_engine(
         permissions=codex_config.permissions,
         reasoning_effort=codex_config.reasoning_effort,
         web_search=codex_config.web_search,
+        auto_compact_token_limit=codex_config.auto_compact_token_limit,
+        service_tier=codex_config.service_tier,
         toolbase_mount=mount,
         codex_bin=codex_config.bin,
     )
@@ -308,6 +311,7 @@ def _build_claude_agent_engine(
     runtime: Runtime,
     event_log_router: Callable[[AgentRecord], Any] | None,
     control_socket: "Path | None",
+    claude_config: Any = None,
 ):
     """Construct a ``ClaudeAgentEngine`` for this record. Resolves
     the agent's sandbox (same logic the FS tools use) and routes
@@ -349,6 +353,8 @@ def _build_claude_agent_engine(
         mcp_socket=control_socket,
         model=model,
         toolbase_mount=mount,
+        effort=getattr(claude_config, "effort", None),
+        auto_compact_window=getattr(claude_config, "auto_compact_window", None),
     )
 
 

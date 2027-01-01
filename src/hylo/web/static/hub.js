@@ -792,7 +792,7 @@
    *  chosen preset (hylo's own engine table and model catalogue) and
    *  go back as ids; the hub checks every one. Rows keep their place
    *  and size whatever is chosen: only their contents change. */
-  const H = { data: null, cache: new Map(), engine: null, model: {}, wDefault: "", wAllow: new Set(), child: "", web: "" };
+  const H = { data: null, cache: new Map(), engine: null, model: {}, wDefault: "", wAllow: new Set(), child: "", web: "", effort: "" };
   const engineRow = () => (H.data?.engines || []).find((e) => e.id === H.engine) || null;
   const allModels = () => (H.data?.engines || []).flatMap((e) => e.models.map((m) => ({ ...m, engine: e.label })));
   async function loadHarness() {
@@ -897,7 +897,14 @@
     options($("#codex-child"), [{ id: "", label: d.preset.child_model ? `Preset (${d.preset.child_model})` : "Codex default" }, ...(codex ? codex.models : [])], H.child);
     options($("#codex-web"), [{ id: "", label: d.preset.web_search ? `Preset (${d.preset.web_search})` : "Codex default" }, ...d.web_search.map((w) => ({ id: w, label: w }))], H.web);
     $("#codex-effort").placeholder = d.preset.reasoning_effort || "default";
-    for (const id of ["codex-child", "codex-web", "codex-effort"]) $(`#${id}`).disabled = !onCodex;
+    $("#codex-compact").placeholder = d.preset.auto_compact_token_limit || "default";
+    $("#codex-tier").placeholder = d.preset.service_tier || "default";
+    $("#codex-child").disabled = !onCodex;
+    // The selected engine's own settings, and no other's.
+    const pc = d.preset.claude || {};
+    options($("#claude-effort"), [{ id: "", label: pc.effort ? `Preset (${pc.effort})` : "Model default" }, ...(d.claude_effort || []).map((e) => ({ id: e, label: e }))], H.effort);
+    $("#claude-compact").placeholder = pc.auto_compact_window || "default";
+    for (const el of document.querySelectorAll("#advanced [data-engine]")) el.hidden = el.dataset.engine !== H.engine;
   }
   function readHarness() {
     if (!H.data || !H.engine) return null;
@@ -914,7 +921,15 @@
       if (H.child) codex.child_model = H.child;
       if ($("#codex-effort").value.trim()) codex.reasoning_effort = $("#codex-effort").value.trim();
       if (H.web) codex.web_search = H.web;
+      if ($("#codex-compact").value.trim()) codex.auto_compact_token_limit = Number($("#codex-compact").value);
+      if ($("#codex-tier").value.trim()) codex.service_tier = $("#codex-tier").value.trim();
       if (Object.keys(codex).length) out.codex = codex;
+    }
+    if (H.engine === "claude_agent") {
+      const claude = {};
+      if (H.effort) claude.effort = H.effort;
+      if ($("#claude-compact").value.trim()) claude.auto_compact_window = Number($("#claude-compact").value);
+      if (Object.keys(claude).length) out.claude = claude;
     }
     return out;
   }
@@ -924,6 +939,7 @@
     $("#w-default").addEventListener("change", (e) => { H.wDefault = e.target.value; });
     $("#codex-child").addEventListener("change", (e) => { H.child = e.target.value; });
     $("#codex-web").addEventListener("change", (e) => { H.web = e.target.value; });
+    $("#claude-effort").addEventListener("change", (e) => { H.effort = e.target.value; });
     document.addEventListener("click", (e) => { const m = $("#w-allow"); if (m.open && !m.contains(e.target)) m.open = false; });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#w-allow").open) { $("#w-allow").open = false; $("#w-allow summary").focus(); } });
   }

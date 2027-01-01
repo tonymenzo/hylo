@@ -343,6 +343,31 @@ def test_advanced_takes_nothing_path_like_or_command_like(env):
             apply_advanced(config, bad)
 
 
+def test_compaction_and_tier_settings_of_codex(env):
+    status, cfg = env.start("codex", harness={"engine": "codex", "codex": {"auto_compact_token_limit": 180000, "service_tier": "fast"}})
+    assert status == 200
+    assert (cfg["codex"]["auto_compact_token_limit"], cfg["codex"]["service_tier"]) == (180000, "fast")
+    for codex in [{"auto_compact_token_limit": 10}, {"auto_compact_token_limit": "180000"}, {"auto_compact_token_limit": True},
+                  {"auto_compact_token_limit": 1.5}, {"service_tier": "Fast"}, {"service_tier": "a b"}, {"service_tier": 1}]:
+        status, out = env.start("codex", harness={"codex": codex})
+        assert status == 400 and out["error"].startswith("harness:"), codex
+
+
+def test_claude_settings(env):
+    status, cfg = env.start("claude", harness={"claude": {"effort": "high", "auto_compact_window": 200000}})
+    assert status == 200
+    assert cfg["claude"] == {"effort": "high", "auto_compact_window": 200000}
+    status, cfg = env.start("claude")
+    assert status == 200 and cfg["claude"] == {"effort": None, "auto_compact_window": None}
+    for claude in [{"effort": "ultra"}, {"effort": 3}, {"auto_compact_window": 50000}, {"auto_compact_window": "200k"},
+                   {"auto_compact_window": True}, {"max_turns": 5}, {"permission_mode": "bypassPermissions"}, "high"]:
+        status, out = env.start("claude", harness={"claude": claude})
+        assert status == 400 and out["error"].startswith("harness:"), claude
+    out = _req(env.web, "GET", "/hub/api/models?preset=claude.yaml")[1]
+    assert out["claude_effort"] == ["low", "medium", "high", "xhigh", "max"]
+    assert out["preset"]["claude"] == {"effort": None, "auto_compact_window": None}
+
+
 def test_preset_values_are_reported_for_placeholders(env):
     (env.presets / "tuned.yaml").write_text(PRESET.format(title="t", engine="codex", extra=(
         "runtime:\n  max_workers: 6\n  wall_clock_s: 7200\n  max_wait_s: 600\n  tool_output_max_chars: 9000\n"
@@ -354,6 +379,7 @@ def test_preset_values_are_reported_for_placeholders(env):
     assert preset == {
         "engine": "codex", "model": None, "workers_default": "codex/gx-mini", "workers_allow": ["codex/gx-mini", "codex/gx-main"],
         "child_model": "gx-mini", "reasoning_effort": "low", "web_search": "cached",
+        "auto_compact_token_limit": None, "service_tier": None, "claude": {"effort": None, "auto_compact_window": None},
     }
 
 

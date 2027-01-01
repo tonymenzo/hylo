@@ -1064,6 +1064,26 @@ def test_a_tool_search_result_names_the_tools_it_loaded():
     assert _stringify_tool_result([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
 
 
+# ---------- engine settings ----------
+
+def test_effort_and_the_compaction_window_reach_the_cli(tmp_path):
+    pytest.importorskip("claude_agent_sdk")
+    from unittest.mock import patch
+
+    from hylo.engines.claude_agent import ClaudeAgentEngine
+    from hylo.record import AgentSpec
+    from hylo.runtime import Runtime
+    rt = Runtime()
+    root = rt.root(AgentSpec(role_prompt="r", engine="claude_agent"))
+    with patch("claude_agent_sdk.ClaudeSDKClient"):
+        tuned = ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path,
+                                  effort="high", auto_compact_window=200000)
+        plain = ClaudeAgentEngine(record=rt.record_for(root), runtime=rt, sandbox_dir=tmp_path)
+    assert tuned._options.effort == "high" and tuned._options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "200000"
+    assert plain._options.effort is None and "CLAUDE_CODE_AUTO_COMPACT_WINDOW" not in plain._options.env
+    rt.shutdown()
+
+
 # ---------- compaction ----------
 
 def test_a_compaction_is_logged_with_its_summary_and_counted(tmp_path):
